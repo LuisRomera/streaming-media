@@ -238,6 +238,7 @@ final class WatchLink: NSObject {
         withObservationTracking {
             _ = app.audio.current?.id
             _ = app.audio.isPlaying
+            _ = app.audio.liveTitle
         } onChange: { [weak self] in
             Task { @MainActor in
                 await self?.sendState()
@@ -248,7 +249,7 @@ final class WatchLink: NSObject {
     private func sendState() async {
         guard WCSession.default.activationState == .activated, WCSession.default.isReachable else { return }
         let audio = app.audio
-        var state = RemoteState(title: audio.current?.title ?? "Not Playing", artist: audio.current?.artist ?? "", isPlaying: audio.isPlaying,
+        var state = RemoteState(title: audio.current?.title ?? "Not Playing", artist: audio.detail, isPlaying: audio.isPlaying,
                                 elapsed: audio.clock.elapsed, duration: audio.clock.duration, volume: audio.volume, track: audio.current?.id ?? 0)
         if let track = audio.current, sentArtwork != track.id, let key = Art.artwork(track.cover) {
             sentArtwork = track.id

@@ -8,6 +8,7 @@ mod music;
 mod photos;
 mod playback;
 mod plays;
+mod radios;
 mod settings;
 mod shares;
 mod subtitles;
@@ -189,6 +190,11 @@ pub fn router(app: AppState) -> Router {
             "/music/playlists/{id}/items",
             post(music::add_to_playlist).put(music::set_playlist),
         )
+        .route("/music/radios", get(radios::list).post(radios::add))
+        .route(
+            "/music/radios/{id}",
+            put(radios::edit).delete(radios::remove),
+        )
         // photos
         .route("/photos/buckets", get(photos::buckets))
         .route("/photos/items", get(photos::items))
@@ -312,12 +318,13 @@ async fn security_headers(req: Request, next: Next) -> Response {
         header::REFERRER_POLICY,
         HeaderValue::from_static("same-origin"),
     );
+    // The radio stations play from their own addresses, and anyone can be added.
     h.insert(
         header::CONTENT_SECURITY_POLICY,
         HeaderValue::from_static(
             "default-src 'self'; img-src 'self' data: blob: https://image.tmdb.org \
              https://coverartarchive.org https://tile.openstreetmap.org https://archive.org https://*.archive.org; \
-             media-src 'self' blob:; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; \
+             media-src 'self' blob: https:; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; \
              object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
         ),
     );

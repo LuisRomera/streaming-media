@@ -27,7 +27,7 @@ struct RetroPlayerView: View {
                 }
                 .frame(height: 86)
 
-                seekBar(fraction: fraction, duration: duration, isEnabled: track != nil)
+                seekBar(fraction: fraction, duration: duration, isEnabled: track != nil && !audio.isLive)
 
                 #if !os(tvOS)
                 volumeRow(audio: audio)
@@ -121,7 +121,7 @@ struct RetroPlayerView: View {
     private func infoPanel(audio: AudioPlayer, track: Track?) -> some View {
         let index = audio.queue.index ?? 0
         let line: String = if let track {
-            "\(index + 1). \(track.artist) - \(track.title)".uppercased()
+            (audio.isLive ? "\(index + 1). \(track.title) - \(audio.detail)" : "\(index + 1). \(track.artist) - \(track.title)").uppercased()
         } else {
             "PLAY SOMETHING IN THE APP"
         }
@@ -144,7 +144,7 @@ struct RetroPlayerView: View {
                 number(audio.quality?.kbps.map(String.init), "kbps", "888")
                 number(audio.quality?.kHz.map { String(Int($0)) }, "kHz", "88")
                 Spacer(minLength: 0)
-                if let ext = track?.ext {
+                if let ext = audio.isLive ? "Live" : track?.ext {
                     Text(ext.uppercased())
                         .font(RetroStyle.type(9, .heavy))
                         .foregroundStyle(RetroStyle.gold)
@@ -367,10 +367,10 @@ struct RetroPlayerView: View {
                                 audio.jump(to: entry.id)
                             } label: {
                                 HStack(spacing: 8) {
-                                    Text("\(i + 1). \(entry.track.artist) - \(entry.track.title)")
+                                    Text(entry.track.isLive ? "\(i + 1). \(entry.track.title)" : "\(i + 1). \(entry.track.artist) - \(entry.track.title)")
                                         .lineLimit(1)
                                     Spacer(minLength: 0)
-                                    Text(Formatting.clock(entry.track.seconds))
+                                    Text(entry.track.isLive ? "LIVE" : Formatting.clock(entry.track.seconds))
                                         .fixedSize()
                                 }
                                 .font(RetroStyle.type(12, isCurrent ? .bold : .medium))
@@ -404,10 +404,10 @@ struct RetroPlayerView: View {
             }
 
             HStack {
-                Text(Formatting.count(Int64(items.count), "track"))
+                Text(Formatting.count(Int64(items.count), audio.isLive ? "station" : "track"))
                 Spacer()
                 if let track = audio.current {
-                    Text("\(Formatting.clock(track.seconds)) · \(track.album)").lineLimit(1)
+                    Text(track.isLive ? track.artist : "\(Formatting.clock(track.seconds)) · \(track.album)").lineLimit(1)
                 }
             }
             .font(RetroStyle.type(10))

@@ -8,6 +8,7 @@ import WidgetKit
 @main
 struct MediaWidgets: WidgetBundle {
     var body: some Widget {
+        MusicWidget()
         RetroPlayerWidget()
         NowPlayingWidget()
         ContinueWatchingWidget()
@@ -78,9 +79,10 @@ struct EmptyWidget: View {
 
 struct ProgressBar: View {
     let fraction: Double
+    var tint = Theme.accent
     var body: some View {
         GeometryReader { g in
-            Capsule().fill(.white.opacity(0.3)).overlay(alignment: .leading) { Capsule().fill(Theme.accent).frame(width: max(4, g.size.width * fraction)).widgetAccentable() }
+            Capsule().fill(.white.opacity(0.3)).overlay(alignment: .leading) { Capsule().fill(tint).frame(width: max(4, g.size.width * fraction)).widgetAccentable() }
         }
         .frame(height: 4).accessibilityElement().accessibilityLabel("Progress").accessibilityValue(fraction.formatted(.percent.precision(.fractionLength(0))))
     }

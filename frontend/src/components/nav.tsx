@@ -18,6 +18,7 @@ import {
   MicVocal,
   Music,
   Music2,
+  Radio as RadioIcon,
   Sparkles,
   Tv,
   type LucideIcon,
@@ -48,6 +49,7 @@ const MUSIC: Section[] = [
   { to: "/music/tracks", label: "Tracks", icon: Music2 },
   { to: "/music/genres", label: "Genres", icon: Guitar },
   { to: "/music/playlists", label: "Playlists", icon: ListMusic },
+  { to: "/music/radio", label: "Radio", icon: RadioIcon },
   { to: "/music/folders", label: "Folders", icon: FolderOpen },
 ];
 const PHOTOS: Section[] = [

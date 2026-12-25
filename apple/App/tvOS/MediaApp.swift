@@ -43,7 +43,7 @@ private struct TVNowPlaying: View {
                     VStack(alignment: .leading, spacing: 12) {
                         PlayingIndicator(isPlaying: app.audio.isPlaying).font(.title)
                         Text(track.title).font(.system(size: 58, weight: .bold))
-                        Text(track.artist).font(.title2).foregroundStyle(.secondary)
+                        Text(app.audio.detail).font(.title2).foregroundStyle(.secondary)
                         Text("Press to open the player").font(.callout).foregroundStyle(.tertiary).padding(.top, 20)
                     }
                     .multilineTextAlignment(.leading)
@@ -68,7 +68,7 @@ private struct Links: View {
 private struct TVMusic: View {
     var body: some View {
         VStack(spacing: 0) {
-            Links(links: [("Playlists", "music.note.list", .playlists), ("Artists", "music.mic", .artists), ("Albums", "square.stack", .albums), ("Songs", "music.note", .songs), ("Genres", "guitars", .genres), ("Folders", "folder", .musicFolder(path: nil, name: "Folders"))])
+            Links(links: [("Radio", Place.radio.symbol, .radio), ("Playlists", "music.note.list", .playlists), ("Artists", "music.mic", .artists), ("Albums", "square.stack", .albums), ("Songs", "music.note", .songs), ("Genres", "guitars", .genres), ("Folders", "folder", .musicFolder(path: nil, name: "Folders"))])
             ListenNowView()
         }
     }

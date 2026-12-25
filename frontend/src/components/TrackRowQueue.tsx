@@ -1,10 +1,10 @@
-import { ChevronDown, ChevronUp, GripVertical, Music2, X } from "lucide-react";
+import { ChevronDown, ChevronUp, GripVertical, X } from "lucide-react";
 import { useState } from "react";
-import { artwork } from "../lib/api";
 import { music } from "../lib/music";
 import type { Track } from "../lib/types";
 import { VirtualList } from "./scroll";
-import { cx, IconButton, Picture } from "./ui";
+import { Cover } from "./station";
+import { cx, IconButton } from "./ui";
 
 /** Queue rows: reorder by dragging, or with the arrow buttons on touch screens. */
 export function TrackRowQueue({ queue, index }: { queue: Track[]; index: number }) {
@@ -32,7 +32,7 @@ export function TrackRowQueue({ queue, index }: { queue: Track[]; index: number 
         >
           <GripVertical className="hidden size-4 shrink-0 cursor-grab text-faint md:block" />
           <button type="button" onClick={() => music.jump(i)} className="flex min-w-0 flex-1 items-center gap-3 text-left">
-            <Picture src={t.cover && artwork(t.cover)} icon={Music2} className="size-9 shrink-0 rounded-md" />
+            <Cover track={t} className="size-9 shrink-0 rounded-md" />
             <span className="min-w-0">
               <span className={cx("block truncate text-sm", i === index && "text-accent")}>{t.title}</span>
               <span className="block truncate text-xs text-faint">{t.artist}</span>

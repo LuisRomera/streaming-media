@@ -56,7 +56,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
         var sections: [CPListSection] = []
 
         if app.audio.hasQueue, let current = app.audio.current {
-            let item = CPListItem(text: current.title, detailText: current.artist)
+            let item = CPListItem(text: current.title, detailText: app.audio.detail)
             item.isPlaying = app.audio.isPlaying
             item.handler = { [weak self] _, done in
                 self?.openNowPlaying()
@@ -80,6 +80,20 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
                 return item
             }
             sections.append(CPListSection(items: items, header: "Mixes", sectionIndexTitle: nil))
+        }
+
+        let stations = await app.stations().list
+        if !stations.isEmpty {
+            let items = stations.enumerated().map { index, station -> CPListItem in
+                let item = CPListItem(text: station.name, detailText: station.genre)
+                item.handler = { [weak self] _, done in
+                    app.audio.play(stations.map(\.track), startAt: index)
+                    self?.openNowPlaying()
+                    done()
+                }
+                return item
+            }
+            sections.append(CPListSection(items: items, header: "Radio", sectionIndexTitle: nil))
         }
 
         if let history = try? await app.fetch(.musicHistory), !history.recent.isEmpty {

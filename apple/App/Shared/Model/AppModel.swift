@@ -157,6 +157,12 @@ final class AppModel {
     /// Finds an image on this device first, then on the server.
     private func locate(_ key: String) -> ImageLocation? {
         if let file = downloads.sidecar(key) { return .file(file) }
+        // Radio stations have no cover: a sign with their name is drawn.
+        let sign = "artwork/" + Radio.sign
+        if key.hasPrefix(sign) {
+            let name = String(key.dropFirst(sign.count))
+            return .drawn { StationSign.draw(name, $0) }
+        }
         let parts = key.split(separator: "/")
         guard parts.count >= 2 else { return nil }
         // Rotation asked for, and the one that the saved copy has.
@@ -387,6 +393,12 @@ final class AppModel {
     }
 
     // Music ----------------------------------------------------------------------------------
+
+    /// Radio stations, and if they can be changed. They also sound when this server can't be reached, or is an older one without them.
+    func stations() async -> (list: [Radio], canEdit: Bool) {
+        if let list = try? await fetch(.radios) { return (list, true) }
+        return (await cached(.radios) ?? Radio.builtIn, false)
+    }
 
     private func configureAudio() {
         audio.source = { [weak self] track, compatible in

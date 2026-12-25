@@ -1,7 +1,6 @@
 import {
   ChevronDown,
   ListMusic,
-  Music2,
   Pause,
   Play,
   Repeat,
@@ -20,8 +19,9 @@ import { clock, count } from "../lib/format";
 import { currentTrack, music, useMusic } from "../lib/music";
 import type { Track } from "../lib/types";
 import { ScrollContext } from "./scroll";
+import { Cover, Live } from "./station";
 import { TrackRowQueue } from "./TrackRowQueue";
-import { Button, cx, IconButton, Picture } from "./ui";
+import { Button, cx, IconButton } from "./ui";
 
 function Slider({ label, value, max, step, onChange, className }: {
   label: string;
@@ -92,7 +92,7 @@ export function MusicBar() {
             onClick={() => setOpen(true)}
             className="flex min-w-0 flex-1 items-center gap-3 rounded-xl text-left"
           >
-            <Picture src={track.cover && artwork(track.cover)} icon={Music2} className="size-11 shrink-0 rounded-xl" />
+            <Cover track={track} className="size-11 shrink-0 rounded-xl" />
             <span className="min-w-0">
               <span className="block truncate text-sm font-medium">{track.title}</span>
               <span className="block truncate text-xs text-soft">{track.artist}</span>
@@ -107,24 +107,28 @@ export function MusicBar() {
           </div>
           <div className="hidden flex-1 items-center justify-end gap-2 md:flex">
             <span className="hidden text-xs text-soft tabular-nums lg:block">
-              {clock(s.time)} / {clock(s.duration)}
+              {track.stream ? <Live /> : `${clock(s.time)} / ${clock(s.duration)}`}
             </span>
             <Volume className="flex" />
             <IconButton icon={ListMusic} label="Queue" onClick={() => setOpen(true)} />
           </div>
-          <div className="pointer-events-none absolute inset-x-0 bottom-0 h-[3px] bg-ink/10">
-            <div className="h-full bg-accent" style={{ width: `${(s.time / (s.duration || 1)) * 100}%` }} />
-          </div>
-          <input
-            type="range"
-            aria-label="Position"
-            min={0}
-            max={s.duration || 1}
-            step={0.1}
-            value={Math.min(s.time, s.duration || 1)}
-            onChange={(e) => music.seek(Number(e.target.value))}
-            className="absolute inset-x-0 bottom-0 h-2.5 w-full cursor-pointer opacity-0"
-          />
+          {!track.stream && (
+            <>
+              <div className="pointer-events-none absolute inset-x-0 bottom-0 h-[3px] bg-ink/10">
+                <div className="h-full bg-accent" style={{ width: `${(s.time / (s.duration || 1)) * 100}%` }} />
+              </div>
+              <input
+                type="range"
+                aria-label="Position"
+                min={0}
+                max={s.duration || 1}
+                step={0.1}
+                value={Math.min(s.time, s.duration || 1)}
+                onChange={(e) => music.seek(Number(e.target.value))}
+                className="absolute inset-x-0 bottom-0 h-2.5 w-full cursor-pointer opacity-0"
+              />
+            </>
+          )}
         </div>
       </section>
     </>
@@ -166,27 +170,37 @@ function NowPlaying({ track, onClose }: { track: Track; onClose: () => void }) {
       </div>
       <div className="flex min-h-0 flex-1 lg:gap-16 lg:px-[6vw] lg:pb-10">
         <div className={cx("min-w-0 flex-1 flex-col items-center justify-center gap-7 px-7 pb-8 lg:flex lg:px-0", list ? "hidden" : "flex")}>
-          <Picture
-            src={cover}
-            icon={Music2}
+          <Cover
+            track={track}
             className="aspect-square w-full max-w-[min(26rem,46dvh)] rounded-3xl shadow-2xl shadow-black/60"
           />
           <div className="w-full max-w-md text-center">
             <h2 className="display line-clamp-2 text-[28px]">{track.title}</h2>
-            <p className="mt-1.5 text-sm text-soft">
-              <Link to={`/music/artist/${track.artist_id}`} onClick={onClose} className="hover:text-ink">
-                {track.artist}
-              </Link>
-              {" · "}
-              <Link to={`/music/album/${track.album_id}`} onClick={onClose} className="hover:text-ink">
-                {track.album}
-              </Link>
-            </p>
-            <Slider label="Position" value={s.time} max={s.duration || 1} step={0.1} onChange={music.seek} className="mt-6 w-full" />
-            <div className="mt-1.5 flex justify-between text-[13px] text-soft tabular-nums">
-              <span>{clock(s.time)}</span>
-              <span>{clock(s.duration)}</span>
-            </div>
+            {track.stream ? (
+              <>
+                <p className="mt-1.5 text-sm text-soft">{track.artist}</p>
+                <p className="mt-6 mb-2 flex justify-center">
+                  <Live />
+                </p>
+              </>
+            ) : (
+              <>
+                <p className="mt-1.5 text-sm text-soft">
+                  <Link to={`/music/artist/${track.artist_id}`} onClick={onClose} className="hover:text-ink">
+                    {track.artist}
+                  </Link>
+                  {" · "}
+                  <Link to={`/music/album/${track.album_id}`} onClick={onClose} className="hover:text-ink">
+                    {track.album}
+                  </Link>
+                </p>
+                <Slider label="Position" value={s.time} max={s.duration || 1} step={0.1} onChange={music.seek} className="mt-6 w-full" />
+                <div className="mt-1.5 flex justify-between text-[13px] text-soft tabular-nums">
+                  <span>{clock(s.time)}</span>
+                  <span>{clock(s.duration)}</span>
+                </div>
+              </>
+            )}
             <div className="mt-2 flex items-center justify-center gap-3">
               <IconButton icon={Shuffle} label="Shuffle" active={s.shuffled} onClick={music.toggleShuffle} />
               <IconButton icon={SkipBack} label="Previous" size={26} className="size-12 text-ink!" onClick={music.previous} />
@@ -209,7 +223,7 @@ function NowPlaying({ track, onClose }: { track: Track; onClose: () => void }) {
             <div>
               <h3 className="display text-lg">Queue</h3>
               <p className="mt-1 text-[13px] text-soft">
-                {s.index + 1} of {count(s.queue.length, "track")}
+                {s.index + 1} of {count(s.queue.length, track.stream ? "station" : "track")}
               </p>
             </div>
             <Button

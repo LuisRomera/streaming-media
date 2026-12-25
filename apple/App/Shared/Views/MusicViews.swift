@@ -14,6 +14,7 @@ struct ListenNowView: View {
     @State private var mixes = Loader<[Mix]>()
     @State private var albums = Loader<Page<Album>>()
     @State private var playlists = Loader<[Playlist]>()
+    @State private var stations: [Radio] = []
 
     var body: some View {
         let shared = app.isOffline ? nil : history.value
@@ -23,6 +24,11 @@ struct ListenNowView: View {
                 OfflineBanner()
                 if let list = mixes.value, !list.isEmpty {
                     Shelf("Made for You") { ForEach(list) { m in NavigationLink(value: Route.mix(m.id)) { MixCard(mix: m) }.cardButton() } }
+                }
+                if !stations.isEmpty {
+                    Shelf("Radio") { ForEach(stations.prefix(12)) { StationCard(station: $0, list: stations).frame(width: Theme.tile) } } more: {
+                        NavigationLink(value: Route.radio) { ShelfLink("Radio") }.buttonStyle(.plain)
+                    }
                 }
                 if let items = albums.value?.items, !items.isEmpty { EditorialCards(albums: Array(items.prefix(5))) }
                 if !recent.isEmpty { tracks("Recently Played", recent) }
@@ -63,6 +69,8 @@ struct ListenNowView: View {
         async let b: Void = playlists.load(.playlists, app)
         async let c: Void = history.load(.musicHistory, app)
         async let d: Void = mixes.load(.mixes, app)
+        let found = await app.stations().list
+        if found != stations { stations = found }
         _ = await (a, b, c, d)
     }
     private func tracks(_ title: String, _ list: [Track]) -> some View {
@@ -162,7 +170,7 @@ struct MusicLibraryView: View {
     @State private var albums = PagedLoader<Album>()
     private let rows: [(String, String, Route)] = [
         ("Playlists", "music.note.list", .playlists), ("Artists", "music.mic", .artists), ("Albums", "square.stack", .albums),
-        ("Songs", "music.note", .songs), ("Genres", "guitars", .genres), ("Folders", "folder", .musicFolder(path: nil, name: "Folders")),
+        ("Radio", Place.radio.symbol, .radio), ("Songs", "music.note", .songs), ("Genres", "guitars", .genres), ("Folders", "folder", .musicFolder(path: nil, name: "Folders")),
         ("Downloads", "arrow.down.circle", .downloads), ("Watch Sync", "applewatch", .watchSync),
     ]
     var body: some View {

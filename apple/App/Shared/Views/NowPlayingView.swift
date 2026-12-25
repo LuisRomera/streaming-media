@@ -93,9 +93,9 @@ struct NowPlayingView: View {
     private func compactHeader(_ track: Track?) -> some View {
         HStack(spacing: 14) {
             Artwork(Art.artwork(track?.cover), side: 64).frame(width: 64, height: 64).artworkShape(8)
-            VStack(alignment: .leading, spacing: 2) { Text(track?.title ?? "").font(.headline); Text(track?.artist ?? "").foregroundStyle(.secondary) }.lineLimit(1)
+            VStack(alignment: .leading, spacing: 2) { Text(track?.title ?? "").font(.headline); Text(app.audio.detail).foregroundStyle(.secondary) }.lineLimit(1)
             Spacer()
-            if let track { MoreButton(track: track) }
+            if let track, !track.isLive { MoreButton(track: track) }
         }
     }
     @ViewBuilder private var panelView: some View {
@@ -133,22 +133,24 @@ struct PlayerControls: View {
                 HStack {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(track?.title ?? "Not Playing").font(.title2.weight(.bold))
-                        Text(track?.artist ?? "").font(.title3).foregroundStyle(.white.opacity(0.65))
+                        Text(audio.detail).font(.title3).foregroundStyle(.white.opacity(0.65))
                     }
                     .lineLimit(1)
                     Spacer()
-                    if let track { MoreButton(track: track) }
+                    if let track, !track.isLive { MoreButton(track: track) }
                 }
             }
             if let error = audio.error {
                 HStack { Label(error, systemImage: "exclamationmark.triangle"); Spacer(); Button("Dismiss") { audio.clearError() } }.font(.footnote)
             }
-            #if os(tvOS)
-            ClockScrubber(clock: audio.clock) { audio.seek(to: $0) }.focusable()
-                .onMoveCommand { if $0 == .left { audio.seek(to: audio.clock.elapsed - 15) } else if $0 == .right { audio.seek(to: audio.clock.elapsed + 15) } }
-            #else
-            ClockScrubber(clock: audio.clock) { audio.seek(to: $0) }
-            #endif
+            if audio.isLive { OnAirBadge().font(.footnote).frame(height: 44) } else {
+                #if os(tvOS)
+                ClockScrubber(clock: audio.clock) { audio.seek(to: $0) }.focusable()
+                    .onMoveCommand { if $0 == .left { audio.seek(to: audio.clock.elapsed - 15) } else if $0 == .right { audio.seek(to: audio.clock.elapsed + 15) } }
+                #else
+                ClockScrubber(clock: audio.clock) { audio.seek(to: $0) }
+                #endif
+            }
             TransportButtons(size: 38, spacing: 52)
             #if !os(tvOS)
             VolumeSlider()
@@ -254,7 +256,8 @@ struct LyricsView: View {
         .task(id: app.audio.current?.id) {
             lyrics = nil
             isLoading = true
-            guard let track = app.audio.current, let source = await app.audio.source(track, false) else { return isLoading = false }
+            // A radio station would never end loading.
+            guard let track = app.audio.current, !track.isLive, let source = await app.audio.source(track, false) else { return isLoading = false }
             let found = await LyricsLoader.load(source, ext: track.ext)
             guard !Task.isCancelled else { return }
             lyrics = found
@@ -399,7 +402,7 @@ struct MiniPlayer: View {
                     Artwork(Art.artwork(track.cover), side: 40).frame(width: plain ? 34 : 42, height: plain ? 34 : 42).artworkShape(Theme.Radius.small)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(track.title).font(.subheadline.weight(.semibold))
-                        Text(track.artist).font(.caption).foregroundStyle(.secondary)
+                        Text(app.audio.detail).font(.caption).foregroundStyle(.secondary)
                     }
                     .lineLimit(1)
                     Spacer(minLength: 0)
@@ -418,7 +421,7 @@ struct MiniPlayer: View {
             }.onEnded(finish))
             .modifier(Surface(plain: plain))
             .accessibilityElement(children: .contain)
-            .accessibilityLabel("Now playing: \(track.title), \(track.artist)")
+            .accessibilityLabel("Now playing: \(track.title), \(app.audio.detail)")
             .accessibilityAction(named: "Show player") { nav.showsPlayer = true }
         } else if plain {
             Label("Not Playing", systemImage: "music.note").font(.subheadline).foregroundStyle(.secondary).frame(maxWidth: .infinity)

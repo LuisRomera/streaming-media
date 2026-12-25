@@ -48,6 +48,7 @@ public extension Resource where Value == ArtistDetail { static func artist(_ id:
 public extension Resource where Value == AlbumDetail { static func album(_ id: MediaID) -> Self { .init("/music/albums/\(id)") } }
 public extension Resource where Value == [Genre] { static var genres: Self { .init("/music/genres") } }
 public extension Resource where Value == [Playlist] { static var playlists: Self { .init("/music/playlists") } }
+public extension Resource where Value == [Radio] { static var radios: Self { .init("/music/radios") } }
 public extension Resource where Value == PlaylistDetail { static func playlist(_ id: MediaID) -> Self { .init("/music/playlists/\(id)") } }
 public extension Resource where Value == MusicFolderListing {
     static func musicFolder(_ path: String?) -> Self { .init("/music/folders", path.map { [.init(name: "path", value: $0)] } ?? []) }
@@ -183,6 +184,14 @@ public extension APIClient {
         try await send("PATCH", "/music/playlists/\(id)", Name(name: name), as: Acknowledged.self)
     }
     nonisolated func deletePlaylist(_ id: MediaID) async throws { try await delete("/music/playlists/\(id)") }
+
+    /// Adds a station, or changes it if it already has an identifier.
+    nonisolated func saveRadio(_ id: MediaID?, name: String, url: String, genre: String?) async throws {
+        struct Body: Encodable, Sendable { var name, url: String; var genre: String? }
+        let body = Body(name: name, url: url, genre: genre)
+        if let id { try await send("PUT", "/music/radios/\(id)", body, as: Acknowledged.self) } else { try await send("POST", "/music/radios", body, as: Created.self) }
+    }
+    nonisolated func deleteRadio(_ id: MediaID) async throws { try await delete("/music/radios/\(id)") }
 
     /// The file itself doesn't change.
     nonisolated func rotate(_ file: MediaID, to degrees: Int) async throws {

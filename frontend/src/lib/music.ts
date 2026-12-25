@@ -64,6 +64,7 @@ const MIME: Record<string, string> = {
 const undecodable = new Set<number>();
 
 function url(t: Track): string {
+  if (t.stream) return t.stream;
   const native = t.ext && MIME[t.ext] && audio.canPlayType(MIME[t.ext]) !== "" && !undecodable.has(t.id);
   return `/api/files/${t.id}/stream${native ? "" : "?compatible=true"}`;
 }
@@ -73,6 +74,14 @@ const set = useMusic.setState;
 let failures = 0;
 
 export const currentTrack = (s: Music): Track | undefined => s.queue[s.index];
+
+/** Stops receiving a station, which goes on without us: playing it again joins it where it is by then. */
+function disconnect() {
+  audio.pause();
+  audio.removeAttribute("src");
+  audio.load();
+  set({ playing: false, time: 0 });
+}
 
 /** Seconds of the current track that have been heard, skipping what was jumped over. */
 let heard = 0;
@@ -143,12 +152,18 @@ export const music = {
     load(true);
   },
   toggle() {
-    if (!currentTrack(get())) return;
-    if (!audio.src) load(true);
+    const track = currentTrack(get());
+    if (!track) return;
+    // Before it starts to sound, a station is still paused for the browser.
+    if (track.stream && (get().playing || !audio.paused)) disconnect();
+    else if (!audio.src || track.stream) load(true);
     else if (audio.paused) void audio.play().catch(() => undefined);
     else audio.pause();
   },
-  pause: () => audio.pause(),
+  pause() {
+    if (!currentTrack(get())?.stream) audio.pause();
+    else if (audio.src) disconnect();
+  },
   jump(index: number) {
     set({ index });
     load(true);
@@ -168,10 +183,14 @@ export const music = {
     }
   },
   previous() {
-    if (audio.currentTime > 3 || get().index === 0) audio.currentTime = 0;
-    else music.jump(get().index - 1);
+    const { index, queue } = get();
+    // A station has no beginning to go back to.
+    if (queue[index]?.stream) music.jump(index > 0 ? index - 1 : queue.length - 1);
+    else if (audio.currentTime > 3 || index === 0) audio.currentTime = 0;
+    else music.jump(index - 1);
   },
   seek(t: number) {
+    if (currentTrack(get())?.stream) return;
     if (!audio.src) load(false);
     audio.currentTime = t;
     set({ time: t });
@@ -249,12 +268,27 @@ audio.addEventListener("timeupdate", () => {
 audio.addEventListener("durationchange", () => {
   if (Number.isFinite(audio.duration)) set({ duration: audio.duration });
 });
-audio.addEventListener("ended", () => music.next(true));
+/** Last time a station was joined again after its connection was lost. */
+let rejoined = 0;
+function lost(track: Track) {
+  if (Date.now() - rejoined > 20_000) {
+    rejoined = Date.now();
+    load(true);
+    return;
+  }
+  disconnect();
+  toast(`“${track.title}” isn't broadcasting right now`, true);
+}
+audio.addEventListener("ended", () => {
+  const track = currentTrack(get());
+  if (track?.stream) lost(track);
+  else music.next(true);
+});
 audio.addEventListener("playing", () => {
   failures = 0;
   const s = get();
   const next = s.queue[s.index + 1];
-  if (next) {
+  if (next && !next.stream) {
     const src = url(next);
     if (!upcoming.src.endsWith(src)) upcoming.src = src;
   }
@@ -262,6 +296,7 @@ audio.addEventListener("playing", () => {
 audio.addEventListener("error", () => {
   const track = currentTrack(get());
   if (!track || !audio.src) return;
+  if (track.stream) return lost(track);
   if (!undecodable.has(track.id) && !audio.src.includes("compatible")) {
     undecodable.add(track.id);
     load(true);
