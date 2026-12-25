@@ -1,10 +1,11 @@
 //! Movies, shows and documentaries.
-use super::{as_json, hot, ok, page, JsonResult, Query};
+use super::{hot, ok, page, JsonResult, Query};
 use crate::{
     db,
     error::{ApiResult, AppError},
     media_processing::images,
     metadata::{artwork, tmdb},
+    now,
     scanner::parser::sort_key,
     state::AppState,
 };
@@ -15,18 +16,21 @@ use axum::{
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
-use sqlx::{Postgres, QueryBuilder};
+use sqlx::{QueryBuilder, Sqlite};
 
-/// Columns of a poster card. `total`/`watched` count episodes (1 for a movie).
-pub const CARD: &str =
-    "t.id, t.kind, t.category, t.title, t.year, t.rating, t.poster, t.match_state,
-    c.total, c.watched, c.thumb_file";
-pub const CARD_JOIN: &str = "LEFT JOIN LATERAL (
-    SELECT count(DISTINCT COALESCE(f.episode_id, 0)) AS total,
-           count(DISTINCT COALESCE(f.episode_id, 0)) FILTER (WHERE p.watched) AS watched,
-           min(f.file_id) AS thumb_file
-    FROM title_files f LEFT JOIN playback_progress p ON p.file_id = f.file_id
-    WHERE f.title_id = t.id) c ON true";
+/// Episodes of the title `t`, 1 for a movie.
+pub const TOTAL: &str =
+    "(SELECT count(DISTINCT COALESCE(x.episode_id, 0)) FROM title_files x WHERE x.title_id = t.id)";
+/// Those that have been watched, in any of their files.
+pub const WATCHED: &str = "(SELECT count(DISTINCT COALESCE(x.episode_id, 0)) FROM title_files x
+    JOIN playback_progress y ON y.file_id = x.file_id WHERE x.title_id = t.id AND y.watched)";
+pub const FIRST_FILE: &str = "(SELECT min(x.file_id) FROM title_files x WHERE x.title_id = t.id)";
+/// Columns of a poster card, from `titles t`. `total` and `watched` can also be used to filter.
+pub const CARD: &str = "t.id, t.kind, t.category, t.title, t.year, t.rating, t.poster, t.match_state,
+    (SELECT count(DISTINCT COALESCE(x.episode_id, 0)) FROM title_files x WHERE x.title_id = t.id) AS total,
+    (SELECT count(DISTINCT COALESCE(x.episode_id, 0)) FROM title_files x
+        JOIN playback_progress y ON y.file_id = x.file_id WHERE x.title_id = t.id AND y.watched) AS watched,
+    (SELECT min(x.file_id) FROM title_files x WHERE x.title_id = t.id) AS thumb_file";
 
 #[derive(Deserialize)]
 pub struct List {
@@ -52,27 +56,29 @@ pub enum Sort {
 }
 
 impl Sort {
-    /// Column, SQL type, comparison and direction for keyset pagination.
-    fn keyset(self) -> (&'static str, &'static str, &'static str, &'static str) {
+    /// Column, comparison and direction for keyset pagination.
+    fn keyset(self) -> (&'static str, &'static str, &'static str) {
         match self {
-            Self::Title => ("t.sort_title", "text", ">", "ASC"),
-            Self::Added => ("t.added_at", "timestamptz", "<", "DESC"),
-            Self::Year => ("t.year", "int", "<", "DESC"),
-            Self::Rating => ("t.rating", "real", "<", "DESC"),
+            Self::Title => ("t.sort_title", ">", "ASC"),
+            Self::Added => ("t.added_at", "<", "DESC"),
+            Self::Year => ("t.year", "<", "DESC"),
+            Self::Rating => ("t.rating", "<", "DESC"),
         }
     }
 }
 
 pub async fn list(State(app): State<AppState>, Query(q): Query<List>) -> JsonResult {
     let limit = page(q.limit);
-    let (col, ty, cmp, dir) = q.sort.keyset();
-    let filters = |b: &mut QueryBuilder<Postgres>| {
+    let (col, cmp, dir) = q.sort.keyset();
+    let filters = |b: &mut QueryBuilder<Sqlite>| {
         b.push(" WHERE t.category = ").push_bind(q.category.clone());
         if let Some(l) = q.library {
             b.push(" AND t.library_id = ").push_bind(l);
         }
         if let Some(g) = &q.genre {
-            b.push(" AND t.genres @> ").push_bind(vec![g.clone()]);
+            b.push(" AND EXISTS (SELECT 1 FROM json_each(t.genres) WHERE value = ")
+                .push_bind(g.clone())
+                .push(")");
         }
         if q.unwatched {
             b.push(
@@ -81,23 +87,16 @@ pub async fn list(State(app): State<AppState>, Query(q): Query<List>) -> JsonRes
             );
         }
     };
-    let mut b = QueryBuilder::new(format!(
-        "SELECT to_jsonb(x) FROM (SELECT {CARD}, ({col})::text AS sort_value FROM titles t {CARD_JOIN}"
-    ));
+    let mut b = QueryBuilder::new(format!("SELECT {CARD}, {col} AS sort_value FROM titles t"));
     filters(&mut b);
     if let Some(c) = &q.cursor {
-        let (value, id): (String, i64) =
-            db::decode_cursor(c).ok_or_else(|| AppError::bad("Invalid cursor"))?;
-        b.push(format!(" AND ({col}, t.id) {cmp} ("))
-            .push_bind(value)
-            .push(format!("::{ty}, "))
-            .push_bind(id)
-            .push(")");
+        b.push(format!(" AND ({col}, t.id) {cmp} "));
+        after(&mut b, c)?;
     }
     b.push(format!(" ORDER BY {col} {dir}, t.id {dir} LIMIT "))
-        .push_bind(limit)
-        .push(") x");
-    let items: Vec<Value> = b.build_query_scalar().fetch_all(&app.db).await?;
+        .push_bind(limit);
+    let mut items = b.build().try_map(db::object).fetch_all(&app.db).await?;
+    let next = next_cursor(&mut items, limit);
 
     let total: Option<i64> = if q.cursor.is_none() {
         let mut b = QueryBuilder::new("SELECT count(*) FROM titles t");
@@ -107,14 +106,37 @@ pub async fn list(State(app): State<AppState>, Query(q): Query<List>) -> JsonRes
         None
     };
     Ok(Json(
-        json!({ "next": next_cursor(&items, limit), "items": items, "total": total }),
+        json!({ "next": next, "items": items, "total": total }),
     ))
 }
 
-/// Cursor for the page after `items`, whose rows carry `sort_value` and `id`.
-pub fn next_cursor(items: &[Value], limit: i64) -> Option<String> {
-    let last = items.last().filter(|_| items.len() as i64 == limit)?;
-    db::encode_cursor(&(last["sort_value"].as_str()?, last["id"].as_i64()?))
+/// Cursor for the page after `items`, whose rows carry `sort_value` and `id`. The value is sent
+/// as text, whatever it is.
+pub fn next_cursor(items: &mut [Value], limit: i64) -> Option<String> {
+    let last = items.last().filter(|_| items.len() as i64 == limit);
+    let next = last.and_then(|l| db::encode_cursor(&(&l["sort_value"], l["id"].as_i64()?)));
+    for item in items {
+        if !item["sort_value"].is_string() {
+            item["sort_value"] = item["sort_value"].to_string().into();
+        }
+    }
+    next
+}
+
+/// Adds the value and the id of a cursor to a comparison.
+pub fn after(b: &mut QueryBuilder<Sqlite>, cursor: &str) -> ApiResult<()> {
+    let invalid = || AppError::bad("Invalid cursor");
+    let (value, id): (Value, i64) = db::decode_cursor(cursor).ok_or_else(invalid)?;
+    b.push("(");
+    match value {
+        Value::String(s) => b.push_bind(s),
+        Value::Number(n) if n.is_i64() => b.push_bind(n.as_i64()),
+        // Ratings are short numbers: 7.3 has to be the same 7.3 that is stored.
+        Value::Number(n) => b.push_bind(n.as_f64().map(|n| f64::from(n as f32))),
+        _ => return Err(invalid()),
+    };
+    b.push(", ").push_bind(id).push(")");
+    Ok(())
 }
 
 #[derive(Deserialize)]
@@ -125,7 +147,7 @@ pub struct Category {
 pub async fn genres(State(app): State<AppState>, Query(q): Query<Category>) -> JsonResult {
     hot(&app, format!("genres:{}", q.category), async {
         let g: Vec<String> = sqlx::query_scalar(
-            "SELECT DISTINCT unnest(genres) AS g FROM titles WHERE category = $1 ORDER BY g",
+            "SELECT DISTINCT g.value FROM titles, json_each(genres) g WHERE category = $1 ORDER BY 1",
         )
         .bind(&q.category)
         .fetch_all(&app.db)
@@ -136,40 +158,35 @@ pub async fn genres(State(app): State<AppState>, Query(q): Query<Category>) -> J
 }
 
 pub async fn detail(State(app): State<AppState>, Path(id): Path<i64>) -> JsonResult {
-    let mut title: Value = sqlx::query_scalar(&as_json(
+    let mut title: Value = sqlx::query(
         "SELECT t.id, t.library_id, t.category, t.kind, t.parsed_title, t.parsed_year, t.title, t.original_title,
-            t.year, t.overview, t.tagline, t.runtime, t.rating, t.certification, t.release_date, t.genres,
-            t.cast_members AS cast, t.poster, t.backdrop, t.tmdb_id, t.match_state, t.locked,
-            t.watchlist_at IS NOT NULL AS watchlist
-         FROM titles t WHERE t.id = $1",
-    ))
-    .bind(id)
+            t.year, t.overview, t.tagline, t.runtime, t.rating, t.certification, t.release_date,
+            t.genres AS \"genres:json\", t.cast_members AS \"cast:json\", t.poster, t.backdrop, t.tmdb_id, t.match_state, t.locked,
+            t.watchlist_at IS NOT NULL AS \"watchlist:bool\"
+         FROM titles t WHERE t.id = $1")
+    .bind(id).try_map(db::object)
     .fetch_one(&app.db)
     .await?;
-    let seasons = as_json(
-        "SELECT number, name, overview, poster FROM seasons WHERE title_id = $1 ORDER BY number",
-    );
-    let episodes = as_json(
-        "SELECT id, season, number, name, overview, still, air_date, runtime, rating
-         FROM episodes WHERE title_id = $1 ORDER BY season, number",
-    );
-    let files = as_json(
-        "SELECT f.id, f.path, f.size, f.duration_ms, f.streams, f.scan_error AS error, tf.episode_id, tf.quality,
-            COALESCE(p.position_ms, 0) AS position_ms, COALESCE(p.watched, false) AS watched
-         FROM title_files tf JOIN files f ON f.id = tf.file_id
-         LEFT JOIN playback_progress p ON p.file_id = f.id
-         WHERE tf.title_id = $1 ORDER BY f.size DESC",
-    );
+    let rows = |sql: &'static str| {
+        sqlx::query(sql)
+            .bind(id)
+            .try_map(db::object)
+            .fetch_all(&app.db)
+    };
     let (seasons, episodes, files) = tokio::try_join!(
-        sqlx::query_scalar::<_, Value>(&seasons)
-            .bind(id)
-            .fetch_all(&app.db),
-        sqlx::query_scalar::<_, Value>(&episodes)
-            .bind(id)
-            .fetch_all(&app.db),
-        sqlx::query_scalar::<_, Value>(&files)
-            .bind(id)
-            .fetch_all(&app.db),
+        rows("SELECT number, name, overview, poster FROM seasons WHERE title_id = $1 ORDER BY number"),
+        rows(
+            "SELECT id, season, number, name, overview, still, air_date, runtime, rating
+             FROM episodes WHERE title_id = $1 ORDER BY season, number"
+        ),
+        rows(
+            "SELECT f.id, f.path, f.size, f.duration_ms, f.streams AS \"streams:json\", f.scan_error AS error,
+                tf.episode_id, tf.quality, COALESCE(p.position_ms, 0) AS position_ms,
+                COALESCE(p.watched, false) AS \"watched:bool\"
+             FROM title_files tf JOIN files f ON f.id = tf.file_id
+             LEFT JOIN playback_progress p ON p.file_id = f.id
+             WHERE tf.title_id = $1 ORDER BY f.size DESC, f.id"
+        ),
     )?;
     title["seasons"] = seasons.into();
     title["episodes"] = episodes.into();
@@ -217,7 +234,7 @@ pub async fn edit(
     .bind(b.tagline)
     .bind(b.certification)
     .bind(b.rating.unwrap_or(0.0).clamp(0.0, 10.0))
-    .bind(genres)
+    .bind(db::list(&genres))
     .execute(&app.db)
     .await?
     .rows_affected();
@@ -230,10 +247,11 @@ pub async fn edit(
 
 /// Titles saved to watch later, the latest first.
 pub async fn watchlist(State(app): State<AppState>) -> JsonResult {
-    let rows: Vec<Value> = sqlx::query_scalar(&as_json(&format!(
-        "SELECT {CARD} FROM titles t {CARD_JOIN} WHERE t.watchlist_at IS NOT NULL
+    let rows: Vec<Value> = sqlx::query(&format!(
+        "SELECT {CARD} FROM titles t WHERE t.watchlist_at IS NOT NULL
          ORDER BY t.watchlist_at DESC, t.id DESC"
-    )))
+    ))
+    .try_map(db::object)
     .fetch_all(&app.db)
     .await?;
     Ok(Json(json!(rows)))
@@ -250,10 +268,11 @@ pub async fn set_watchlist(
     Json(b): Json<Listed>,
 ) -> JsonResult {
     let n = sqlx::query(
-        "UPDATE titles SET watchlist_at = CASE WHEN $2 THEN COALESCE(watchlist_at, now()) END WHERE id = $1",
+        "UPDATE titles SET watchlist_at = CASE WHEN $2 THEN COALESCE(watchlist_at, $3) END WHERE id = $1",
     )
     .bind(id)
     .bind(b.listed)
+    .bind(db::utc(chrono::Utc::now()))
     .execute(&app.db)
     .await?
     .rows_affected();
@@ -321,10 +340,10 @@ pub async fn watched(
     Json(b): Json<Watched>,
 ) -> JsonResult {
     sqlx::query(
-        "INSERT INTO playback_progress (file_id, watched)
+        concat!("INSERT INTO playback_progress (file_id, watched)
          SELECT DISTINCT tf.file_id, $2 FROM title_files tf LEFT JOIN episodes e ON e.id = tf.episode_id
-         WHERE tf.title_id = $1 AND ($3::int IS NULL OR e.season = $3) AND ($4::bigint IS NULL OR e.id = $4)
-         ON CONFLICT (file_id) DO UPDATE SET watched = EXCLUDED.watched, position_ms = 0, updated_at = now()",
+         WHERE tf.title_id = $1 AND ($3 IS NULL OR e.season = $3) AND ($4 IS NULL OR e.id = $4)
+         ON CONFLICT (file_id) DO UPDATE SET watched = EXCLUDED.watched, position_ms = 0, updated_at = ", now!()),
     )
     .bind(id)
     .bind(b.watched)

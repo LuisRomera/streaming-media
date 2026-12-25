@@ -1,11 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
-import { MoreHorizontal, Pause, Pencil, Play, Plus, Radio as RadioIcon, Search, Trash2 } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { ImageUp, MoreHorizontal, Pause, Pencil, Play, Plus, Radio as RadioIcon, Search, Trash2 } from "lucide-react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { COVER_HEIGHT } from "../components/cards";
 import { VirtualGrid } from "../components/scroll";
 import { StationTile } from "../components/station";
 import { Button, cx, Empty, Failure, Field, inputClass, Menu, Modal, PageHeader, Spinner } from "../components/ui";
-import { api, queryClient } from "../lib/api";
+import { api, artwork, queryClient } from "../lib/api";
 import { currentTrack, music, useMusic } from "../lib/music";
 import { address, asTrack } from "../lib/radio";
 import type { Radio } from "../lib/types";
@@ -75,7 +75,7 @@ export function RadioPage() {
                   className="block w-full text-left"
                 >
                   <div className="frame relative">
-                    <StationTile name={r.name} className="aspect-square" />
+                    <StationTile name={r.name} image={r.image && artwork(r.image)} className="aspect-square" />
                     <span
                       className={cx(
                         "absolute top-2.5 right-2.5 flex size-10 items-center justify-center rounded-full bg-ink text-bg shadow-lg transition-opacity",
@@ -112,16 +112,37 @@ function StationForm({ station, onClose }: { station: Radio | null; onClose: () 
   const [name, setName] = useState(station?.name ?? "");
   const [url, setUrl] = useState(station?.url ?? "");
   const [genre, setGenre] = useState(station?.genre ?? "");
+  // A new picture, `null` to have none, or `undefined` to leave the one there is.
+  const [picture, setPicture] = useState<File | null>();
+  const [preview, setPreview] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [created, setCreated] = useState<number>();
+  const chooser = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (!picture) return setPreview(null);
+    const address = URL.createObjectURL(picture);
+    setPreview(address);
+    return () => URL.revokeObjectURL(address);
+  }, [picture]);
+  const image = picture === undefined ? station?.image && artwork(station.image) : preview;
   const save = async (e: FormEvent) => {
     e.preventDefault();
     setBusy(true);
     const body = { name, url: address(url), genre: genre.trim() || null };
-    const saved = await attempt(() => (station ? api.put(`/music/radios/${station.id}`, body) : api.post("/music/radios", body)));
+    const saved = await attempt(async () => {
+      let id = station?.id ?? created;
+      if (id) await api.put(`/music/radios/${id}`, body);
+      else {
+        id = (await api.post<{ id: number }>("/music/radios", body)).id;
+        // If only the picture fails, saving again doesn't add the station twice.
+        setCreated(id);
+      }
+      if (picture) await api.put(`/music/radios/${id}/image`, picture);
+      else if (picture === null) await api.delete(`/music/radios/${id}/image`);
+    });
     setBusy(false);
-    if (!saved) return;
     void queryClient.invalidateQueries({ queryKey: KEY });
-    onClose();
+    if (saved) onClose();
   };
   return (
     <Modal
@@ -137,6 +158,34 @@ function StationForm({ station, onClose }: { station: Radio | null; onClose: () 
       }
     >
       <form id="station" onSubmit={(e) => void save(e)} className="space-y-4">
+        <div className="flex items-center gap-4">
+          <StationTile name={name.trim() || "Radio"} image={image} className="frame size-24 shrink-0" />
+          <div className="min-w-0 space-y-2">
+            <div className="flex flex-wrap gap-2">
+              <Button icon={ImageUp} onClick={() => chooser.current?.click()}>
+                {image ? "Change image" : "Choose image"}
+              </Button>
+              {image && (
+                <Button icon={Trash2} onClick={() => setPicture(null)}>
+                  Remove
+                </Button>
+              )}
+            </div>
+            <p className="text-[13px] text-faint">A logo or a photo. Without one, the name is shown.</p>
+          </div>
+          <input
+            ref={chooser}
+            type="file"
+            accept="image/png,image/jpeg,image/webp,image/gif"
+            aria-label="Image of the station"
+            hidden
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (f) setPicture(f);
+              e.target.value = "";
+            }}
+          />
+        </div>
         <Field label="Name" value={name} onChange={(e) => setName(e.target.value)} maxLength={100} autoFocus />
         <Field label="Address of the stream" placeholder="https://" value={url} onChange={(e) => setUrl(e.target.value)} inputMode="url" autoCapitalize="none" spellCheck={false} />
         <Field label="Genre (optional)" value={genre} onChange={(e) => setGenre(e.target.value)} maxLength={100} />

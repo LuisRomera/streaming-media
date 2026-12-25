@@ -1,5 +1,5 @@
 //! Periodic clean-up of caches, sessions and abandoned uploads.
-use crate::state::AppState;
+use crate::{now, state::AppState};
 use std::{path::Path, time::Duration};
 
 /// Deletes the least recently modified files until `dir` is below `max` bytes.
@@ -45,14 +45,18 @@ pub async fn run(app: AppState) {
 }
 
 async fn database(app: &AppState) -> sqlx::Result<()> {
-    sqlx::query("DELETE FROM sessions WHERE expires_at < now()")
+    sqlx::query(concat!("DELETE FROM sessions WHERE expires_at < ", now!()))
         .execute(&app.db)
         .await?;
-    let stale: Vec<String> = sqlx::query_scalar(
-        "DELETE FROM uploads WHERE created_at < now() - interval '3 days' RETURNING temp_path",
-    )
+    let stale: Vec<String> = sqlx::query_scalar(concat!(
+        "DELETE FROM uploads WHERE created_at < ",
+        now!("-3 days"),
+        " RETURNING temp_path"
+    ))
     .fetch_all(&app.db)
     .await?;
+    // Keeps the statistics that queries are planned with up to date.
+    sqlx::query("PRAGMA optimize").execute(&app.db).await?;
     for path in stale {
         let _ = tokio::fs::remove_file(path).await;
     }

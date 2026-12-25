@@ -350,11 +350,12 @@ pub struct ZipRequest {
 
 /// Registers a selection; the browser then downloads it with a plain GET.
 pub async fn prepare_zip(State(app): State<AppState>, Json(b): Json<ZipRequest>) -> JsonResult {
-    let mut raw: Vec<String> =
-        sqlx::query_scalar("SELECT path FROM files WHERE id = ANY($1) ORDER BY path")
-            .bind(&b.ids)
-            .fetch_all(&app.db)
-            .await?;
+    let mut raw: Vec<String> = sqlx::query_scalar(
+        "SELECT path FROM files WHERE id IN (SELECT value FROM json_each($1)) ORDER BY path",
+    )
+    .bind(db::list(&b.ids))
+    .fetch_all(&app.db)
+    .await?;
     raw.extend(b.paths);
     let paths = tokio::task::spawn_blocking({
         let app = app.clone();
@@ -511,12 +512,12 @@ pub async fn upload_create(State(app): State<AppState>, Json(b): Json<UploadCrea
     sqlx::query(
         "INSERT INTO uploads (id, temp_path, final_path, size, overwrite, modified) VALUES ($1,$2,$3,$4,$5,$6)",
     )
-    .bind(id)
+    .bind(id.hyphenated())
     .bind(&temp)
     .bind(&dest)
     .bind(b.size)
     .bind(b.overwrite)
-    .bind(b.modified)
+    .bind(b.modified.map(db::utc))
     .execute(&app.db)
     .await?;
     if b.size == 0 {
@@ -529,7 +530,7 @@ pub async fn upload_create(State(app): State<AppState>, Json(b): Json<UploadCrea
 async fn upload(app: &AppState, id: Uuid) -> ApiResult<(String, String, i64, bool)> {
     Ok(
         sqlx::query_as("SELECT temp_path, final_path, size, overwrite FROM uploads WHERE id = $1")
-            .bind(id)
+            .bind(id.hyphenated())
             .fetch_one(&app.db)
             .await?,
     )
@@ -593,7 +594,7 @@ async fn finish_upload(app: &AppState, id: Uuid) -> ApiResult<()> {
     let (temp, dest, _, overwrite) = upload(app, id).await?;
     let modified: Option<chrono::DateTime<chrono::Utc>> =
         sqlx::query_scalar("SELECT modified FROM uploads WHERE id = $1")
-            .bind(id)
+            .bind(id.hyphenated())
             .fetch_one(&app.db)
             .await?;
     let dest = tokio::task::spawn_blocking({
@@ -623,7 +624,7 @@ async fn finish_upload(app: &AppState, id: Uuid) -> ApiResult<()> {
     })
     .await??;
     sqlx::query("DELETE FROM uploads WHERE id = $1")
-        .bind(id)
+        .bind(id.hyphenated())
         .execute(&app.db)
         .await?;
     reindex(app, vec![dest]);
@@ -634,7 +635,7 @@ pub async fn upload_cancel(State(app): State<AppState>, Path(id): Path<Uuid>) ->
     let _guard = app.lock(format!("upload-{id}")).await;
     let temp: Option<String> =
         sqlx::query_scalar("DELETE FROM uploads WHERE id = $1 RETURNING temp_path")
-            .bind(id)
+            .bind(id.hyphenated())
             .fetch_optional(&app.db)
             .await?;
     if let Some(t) = temp {

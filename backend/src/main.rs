@@ -1,7 +1,12 @@
-use anyhow::{Context, Result};
-use std::net::SocketAddr;
+use anyhow::{bail, Context, Result};
+use std::{net::SocketAddr, path::Path, time::Duration};
 use streaming_media::{
-    api, config::Config, db, intros, maintenance, metadata, scanner::watcher, state::App,
+    api,
+    config::Config,
+    db::{self, Db},
+    import, intros, maintenance, metadata,
+    scanner::watcher,
+    state::App,
 };
 use tracing_subscriber::EnvFilter;
 
@@ -17,12 +22,20 @@ async fn main() -> Result<()> {
     }
     tracing_subscriber::fmt()
         .with_env_filter(
-            EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "info,sqlx=warn,tower_http=warn".into()),
+            // Docker Compose passes it empty when it isn't set.
+            std::env::var("RUST_LOG")
+                .ok()
+                .filter(|v| !v.trim().is_empty())
+                .and_then(|v| EnvFilter::try_new(v).ok())
+                .unwrap_or_else(|| "info,sqlx=warn,tower_http=warn".into()),
         )
         .init();
 
     let cfg = Config::from_env()?;
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if !args.is_empty() {
+        return command(&cfg, &args).await;
+    }
     for dir in ["thumbs", "artwork", "subtitles", "cache"] {
         std::fs::create_dir_all(cfg.data_dir.join(dir))
             .with_context(|| format!("DATA_DIR {:?} is not writable", cfg.data_dir))?;
@@ -30,10 +43,14 @@ async fn main() -> Result<()> {
     // Left over from a previous run.
     let _ = std::fs::remove_dir_all(cfg.data_dir.join("cache/hls"));
 
-    let pool = db::connect(&cfg.database_url, cfg.db_max_connections).await?;
-    let password = api::load_password(&cfg, &pool).await?;
+    let file = cfg.data_dir.join(db::FILE);
+    if let (Some(url), false) = (&cfg.database_url, file.exists()) {
+        import::run(url, &cfg.data_dir).await?;
+    }
+    let db = Db::open(&file, cfg.db_max_connections).await?;
+    let password = api::load_password(&cfg, &db).await?;
     let addr = cfg.bind_addr;
-    let app = App::new(cfg, pool, password).await?;
+    let app = App::new(cfg, db.clone(), password).await?;
     if app.roots.list().is_empty() {
         tracing::warn!("none of the MEDIA_ROOTS folders exists; the file manager will be empty");
     }
@@ -45,6 +62,7 @@ async fn main() -> Result<()> {
     tokio::spawn(maintenance::run(app.clone()));
     tokio::spawn(metadata::music::worker(app.clone()));
     tokio::spawn(intros::worker(app.clone()));
+    tokio::spawn(api::radio_logos(app.clone()));
     tokio::spawn({
         let app = app.clone();
         async move {
@@ -63,6 +81,26 @@ async fn main() -> Result<()> {
     tokio::select! {
         r = axum::serve(listener, service) => r?,
         _ = shutdown() => tracing::info!("shutting down"),
+    }
+    // Leaves everything in a single file. What is still using it isn't worth the wait.
+    let _ = tokio::time::timeout(Duration::from_secs(5), db.close()).await;
+    Ok(())
+}
+
+/// What can be done from a terminal, also while the server is running.
+async fn command(cfg: &Config, args: &[String]) -> Result<()> {
+    let file = cfg.data_dir.join(db::FILE);
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    match args[..] {
+        ["backup", to] => {
+            db::backup(&file, Path::new(to)).await?;
+            println!("Copy written to {to}");
+        }
+        ["reset-password"] => {
+            db::reset_password(&file).await?;
+            println!("AUTH_PASSWORD applies again. Restart the server.");
+        }
+        _ => bail!("Usage: streaming-media [backup FILE | reset-password]"),
     }
     Ok(())
 }

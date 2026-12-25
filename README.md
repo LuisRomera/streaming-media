@@ -3,35 +3,73 @@
 # Streaming Media
 
 Self-hosted server for movies, TV shows, documentaries, music and photos, with a file
-manager. Rust (axum, PostgreSQL, ffmpeg) and React.
+manager. Rust (axum, SQLite, ffmpeg) and React.
 
 ## Start with Docker
 
 Requires Docker Compose 2.20 or later.
 
 ```sh
-cp .env.example .env      # set the media folders and passwords
-docker network create media-db
-docker compose --profile with-db up -d --build
+cp .env.example .env      # set the media folders and a password
+docker compose up -d --build
 ```
 
 Open `http://SERVER_IP:8096`. If `AUTH_PASSWORD` is empty, the generated password is in
 `docker compose logs app`. Then add your folders under **Libraries**.
 
-### Use an existing PostgreSQL container
+Everything the server saves is in the `data` volume: the database, `media.db`, and the thumbnails.
+It must be on a local disk, not in a network folder; your media can be anywhere.
 
-PostgreSQL 13 or later. Create a role and a database in it:
+## Update
 
 ```sh
-docker exec -it CONTAINER psql -U postgres \
-  -c "CREATE ROLE media LOGIN PASSWORD 'change-me'" \
-  -c "CREATE DATABASE media OWNER media"
-docker inspect CONTAINER --format '{{json .NetworkSettings.Networks}}'   # network name
+docker compose up -d --build
 ```
 
-In `.env`, set `DB_NETWORK` to that network and
-`DATABASE_URL=postgres://media:change-me@CONTAINER:5432/media`, then run
-`docker compose up -d --build` without the profile. Tables are created on startup.
+### Update from PostgreSQL
+
+Earlier versions kept their data in PostgreSQL. The first time, start with this command, keeping
+`DATABASE_URL`, `DB_NETWORK` and `POSTGRES_PASSWORD` in your `.env`:
+
+```sh
+docker compose -f docker-compose.yml -f docker-compose.import.yml --profile with-db up -d --build
+```
+
+Leave out `--profile with-db` if PostgreSQL is in a container of your own. The server copies
+everything (libraries, favorites, albums, playlists, progress, corrected dates, trash…) before
+starting, which may take a minute or two, and says so in `docker compose logs app`. PostgreSQL is
+only read. If something fails, the server doesn't start and explains why.
+
+Check that everything is there. From then on use the normal command, and when you no longer want
+to go back, stop PostgreSQL and remove those three lines from `.env`:
+
+```sh
+docker compose -f docker-compose.yml -f docker-compose.import.yml --profile with-db rm -sf postgres
+```
+
+Its data stay in the volume `postgres` until you delete it.
+
+## Backups
+
+This makes a copy of the database while the server is running, and takes it out of the container:
+
+```sh
+docker compose exec app streaming-media backup /data/backup.db
+docker compose cp app:/data/backup.db ./media-backup.db
+docker compose exec app rm /data/backup.db
+```
+
+It has favorites, albums, playlists, progress and corrected dates. Thumbnails and most of the artwork
+can be made again, so they aren't in it. The images that you chose yourself, for radio stations, albums
+or posters, are in the folder `/data/artwork`: copy it too with
+`docker compose cp app:/data/artwork ./media-artwork`. To put a copy back:
+
+```sh
+docker compose stop app
+docker compose run --rm --no-deps -v ./media-backup.db:/backup.db:ro app \
+  sh -c 'rm -f /data/media.db-wal /data/media.db-shm && cp /backup.db /data/media.db'
+docker compose up -d
+```
 
 ## Your files
 
@@ -49,8 +87,7 @@ The password can be changed in *Settings*. From then on `AUTH_PASSWORD` is ignor
 it, go back to `AUTH_PASSWORD` with:
 
 ```sh
-docker compose exec postgres sh -c \
-  'psql -U "$POSTGRES_USER" "$POSTGRES_DB" -c "DELETE FROM settings WHERE key = '"'password_hash'"'"'
+docker compose exec app streaming-media reset-password
 docker compose restart app
 ```
 
@@ -90,7 +127,9 @@ responses. Don't forward the port directly on your router.
 - *Music > Radio* plays stations live from the internet. It starts with thirty, most of them from Spain
   (RockFM, LOS40, Cadena 100…), and you can add, edit or remove them. An address must be the one of
   the sound itself, in MP3 or AAC, and start with `https://`. Each device connects directly to the station,
-  which sees its address, and not through your server.
+  which sees its address, and not through your server. Each one can have an image, a logo or a photo,
+  that you choose when you add or edit it. The first time it starts, the server downloads the logos of
+  the ones it comes with, and keeps them.
 - *Photos > Ignored dates* marks dates that mean nothing (such as the day of a bulk copy);
   their photos go to the end of the timeline as "No date", or are left out of it.
 - Photo dates can be corrected from the selection bar or a photo's details. Corrections are
@@ -108,23 +147,20 @@ responses. Don't forward the port directly on your router.
 - Camera RAW files are shown through their embedded preview.
 - Many folders can exceed the kernel's watch limit; Libraries then shows a warning. Raise it
   with `sudo sysctl fs.inotify.max_user_watches=524288`.
-- Update: `docker compose --profile with-db up -d --build`.
-- Back up the database and the `data` volume.
 
 ## Development
 
-Requires Rust, Node 20 or later, ffmpeg and PostgreSQL. `heif-convert` is needed for HEIC and
+Requires Rust, Node 20 or later and ffmpeg. `heif-convert` is needed for HEIC and
 `exiftool` to write dates into files.
 
 ```sh
-cd backend && DATABASE_URL=postgres://... MEDIA_ROOTS=/path cargo run
+cd backend && MEDIA_ROOTS=/path cargo run
 cd frontend && npm ci && npm run dev          # proxies /api to port 8096
 ```
 
 ```sh
-cd backend && TEST_DATABASE_URL=postgres://... cargo test && cargo clippy --all-targets
+cd backend && cargo test && cargo clippy --all-targets
 cd frontend && npm test && npm run build
 ```
 
-Database tests create and drop their own databases, and are skipped without
-`TEST_DATABASE_URL`.
+Each test uses its own database, in a temporary folder.

@@ -3,8 +3,8 @@ import { address, asTrack, hue } from "./radio";
 
 describe("radio", () => {
   it("never shares its identifier with a file", () => {
-    const t = asTrack({ id: 3, name: "RockFM", url: "https://a/b.mp3", genre: null });
-    expect([t.id, t.stream, t.artist, t.duration_ms]).toEqual([-3, "https://a/b.mp3", "Radio", 0]);
+    const t = asTrack({ id: 3, name: "RockFM", url: "https://a/b.mp3", genre: null, image: "radio-1.webp" });
+    expect([t.id, t.stream, t.artist, t.duration_ms, t.cover]).toEqual([-3, "https://a/b.mp3", "Radio", 0, "radio-1.webp"]);
   });
   it("gives each name its colour", () => {
     // The apps check the same ones.

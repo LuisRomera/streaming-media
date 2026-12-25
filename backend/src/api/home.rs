@@ -1,6 +1,11 @@
 //! Dashboard, search, server info and the event stream.
-use super::{as_json, hot, titles, JsonResult, Query};
-use crate::{db, scanner::parser::match_key, state::AppState};
+use super::{hot, titles, JsonResult, Query};
+use crate::{
+    daily,
+    db::{self, Db},
+    search,
+    state::AppState,
+};
 use axum::{
     extract::State,
     response::sse::{Event, KeepAlive, Sse},
@@ -36,14 +41,15 @@ pub async fn events(
 }
 
 pub async fn system(State(app): State<AppState>) -> JsonResult {
-    let counts: Value = sqlx::query_scalar(&as_json(
+    let counts: Value = sqlx::query(
         "SELECT (SELECT count(*) FROM titles WHERE category = 'movies') AS movies,
                 (SELECT count(*) FROM titles WHERE category = 'shows') AS shows,
                 (SELECT count(*) FROM titles WHERE category = 'documentaries') AS documentaries,
                 (SELECT count(*) FROM tracks) AS tracks,
                 (SELECT count(*) FROM photos WHERE still_id IS NULL) AS photos,
-                (SELECT COALESCE(sum(size), 0)::bigint FROM files) AS bytes",
-    ))
+                (SELECT COALESCE(sum(size), 0) FROM files) AS bytes",
+    )
+    .try_map(db::object)
     .fetch_one(&app.db)
     .await?;
     Ok(Json(json!({
@@ -66,73 +72,81 @@ pub async fn home(State(app): State<AppState>) -> JsonResult {
     hot(&app, "home".into(), async {
         let db = &app.db;
         let cards = |filter: &str| {
-            as_json(&format!(
-                "SELECT {} FROM titles t {} WHERE {filter} ORDER BY t.added_at DESC, t.id DESC LIMIT 20",
-                titles::CARD, titles::CARD_JOIN
-            ))
+            format!(
+                "SELECT {} FROM titles t WHERE {filter} ORDER BY t.added_at DESC, t.id DESC LIMIT 20",
+                titles::CARD
+            )
         };
-        let progress = as_json(&format!(
-            "SELECT DISTINCT ON (p.updated_at, f.id) p.updated_at, p.position_ms, {PLAYABLE}
+        let progress = format!(
+            "SELECT p.updated_at, p.position_ms, {PLAYABLE}
              FROM playback_progress p JOIN files f ON f.id = p.file_id
-             JOIN title_files tf ON tf.file_id = f.id JOIN titles t ON t.id = tf.title_id
-             LEFT JOIN episodes e ON e.id = tf.episode_id
+             JOIN title_files tf ON tf.id = (SELECT min(id) FROM title_files WHERE file_id = f.id)
+             JOIN titles t ON t.id = tf.title_id LEFT JOIN episodes e ON e.id = tf.episode_id
              WHERE NOT p.watched AND p.position_ms > 0
              ORDER BY p.updated_at DESC, f.id LIMIT 20"
-        ));
+        );
         // The episode after the last watched one of each show.
-        let next_up = as_json(&format!(
-            "WITH last AS (
-                SELECT DISTINCT ON (e.title_id) e.title_id, e.season, e.number, p.updated_at
+        let next_up = format!(
+            "WITH seen AS (
+                SELECT e.title_id, e.season, e.number, p.updated_at, row_number() OVER (
+                    PARTITION BY e.title_id ORDER BY p.updated_at DESC, e.season DESC, e.number DESC) AS n
                 FROM playback_progress p JOIN title_files tf ON tf.file_id = p.file_id
-                JOIN episodes e ON e.id = tf.episode_id
-                WHERE p.watched ORDER BY e.title_id, p.updated_at DESC, e.season DESC, e.number DESC)
+                JOIN episodes e ON e.id = tf.episode_id WHERE p.watched)
              SELECT last.updated_at, 0 AS position_ms, {PLAYABLE}
-             FROM last JOIN titles t ON t.id = last.title_id
-             JOIN LATERAL (
-                SELECT e.*, tf.file_id FROM episodes e JOIN title_files tf ON tf.episode_id = e.id
-                WHERE e.title_id = last.title_id AND (e.season, e.number) > (last.season, last.number)
-                ORDER BY e.season, e.number, tf.id LIMIT 1) e ON true
-             JOIN files f ON f.id = e.file_id
+             FROM seen last JOIN titles t ON t.id = last.title_id
+             JOIN title_files tf ON tf.id = (
+                SELECT x.id FROM episodes n JOIN title_files x ON x.episode_id = n.id
+                WHERE n.title_id = last.title_id AND (n.season, n.number) > (last.season, last.number)
+                ORDER BY n.season, n.number, x.id LIMIT 1)
+             JOIN episodes e ON e.id = tf.episode_id JOIN files f ON f.id = tf.file_id
              LEFT JOIN playback_progress p ON p.file_id = f.id
-             WHERE COALESCE(p.position_ms, 0) = 0 AND COALESCE(p.watched, false) = false
+             WHERE last.n = 1 AND COALESCE(p.position_ms, 0) = 0 AND NOT COALESCE(p.watched, false)
              ORDER BY last.updated_at DESC LIMIT 20"
-        ));
+        );
         let (sql_movies, sql_shows, sql_docs) = (
             cards("t.category = 'movies'"),
             cards("t.category = 'shows'"),
             cards("t.category = 'documentaries'"),
         );
-        let sql_albums = as_json(&format!(
-            "SELECT {} ORDER BY a.added_at DESC, a.id DESC LIMIT 20", super::music::ALBUM
-        ));
+        let sql_albums = format!(
+            "SELECT {} ORDER BY a.added_at DESC, a.id DESC LIMIT 20",
+            super::music::ALBUM
+        );
         // Without what has already been watched.
-        let sql_watchlist = as_json(&format!(
-            "SELECT {} FROM titles t {} WHERE t.watchlist_at IS NOT NULL AND c.watched < c.total
+        let sql_watchlist = format!(
+            "SELECT {} FROM titles t WHERE t.watchlist_at IS NOT NULL AND watched < total
              ORDER BY t.watchlist_at DESC, t.id DESC LIMIT 20",
-            titles::CARD, titles::CARD_JOIN
-        ));
+            titles::CARD
+        );
         // A selection for the top of the page that changes every day.
-        let sql_featured = as_json(&format!(
-            "SELECT t.id, t.kind, t.title, t.year, t.rating, t.runtime, t.genres, t.overview, t.poster,
-                    t.backdrop, c.total, c.thumb_file AS file_id
-             FROM titles t {}
-             WHERE t.backdrop IS NOT NULL AND t.overview <> '' AND c.watched < c.total
-             ORDER BY t.rating >= 6.5 DESC, md5(t.id::text || current_date::text) LIMIT 6",
-            titles::CARD_JOIN
-        ));
-        let sql_photos = as_json(&format!(
-            "SELECT {} WHERE p.still_id IS NULL AND p.sort_at >= '0002-01-01' ORDER BY p.sort_at DESC, p.file_id DESC LIMIT 24", super::photos::ITEM
-        ));
+        let sql_featured = format!(
+            "SELECT t.id, t.kind, t.title, t.year, t.rating, t.runtime, t.genres AS \"genres:json\", t.overview,
+                    t.poster, t.backdrop, {} AS total, {} AS file_id
+             FROM titles t
+             WHERE t.backdrop IS NOT NULL AND t.overview <> '' AND {} < total
+             ORDER BY t.rating >= 6.5 DESC, {} LIMIT 6",
+            titles::TOTAL,
+            titles::FIRST_FILE,
+            titles::WATCHED,
+            daily!("t.id")
+        );
+        let sql_photos = format!(
+            "SELECT {} WHERE p.still_id IS NULL AND p.sort_at >= '0002-01-01' ORDER BY p.sort_at DESC, p.file_id DESC LIMIT 24",
+            super::photos::ITEM
+        );
+        let all = |sql: String| async move {
+            sqlx::query(&sql).try_map(db::object).fetch_all(db).await
+        };
         let (progress, next, movies, shows, docs, albums, photos, featured, watchlist) = tokio::try_join!(
-            sqlx::query_scalar::<_, Value>(&progress).fetch_all(db),
-            sqlx::query_scalar::<_, Value>(&next_up).fetch_all(db),
-            sqlx::query_scalar::<_, Value>(&sql_movies).fetch_all(db),
-            sqlx::query_scalar::<_, Value>(&sql_shows).fetch_all(db),
-            sqlx::query_scalar::<_, Value>(&sql_docs).fetch_all(db),
-            sqlx::query_scalar::<_, Value>(&sql_albums).fetch_all(db),
-            sqlx::query_scalar::<_, Value>(&sql_photos).fetch_all(db),
-            sqlx::query_scalar::<_, Value>(&sql_featured).fetch_all(db),
-            sqlx::query_scalar::<_, Value>(&sql_watchlist).fetch_all(db),
+            all(progress),
+            all(next_up),
+            all(sql_movies),
+            all(sql_shows),
+            all(sql_docs),
+            all(sql_albums),
+            all(sql_photos),
+            all(sql_featured),
+            all(sql_watchlist),
         )?;
         Ok(json!({ "continue": progress, "next_up": next, "movies": movies, "shows": shows,
                    "documentaries": docs, "albums": albums, "photos": photos, "featured": featured,
@@ -152,41 +166,69 @@ pub async fn search(State(app): State<AppState>, Query(s): Query<Search>) -> Jso
     if q.is_empty() || q.contains('\0') {
         return Ok(Json(empty));
     }
-    let ts = db::prefix_query(&q);
-    let key = match_key(&q);
-    let run = |sql: String, text: &str| {
-        let (db, ts, q) = (app.db.clone(), ts.clone(), text.to_string());
-        async move {
-            sqlx::query_scalar::<_, Value>(&as_json(&sql))
-                .bind(ts)
-                .bind(q)
-                .fetch_all(&db)
-                .await
-        }
+    let db = &app.db;
+    let music = |table: &'static search::Table, select: &'static str, id: &'static str, limit| {
+        let q = &q;
+        async move { search::rows(db, select, id, &search::find(db, table, q, limit).await?).await }
     };
-    // Full-text prefix match first, trigram similarity to forgive typos.
-    let rank = |alias: &str, col: &str| {
-        format!(
-            "({alias}.search @@ to_tsquery('simple', $1) OR $2 <% {alias}.{col})
-             ORDER BY ts_rank({alias}.search, to_tsquery('simple', $1)) + word_similarity($2, {alias}.{col}) DESC, {alias}.{col}"
-        )
+    let cards = format!("{} FROM titles t", titles::CARD);
+    let titles = async {
+        let ids = search::find(db, &search::TITLES, &q, 30).await?;
+        search::rows(db, &cards, "t.id", &ids).await
     };
     let (titles, artists, albums, tracks, photos) = tokio::try_join!(
-        run(format!("SELECT {} FROM titles t {} WHERE {} LIMIT 30", titles::CARD, titles::CARD_JOIN, rank("t", "sort_title")), &key),
-        run(format!("SELECT {} WHERE {} LIMIT 12", super::music::ARTIST, rank("r", "sort_name")), &key),
-        run(format!("SELECT {} WHERE {} LIMIT 18", super::music::ALBUM, rank("a", "sort_title")), &key),
-        run(format!("SELECT {} WHERE {} LIMIT 30", super::music::TRACK, rank("t", "sort_title")), &key),
-        run(format!(
-            // By file or folder name, ignoring the part above the library's own folder.
-            "SELECT {} CROSS JOIN LATERAL (SELECT '%' || replace(replace(replace($2, '\\', '\\\\'), '%', '\\%'), '_', '\\_') || '%' AS pat) x
-             WHERE $1::text IS NOT NULL AND p.still_id IS NULL AND f.path ILIKE x.pat AND EXISTS (
-                SELECT 1 FROM library_folders lf WHERE lf.library_id = f.library_id
-                AND starts_with(f.path, lf.path || '/') AND substr(f.path, length(lf.path) + 2) ILIKE x.pat)
-             ORDER BY p.sort_at DESC LIMIT 30",
-            super::photos::ITEM
-        ), &q),
+        titles,
+        music(&search::ARTISTS, super::music::ARTIST, "r.id", 12),
+        music(&search::ALBUMS, super::music::ALBUM, "a.id", 18),
+        music(&search::TRACKS, super::music::TRACK, "t.file_id", 30),
+        photos(db, &q),
     )?;
     Ok(Json(
         json!({ "titles": titles, "artists": artists, "albums": albums, "tracks": tracks, "photos": photos }),
     ))
+}
+
+/// Photos by file or folder name, ignoring the part above the library's own folder.
+async fn photos(db: &Db, q: &str) -> sqlx::Result<Vec<Value>> {
+    let mut only: Option<String> = None;
+    // The index has every three letters, so it can't find less than that.
+    let (matches, text) = if q.chars().count() >= 3 {
+        (
+            "p.file_id IN (SELECT rowid FROM photo_paths WHERE photo_paths MATCH $1)",
+            search::quoted(q),
+        )
+    } else {
+        let text = q
+            .replace('\\', "\\\\")
+            .replace('%', "\\%")
+            .replace('_', "\\_");
+        // Few with these letters are found in the index of the paths. When there are many, the first
+        // ones of the timeline appear soon.
+        only = sqlx::query_scalar(
+            r"SELECT CASE WHEN count(*) <= 1000 THEN json_group_array(id) END
+              FROM (SELECT id FROM files WHERE path LIKE '%' || $1 || '%' ESCAPE '\' LIMIT 1001)",
+        )
+        .bind(&text)
+        .fetch_one(db)
+        .await?;
+        (
+            r"EXISTS (SELECT 1 FROM library_folders l WHERE l.library_id = f.library_id
+              AND f.path >= l.path || '/' AND f.path < l.path || '0'
+              AND substr(f.path, length(l.path) + 2) LIKE '%' || $1 || '%' ESCAPE '\')",
+            text,
+        )
+    };
+    let among = match only {
+        Some(_) => "AND p.file_id IN (SELECT value FROM json_each($2))",
+        None => "",
+    };
+    let sql = format!(
+        "SELECT {} WHERE p.still_id IS NULL AND {matches} {among} ORDER BY p.sort_at DESC, p.file_id DESC LIMIT 30",
+        super::photos::ITEM
+    );
+    let mut query = sqlx::query(&sql).bind(text);
+    if let Some(ids) = only {
+        query = query.bind(ids);
+    }
+    query.try_map(db::object).fetch_all(db).await
 }

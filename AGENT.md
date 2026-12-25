@@ -7,7 +7,7 @@ Top priorities are **raw speed**, **low resource consumption**, and a **modern, 
 
 ## Autonomous Execution Mode (Mandatory)
 - **Build the entire application in one pass without stopping to ask questions or request approval.**
-- If environment details are missing (media paths, PostgreSQL credentials, or a TMDB API key), provide sensible defaults in `.env.example`. Ensure the application boots and works cleanly even without `TMDB_API_KEY` set (displaying local files and allowing metadata rescans once the key is added).
+- If environment details are missing (media paths or a TMDB API key), provide sensible defaults in `.env.example`. Ensure the application boots and works cleanly even without `TMDB_API_KEY` set (displaying local files and allowing metadata rescans once the key is added).
 - **Continuous self-verification:** Compile, lint, and test as you go (`cargo check`, `cargo clippy`, `cargo test`, `npm run build`). Fix every compiler warning, type error, or failing test yourself before moving on.
 - Do not leave stubs, empty handlers, or `TODO` placeholders. Implement the full working logic end-to-end.
 
@@ -17,8 +17,8 @@ Top priorities are **raw speed**, **low resource consumption**, and a **modern, 
 
 ### Backend (Rust)
 - **HTTP Framework:** `axum` on `tokio` (fully asynchronous, high concurrency).
-- **Database:** Connects to an existing PostgreSQL instance in Docker (configured via `DATABASE_URL` in `.env`) using `sqlx` with embedded migrations (`sqlx::migrate!`) that run automatically on startup.
-  - Design the schema for speed: composite indexes, cursor-based (*keyset*) pagination to handle hundreds of thousands of files without slowdown, and native PostgreSQL full-text search (`tsvector` + `pg_trgm`).
+- **Database:** SQLite, in a single file inside `DATA_DIR`, using `sqlx` with embedded migrations (`sqlx::migrate!`) that run automatically on startup. (It was PostgreSQL at first; `src/import.rs` copies the data of those versions.)
+  - Design the schema for speed: composite indexes, cursor-based (*keyset*) pagination to handle hundreds of thousands of files without slowdown, and native full-text search (FTS5, with trigrams for typos).
   - Use an in-memory Rust cache (`moka`) for hot queries, sessions, metadata, and thumbnail lookups. If you include an optional cache service in Docker (such as Valkey/Redis), make it strictly optional with automatic fallback to in-memory caching so startup works out of the box.
 - **Media Processing:**
   - **Photos:** Fast, parallel generation of multi-resolution WebP thumbnails and lightweight inline previews (*blurhash* or tiny base64 placeholders) using `image` and `fast_image_resize`. Extract EXIF metadata (original capture date, camera model, GPS coordinates, dimensions, auto-orientation).
@@ -70,17 +70,17 @@ Top priorities are **raw speed**, **low resource consumption**, and a **modern, 
 ## Required Structure & Deliverables
 Structure the repository as a clean monorepo (`backend/` and `frontend/`) containing:
 1. **Modular Rust Backend** (`config`, `db`, `api`, `scanner`, `metadata`, `media_processing`, `file_manager`, `streaming`, `events`) with no `.unwrap()` calls in production request paths.
-2. **PostgreSQL SQL Migrations** with all performance indexes and full-text search triggers configured.
+2. **SQL Migrations** with all performance indexes and full-text search triggers configured.
 3. **Complete Frontend** wired to all live backend endpoints.
 4. **Automated Tests** covering file manager path-traversal security, media filename parsing, core database queries/migrations, and the production frontend build.
-5. **Docker Deployment:** Multi-stage `Dockerfile` (building the frontend and the release Rust binary with `ffmpeg` installed) and a `docker-compose.yml` configured to attach to an existing PostgreSQL container in Docker (plus an optional `postgres` service under `profiles: ["with-db"]` for standalone testing).
-6. **`.env.example` and `README.md`** with clear, exact commands to connect to an existing Docker PostgreSQL database and launch the server quickly.
+5. **Docker Deployment:** Multi-stage `Dockerfile` (building the frontend and the release Rust binary with `ffmpeg` installed) and a `docker-compose.yml` with only the server.
+6. **`.env.example` and `README.md`** with clear, exact commands to launch the server quickly.
 
 ---
 
 ## Internal Execution Order
 Follow this sequence uninterrupted until everything compiles, passes tests, and is ready to run:
-1. Set up the monorepo layout, `.env.example`, and the PostgreSQL schema/migrations with indexes.
+1. Set up the monorepo layout, `.env.example`, and the database schema/migrations with indexes.
 2. Build the complete Rust backend: database layer, secure file manager, library management, concurrent scanner, EXIF/thumbnail pipeline, TMDB/MusicBrainz metadata clients, `Range` + HLS streaming, and SSE progress events.
 3. Build the complete React + TypeScript + Tailwind frontend: dashboard, movie/TV/documentary libraries, Google Photos-style module (virtualized timeline, date scrubber, albums/folders, slideshow/video mode), persistent music player, and file/library manager.
 4. Add `Dockerfile`, `docker-compose.yml`, and `README.md`.

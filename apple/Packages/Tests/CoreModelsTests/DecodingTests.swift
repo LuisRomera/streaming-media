@@ -167,9 +167,9 @@ struct DecodingTests {
     }
 
     @Test func radio() throws {
-        let list = try ServerJSON.decode([Radio].self, from: Data(#"[{"id":1,"name":"RockFM","url":"https://a/b.mp3","genre":"Rock"},{"id":2,"name":"X","url":"https://a/c","genre":null}]"#.utf8))
+        let list = try ServerJSON.decode([Radio].self, from: Data(#"[{"id":1,"name":"RockFM","url":"https://a/b.mp3","genre":"Rock"},{"id":2,"name":"X","url":"https://a/c","genre":null,"image":"radio-1.webp"}]"#.utf8))
         let track = list[0].track
-        #expect(track.isLive && track.id == -1 && track.cover == "station:RockFM" && track.artist == "Rock" && list[1].track.artist == "Radio")
+        #expect(track.isLive && track.id == -1 && track.cover == "station:RockFM" && track.artist == "Rock" && list[1].track.artist == "Radio" && list[1].track.cover == "radio-1.webp")
         // The same colours as the web.
         #expect(Radio.hue("RockFM") == 286 && Radio.hue("Radiolé") == 128)
         #expect(Radio.address(" radio.com/live ") == "https://radio.com/live" && Radio.address("http://a") == "http://a" && Radio.address(" ").isEmpty)
@@ -177,7 +177,7 @@ struct DecodingTests {
 
     /// The list for older servers is the one that the server starts with.
     @Test func builtInStations() throws {
-        let file = URL(filePath: #filePath).appending(path: "../../../../../backend/migrations/0009_radios.sql").standardized
+        let file = URL(filePath: #filePath).appending(path: "../../../../../backend/migrations/0001_init.sql").standardized
         let sql = try String(contentsOf: file, encoding: .utf8)
         let rows = sql.matches(of: /\((\d+), '([^']*)', '([^']*)', '([^']*)'\)/).map { Radio(id: Int64($0.1) ?? 0, name: String($0.2), url: String($0.4), genre: String($0.3)) }
         #expect(rows.count == 30 && rows == Radio.builtIn)

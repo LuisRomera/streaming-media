@@ -2,6 +2,10 @@ import APIClient
 import CoreModels
 import DesignSystem
 import SwiftUI
+#if !os(tvOS)
+import PhotosUI
+import UniformTypeIdentifiers
+#endif
 
 /// Radio stations of the internet, which play live from their own address.
 struct RadioView: View {
@@ -100,8 +104,19 @@ private struct StationForm: View {
     @State private var name: String
     @State private var url: String
     @State private var genre: String
+    @State private var picture = Picture.same
+    @State private var photo: PhotosPickerItem?
+    @State private var isChoosingPhoto = false
+    @State private var isChoosingFile = false
+    /// Once added, in case only the picture fails: saving again doesn't add it twice.
+    @State private var created: MediaID?
     @State private var isSaving = false
     @State private var error: String?
+
+    private enum Picture {
+        /// The one that the station has.
+        case same, none, new(Data, CGImage)
+    }
 
     init(station: Radio?) {
         self.station = station
@@ -112,6 +127,20 @@ private struct StationForm: View {
     var body: some View {
         NavigationStack {
             Form {
+                Section {
+                    HStack(spacing: 16) {
+                        preview.frame(width: 84, height: 84).artworkShape()
+                        VStack(alignment: .leading, spacing: 10) {
+                            Menu(hasPicture ? "Change Image" : "Choose Image", systemImage: "photo") {
+                                Button("Photos", systemImage: "photo.on.rectangle") { isChoosingPhoto = true }
+                                Button("Files", systemImage: "folder") { isChoosingFile = true }
+                            }
+                            .fixedSize()
+                            if hasPicture { Button("Remove Image", role: .destructive) { photo = nil; picture = .none } }
+                        }
+                        .buttonStyle(.borderless)
+                    }
+                } footer: { Text("A logo or a photo. Without one, the name is shown.") }
                 Section {
                     TextField("Name", text: $name)
                     TextField("Address of the Stream", text: $url, prompt: Text(verbatim: "https://"))
@@ -124,6 +153,21 @@ private struct StationForm: View {
                 if let error { Text(error).foregroundStyle(.red) }
             }
             .formStyle(.grouped)
+            .photosPicker(isPresented: $isChoosingPhoto, selection: $photo, matching: .images)
+            .fileImporter(isPresented: $isChoosingFile, allowedContentTypes: [.image]) { result in
+                guard case .success(let file) = result else { return }
+                Task {
+                    await use {
+                        let isOpen = file.startAccessingSecurityScopedResource()
+                        defer { if isOpen { file.stopAccessingSecurityScopedResource() } }
+                        return try Data(contentsOf: file)
+                    }
+                }
+            }
+            .task(id: photo) {
+                guard let photo else { return }
+                await use { try await photo.loadTransferable(type: Data.self) }
+            }
             .navigationTitle(station == nil ? "Add Station" : "Edit Station").inlineTitle()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
@@ -133,10 +177,30 @@ private struct StationForm: View {
             }
         }
         #if os(macOS)
-        .frame(width: 440, height: 300)
+        .frame(width: 440, height: 420)
         #else
-        .presentationDetents([.medium, .large])
+        .presentationDetents([.large])
         #endif
+    }
+    private var hasPicture: Bool {
+        switch picture {
+        case .same: station?.image != nil
+        case .none: false
+        case .new: true
+        }
+    }
+    @ViewBuilder private var preview: some View {
+        if case .new(_, let image) = picture {
+            Image(decorative: image, scale: 1).resizable().scaledToFill()
+        } else {
+            let shown = Radio(id: 0, name: name.isEmpty ? "Radio" : name, url: "", image: hasPicture ? station?.image : nil)
+            Artwork(Art.artwork(shown.track.cover), side: 84, symbol: Place.radio.symbol)
+        }
+    }
+    private func use(_ load: @escaping @Sendable () async throws -> Data?) async {
+        let result = await Task.detached { try await load().flatMap { JPEG.prepare($0, side: 1200) } }.result
+        guard !Task.isCancelled else { return }
+        if case .success(let new?) = result { (picture, error) = (.new(new.data, new.image), nil) } else { error = "The image can't be opened." }
     }
     private func save() async {
         guard let client = app.client else { return }
@@ -144,7 +208,13 @@ private struct StationForm: View {
         defer { isSaving = false }
         let genre = genre.trimmingCharacters(in: .whitespaces)
         do {
-            try await client.saveRadio(station?.id, name: name, url: Radio.address(url), genre: genre.isEmpty ? nil : genre)
+            let id = try await client.saveRadio(station?.id ?? created, name: name, url: Radio.address(url), genre: genre.isEmpty ? nil : genre)
+            created = id
+            switch picture {
+            case .same: break
+            case .none: try await client.setRadioImage(id, nil)
+            case .new(let data, _): try await client.setRadioImage(id, data)
+            }
             app.contentsChanged()
             dismiss()
         } catch { self.error = error.localizedDescription }

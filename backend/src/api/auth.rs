@@ -2,8 +2,9 @@
 use super::{ok, JsonResult};
 use crate::{
     config::Config,
+    db::{self, Db},
     error::{ApiResult, AppError},
-    settings,
+    now, settings,
     state::AppState,
 };
 use anyhow::{anyhow, Context, Result};
@@ -18,11 +19,11 @@ use axum::{
     response::{IntoResponse, Response},
     Json,
 };
+use chrono::{TimeDelta, Utc};
 use rand::{distributions::Alphanumeric, Rng, RngCore};
 use serde::Deserialize;
 use serde_json::json;
 use sha2::{Digest, Sha256};
-use sqlx::PgPool;
 use std::{
     io::Write,
     net::{IpAddr, SocketAddr},
@@ -63,7 +64,7 @@ impl Password {
 
 /// The password saved from the web page, else `AUTH_PASSWORD`, else one generated on first
 /// start and kept in `DATA_DIR`.
-pub async fn load_password(cfg: &Config, db: &PgPool) -> Result<Option<Password>> {
+pub async fn load_password(cfg: &Config, db: &Db) -> Result<Option<Password>> {
     if cfg.auth_disabled {
         tracing::warn!(
             "AUTH_DISABLED is set: anyone who can reach this server can browse, upload and delete files"
@@ -122,9 +123,11 @@ async fn signed_in(app: &AppState, headers: &HeaderMap) -> ApiResult<bool> {
     if app.sessions.contains_key(&hash) {
         return Ok(true);
     }
-    let valid: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM sessions WHERE token_hash = $1 AND expires_at > now())",
-    )
+    let valid: bool = sqlx::query_scalar(concat!(
+        "SELECT EXISTS (SELECT 1 FROM sessions WHERE token_hash = $1 AND expires_at > ",
+        now!(),
+        ")"
+    ))
     .bind(&hash[..])
     .fetch_one(&app.db)
     .await?;
@@ -191,9 +194,9 @@ pub async fn login(
     let mut raw = [0u8; 32];
     rand::rngs::OsRng.fill_bytes(&mut raw);
     let token = hex::encode(raw);
-    sqlx::query("INSERT INTO sessions (token_hash, expires_at) VALUES ($1, now() + make_interval(days => $2))")
+    sqlx::query("INSERT INTO sessions (token_hash, expires_at) VALUES ($1, $2)")
         .bind(&sha(token.as_bytes())[..])
-        .bind(DAYS as i32)
+        .bind(db::utc(Utc::now() + TimeDelta::days(DAYS)))
         .execute(&app.db)
         .await?;
     let secure = headers

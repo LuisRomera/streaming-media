@@ -7,7 +7,7 @@ export const asTrack = (r: Radio): Track => ({
   artist: r.genre ?? "Radio",
   album: "Radio",
   stream: r.url,
-  cover: null,
+  cover: r.image,
   genre: r.genre,
   ext: null,
   track_no: 0,

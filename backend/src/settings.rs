@@ -1,6 +1,6 @@
 //! Settings stored in the database, on top of the ones in the environment.
-use crate::config::Config;
-use sqlx::{PgConnection, PgPool};
+use crate::{config::Config, db::Db};
+use sqlx::SqliteConnection;
 use std::{collections::HashMap, sync::Arc};
 
 pub const TMDB_KEY: &str = "tmdb_api_key";
@@ -38,7 +38,7 @@ pub struct Tmdb {
     pub language: String,
 }
 
-pub async fn load(cfg: &Config, db: &PgPool) -> sqlx::Result<Settings> {
+pub async fn load(cfg: &Config, db: &Db) -> sqlx::Result<Settings> {
     let mut saved: HashMap<String, String> = sqlx::query_as("SELECT key, value FROM settings")
         .fetch_all(db)
         .await?
@@ -77,14 +77,14 @@ pub async fn load(cfg: &Config, db: &PgPool) -> sqlx::Result<Settings> {
     })
 }
 
-pub async fn get(db: &PgPool, key: &str) -> sqlx::Result<Option<String>> {
+pub async fn get(db: &Db, key: &str) -> sqlx::Result<Option<String>> {
     sqlx::query_scalar("SELECT value FROM settings WHERE key = $1")
         .bind(key)
         .fetch_optional(db)
         .await
 }
 
-pub async fn save(db: &mut PgConnection, key: &str, value: &str) -> sqlx::Result<()> {
+pub async fn save(db: &mut SqliteConnection, key: &str, value: &str) -> sqlx::Result<()> {
     sqlx::query(
         "INSERT INTO settings (key, value) VALUES ($1, $2)
          ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",

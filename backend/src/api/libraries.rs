@@ -1,5 +1,5 @@
 //! Library management.
-use super::{as_json, ok, JsonResult};
+use super::{ok, JsonResult};
 use crate::{
     db,
     error::{ApiResult, AppError},
@@ -15,14 +15,13 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 pub async fn list(State(app): State<AppState>) -> JsonResult {
-    let mut libs: Vec<Value> = sqlx::query_scalar(&as_json(
+    let mut libs: Vec<Value> = sqlx::query(
         "SELECT l.id, l.name, l.kind, l.watch, l.last_scan_at,
-            ARRAY(SELECT path FROM library_folders f WHERE f.library_id = l.id ORDER BY path) AS folders,
-            count(f.id) AS files, COALESCE(sum(f.size), 0)::bigint AS bytes,
+            (SELECT json_group_array(path ORDER BY path) FROM library_folders f WHERE f.library_id = l.id) AS \"folders:json\",
+            count(f.id) AS files, COALESCE(sum(f.size), 0) AS bytes,
             count(*) FILTER (WHERE f.scan_status = 'error') AS errors
          FROM libraries l LEFT JOIN files f ON f.library_id = l.id
-         GROUP BY l.id ORDER BY l.name, l.id",
-    ))
+         GROUP BY l.id ORDER BY l.name, l.id").try_map(db::object)
     .fetch_all(&app.db)
     .await?;
     let active = app.scanner.active();
@@ -96,11 +95,13 @@ pub async fn create(State(app): State<AppState>, Json(b): Json<Create>) -> JsonR
     .bind(b.watch)
     .fetch_one(&mut *tx)
     .await?;
-    sqlx::query("INSERT INTO library_folders (library_id, path) SELECT $1, unnest($2::text[])")
-        .bind(id)
-        .bind(&folders)
-        .execute(&mut *tx)
-        .await?;
+    sqlx::query(
+        "INSERT INTO library_folders (library_id, path) SELECT $1, value FROM json_each($2)",
+    )
+    .bind(id)
+    .bind(db::list(&folders))
+    .execute(&mut *tx)
+    .await?;
     tx.commit().await?;
     scanner::start(&app, db::library(&app.db, id).await?, Mode::Scan)?;
     resync(&app);
@@ -141,14 +142,16 @@ pub async fn update(
             .bind(id)
             .execute(&mut *tx)
             .await?;
-        sqlx::query("INSERT INTO library_folders (library_id, path) SELECT $1, unnest($2::text[])")
-            .bind(id)
-            .bind(folders)
-            .execute(&mut *tx)
-            .await?;
+        sqlx::query(
+            "INSERT INTO library_folders (library_id, path) SELECT $1, value FROM json_each($2)",
+        )
+        .bind(id)
+        .bind(db::list(folders))
+        .execute(&mut *tx)
+        .await?;
         gone = sqlx::query_scalar(
-            "DELETE FROM files f WHERE library_id = $1 AND NOT EXISTS (
-                SELECT 1 FROM library_folders l WHERE l.library_id = $1 AND starts_with(f.path, l.path || '/'))
+            "DELETE FROM files AS f WHERE library_id = $1 AND NOT EXISTS (
+                SELECT 1 FROM library_folders l WHERE l.library_id = $1 AND f.path >= l.path || '/' AND f.path < l.path || '0')
              RETURNING id",
         )
         .bind(id)
@@ -219,11 +222,10 @@ pub async fn cancel(State(app): State<AppState>, Path(id): Path<i64>) -> JsonRes
 }
 
 pub async fn errors(State(app): State<AppState>, Path(id): Path<i64>) -> JsonResult {
-    let rows: Vec<Value> = sqlx::query_scalar(&as_json(
+    let rows: Vec<Value> = sqlx::query(
         "SELECT path, scan_error AS error FROM files WHERE library_id = $1 AND scan_status = 'error'
-         ORDER BY path LIMIT 500",
-    ))
-    .bind(id)
+         ORDER BY path LIMIT 500")
+    .bind(id).try_map(db::object)
     .fetch_all(&app.db)
     .await?;
     Ok(Json(Value::Array(rows)))

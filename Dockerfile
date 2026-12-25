@@ -12,6 +12,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends gcc g++ make pk
 WORKDIR /src
 # Dependencies are compiled in their own layer, so code changes rebuild quickly.
 COPY backend/Cargo.toml backend/Cargo.lock ./
+COPY backend/.cargo ./.cargo
 RUN mkdir src && echo 'fn main() {}' > src/main.rs && touch src/lib.rs \
     && cargo build --release --locked && rm -r src
 COPY backend/migrations ./migrations

@@ -1,6 +1,6 @@
 //! Subtitles downloaded from OpenSubtitles.
 use super::{ok, JsonResult, Query};
-use crate::{error::AppError, metadata::opensubtitles, state::AppState};
+use crate::{db, error::AppError, metadata::opensubtitles, now, state::AppState};
 use axum::{
     extract::{Path, State},
     Json,
@@ -8,8 +8,8 @@ use axum::{
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-const TRACK: &str = "SELECT jsonb_build_object('track', 'db-' || id, 'language', language, 'title', release, 'burn', false,
-    'forced', false, 'default', false, 'downloaded', true, 'hearing_impaired', hearing_impaired) FROM subtitles";
+const TRACK: &str = "SELECT 'db-' || id AS track, language, release AS title, false AS \"burn:bool\",
+    false AS \"forced:bool\", false AS \"default:bool\", true AS \"downloaded:bool\", hearing_impaired FROM subtitles";
 
 /// Id in the table, from the name of a track.
 pub fn number(track: &str) -> Option<i64> {
@@ -17,15 +17,17 @@ pub fn number(track: &str) -> Option<i64> {
 }
 
 pub async fn tracks(app: &AppState, file: i64) -> sqlx::Result<Vec<Value>> {
-    sqlx::query_scalar(&format!("{TRACK} WHERE file_id = $1 ORDER BY id"))
+    sqlx::query(&format!("{TRACK} WHERE file_id = $1 ORDER BY id"))
         .bind(file)
+        .try_map(db::object)
         .fetch_all(&app.db)
         .await
 }
 
 async fn track(app: &AppState, id: i64) -> sqlx::Result<Value> {
-    sqlx::query_scalar(&format!("{TRACK} WHERE id = $1"))
+    sqlx::query(&format!("{TRACK} WHERE id = $1"))
         .bind(id)
+        .try_map(db::object)
         .fetch_one(&app.db)
         .await
 }
@@ -90,10 +92,14 @@ pub async fn auto(State(app): State<AppState>, Path(file): Path<i64>) -> JsonRes
     }
     let languages = app.subtitles().languages.clone();
     let found = opensubtitles::search(&app, file, &languages).await?;
-    sqlx::query("UPDATE files SET subtitles_at = now() WHERE id = $1")
-        .bind(file)
-        .execute(&app.db)
-        .await?;
+    sqlx::query(concat!(
+        "UPDATE files SET subtitles_at = ",
+        now!(),
+        " WHERE id = $1"
+    ))
+    .bind(file)
+    .execute(&app.db)
+    .await?;
     let best = languages
         .iter()
         .find_map(|l| found.iter().find(|f| &f.language == l));

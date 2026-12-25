@@ -1,11 +1,23 @@
 import { Music2 } from "lucide-react";
+import { useState } from "react";
 import { artwork } from "../lib/api";
 import { hue } from "../lib/radio";
 import type { Track } from "../lib/types";
 import { cx, Picture } from "./ui";
 
-/** Sign of a radio station: its name on its own colour. It grows with the box it is in. */
-export function StationTile({ name, className }: { name: string; className?: string }) {
+/** Picture of a radio station, by its address. Without one, or if it can't be loaded, its sign. */
+export function StationTile({ name, image, className }: { name: string; image?: string | null; className?: string }) {
+  const [failed, setFailed] = useState<string | null>(null);
+  if (!image || failed === image) return <Sign name={name} className={className} />;
+  return (
+    <div className={cx("overflow-hidden bg-raised", className)}>
+      <img src={image} alt={name} decoding="async" draggable={false} onError={() => setFailed(image)} className="size-full object-cover" />
+    </div>
+  );
+}
+
+/** The name of a station on its own colour. It grows with the box it is in. */
+function Sign({ name, className }: { name: string; className?: string }) {
   const h = hue(name);
   const words = name.split(/\s+/).filter(Boolean).slice(0, 3);
   // Each word takes one line, and the longest one fills the width.
@@ -39,7 +51,7 @@ export function StationTile({ name, className }: { name: string; className?: str
 /** Cover of what is playing, or the sign of its station. */
 export const Cover = ({ track, className }: { track: Track; className?: string }) =>
   track.stream ? (
-    <StationTile name={track.title} className={className} />
+    <StationTile name={track.title} image={track.cover && artwork(track.cover)} className={className} />
   ) : (
     <Picture src={track.cover && artwork(track.cover)} icon={Music2} className={className} />
   );

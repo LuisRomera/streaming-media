@@ -10,7 +10,7 @@ use crate::{
 use axum::{extract::State, Json};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use sqlx::PgConnection;
+use sqlx::SqliteConnection;
 
 /// Last characters of a key, to recognise it.
 fn hint(key: &Option<String>) -> Option<String> {
@@ -138,9 +138,9 @@ pub async fn remove_subtitles(State(app): State<AppState>) -> JsonResult {
     ))
 }
 
-async fn forget(db: &mut PgConnection, keys: &[&str]) -> sqlx::Result<()> {
-    sqlx::query("DELETE FROM settings WHERE key = ANY($1)")
-        .bind(keys)
+async fn forget(db: &mut SqliteConnection, keys: &[&str]) -> sqlx::Result<()> {
+    sqlx::query("DELETE FROM settings WHERE key IN (SELECT value FROM json_each($1))")
+        .bind(crate::db::list(keys))
         .execute(db)
         .await?;
     Ok(())
