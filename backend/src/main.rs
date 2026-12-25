@@ -1,7 +1,7 @@
 use anyhow::{Context, Result};
 use std::net::SocketAddr;
 use streaming_media::{
-    api, config::Config, db, maintenance, metadata, scanner::watcher, state::App,
+    api, config::Config, db, intros, maintenance, metadata, scanner::watcher, state::App,
 };
 use tracing_subscriber::EnvFilter;
 
@@ -44,6 +44,7 @@ async fn main() -> Result<()> {
     watcher::spawn(&app);
     tokio::spawn(maintenance::run(app.clone()));
     tokio::spawn(metadata::music::worker(app.clone()));
+    tokio::spawn(intros::worker(app.clone()));
     tokio::spawn({
         let app = app.clone();
         async move {

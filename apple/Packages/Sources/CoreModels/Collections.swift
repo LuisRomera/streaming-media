@@ -109,3 +109,32 @@ public struct Share: Codable, Sendable, Hashable, Identifiable {
     public var expiresAt: String
     public func url(_ server: URL) -> URL { server.appending(path: "s").appending(path: token) }
 }
+
+/// Deleted files that can still be recovered.
+public struct Trash: Codable, Sendable, Hashable {
+    public struct Item: Codable, Sendable, Hashable, Identifiable {
+        public var id: UUID
+        /// Where it was.
+        public var path: String
+        public var name: String
+        public var dir: String
+        public var isDir: Bool
+        public var size: Int64
+        public var files: Int64
+        public var deletedAt: String
+        public var expiresAt: String
+        public var kind: String
+        /// Whole days before it is deleted for good.
+        public func daysLeft(_ now: Date = .now) -> Int {
+            ServerDate.instant(expiresAt).map { max(0, Int(($0.timeIntervalSince(now) / 86_400).rounded(.up))) } ?? 0
+        }
+    }
+    public var items: [Item]
+    public var size: Int64
+    public var days: Int
+}
+
+public struct TrashResult: Decodable, Sendable {
+    public struct Failure: Decodable, Sendable { public var id: UUID; public var error: String }
+    public var failed: [Failure]
+}

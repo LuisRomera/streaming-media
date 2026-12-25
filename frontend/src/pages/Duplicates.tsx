@@ -35,8 +35,8 @@ export function Duplicates() {
     const copies = list.reduce((n, g) => n + g.files.length - 1, 0);
     const yes = await confirm({
       title: `Delete ${count(copies, "copy", "copies")}?`,
-      body: "The files are deleted from the server and can't be recovered. One of each stays, with the albums and favorites of its copies.",
-      action: "Delete",
+      body: "One of each stays, with the albums and favorites of its copies. You can recover the others from the trash for 30 days; until then they still take up space.",
+      action: "Move to trash",
       danger: true,
     });
     if (!yes) return;
@@ -55,9 +55,9 @@ export function Duplicates() {
       }
     });
     setBusy(false);
-    if (removed) toast(`Deleted ${count(removed, "copy", "copies")}`);
+    if (removed) toast(`${count(removed, "copy", "copies")} moved to the trash`);
     if (failure) toast(failure, true);
-    for (const key of ["photos", "photo", "photo-albums", "photo-folders", "home", "search"]) void queryClient.invalidateQueries({ queryKey: [key] });
+    for (const key of ["trash", "photos", "photo", "photo-albums", "photo-folders", "home", "search"]) void queryClient.invalidateQueries({ queryKey: [key] });
   };
 
   const locked = access?.writable === false;
@@ -80,7 +80,7 @@ export function Duplicates() {
         </div>
       )}
       {locked && groups.length > 0 && (
-        <p className="mb-5 max-w-2xl rounded-xl bg-panel p-4 text-sm text-soft">
+        <p className="mb-5 max-w-2xl rounded-2xl bg-panel p-4 text-sm text-soft">
           The photo folders are read-only for the server, so copies can't be deleted from here. With Docker, set PHOTOS_MODE=rw in the .env file and start it again.
         </p>
       )}
@@ -102,7 +102,7 @@ export function Duplicates() {
           </p>
           <ul className="grid gap-3 xl:grid-cols-2">
             {groups.map((g) => (
-              <li key={g.files[0].id} className="flex gap-4 rounded-2xl bg-panel p-3">
+              <li key={g.files[0].id} className="flex gap-4 rounded-3xl bg-panel p-3.5">
                 <Picture
                   src={thumb(g.files[0].id, "sm", g.files[0].rotation)}
                   icon={g.files[0].is_video ? Play : Image}

@@ -18,16 +18,18 @@ export function Login() {
     }
   };
   return (
-    <main className="flex h-full items-center justify-center px-6">
+    <main className="relative isolate flex h-full items-center justify-center overflow-hidden px-6">
+      {/* The colours of the icon, out of focus. */}
+      <div aria-hidden className="absolute inset-0 -z-10 bg-[radial-gradient(60%_50%_at_30%_15%,#2f4a72_0%,transparent_70%),radial-gradient(50%_45%_at_80%_85%,#1d3a5f_0%,transparent_70%)] opacity-70" />
       <form
-        className="w-full max-w-80 space-y-5"
+        className="glass menu-in w-full max-w-96 space-y-5 rounded-3xl p-8"
         onSubmit={(e) => {
           e.preventDefault();
           void submit();
         }}
       >
         <img src="/icon.svg" alt="" className="mx-auto size-16" />
-        <h1 className="display text-center text-2xl">Streaming Media</h1>
+        <h1 className="display text-center text-[26px]">Streaming Media</h1>
         <Field
           label="Password"
           type="password"
@@ -41,7 +43,7 @@ export function Login() {
             {error}
           </p>
         )}
-        <Button type="submit" variant="primary" busy={busy} disabled={!password} className="h-10 w-full">
+        <Button type="submit" variant="primary" busy={busy} disabled={!password} className="h-11 w-full text-sm">
           Sign in
         </Button>
         <p className="text-center text-xs leading-relaxed text-faint">

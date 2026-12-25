@@ -115,6 +115,15 @@ impl Hls {
         Ok(())
     }
 
+    /// Somebody is watching a video that has to be converted.
+    pub fn busy(&self) -> bool {
+        !self
+            .sessions
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_empty()
+    }
+
     pub fn ping(&self, id: Uuid) -> ApiResult<()> {
         self.get(id).map(|_| ())
     }

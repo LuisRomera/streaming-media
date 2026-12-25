@@ -16,6 +16,13 @@ pub struct Config {
     pub tmdb_language: String,
     /// Another address for the TMDB API, such as a proxy.
     pub tmdb_api_url: String,
+    pub opensubtitles_key: Option<String>,
+    pub opensubtitles_username: Option<String>,
+    pub opensubtitles_password: Option<String>,
+    pub subtitle_languages: String,
+    pub opensubtitles_url: String,
+    /// Look for the opening of the episodes, to be able to skip it.
+    pub detect_intros: bool,
     pub music_metadata: bool,
     pub musicbrainz_contact: Option<String>,
     pub scan_concurrency: usize,
@@ -79,6 +86,13 @@ impl Config {
             tmdb_language: var("TMDB_LANGUAGE").unwrap_or_else(|| "en-US".into()),
             tmdb_api_url: var("TMDB_API_URL")
                 .unwrap_or_else(|| "https://api.themoviedb.org/3".into()),
+            opensubtitles_key: var("OPENSUBTITLES_API_KEY"),
+            opensubtitles_username: var("OPENSUBTITLES_USERNAME"),
+            opensubtitles_password: var("OPENSUBTITLES_PASSWORD"),
+            subtitle_languages: var("SUBTITLE_LANGUAGES").unwrap_or_else(|| "en".into()),
+            opensubtitles_url: var("OPENSUBTITLES_API_URL")
+                .unwrap_or_else(|| crate::metadata::opensubtitles::DEFAULT_URL.into()),
+            detect_intros: flag("DETECT_INTROS", true),
             music_metadata: flag("MUSIC_METADATA", true),
             musicbrainz_contact: var("MUSICBRAINZ_CONTACT"),
             scan_concurrency: parsed("SCAN_CONCURRENCY", (cores / 2).clamp(1, 8))?.max(1),

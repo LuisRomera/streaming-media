@@ -42,8 +42,11 @@ public struct BackupItem: Sendable, Hashable {
     public var date: Date
     /// Last change on the device.
     public var changed: Date?
-    public init(id: String, original: String, ext: String, date: Date, changed: Date? = nil) {
+    /// Extension of the clip of a Live Photo.
+    public var motion: String?
+    public init(id: String, original: String, ext: String, date: Date, changed: Date? = nil, motion: String? = nil) {
         self.id = id
+        self.motion = motion
         self.date = date
         self.changed = changed
         let base = BackupDestination.cleanName((original as NSString).deletingPathExtension), ext = BackupDestination.cleanName(ext)
@@ -57,15 +60,18 @@ public struct BackupLog: Codable, Sendable {
     public private(set) var sent: [String: String] = [:]
     /// Last change of the photo that was sent, as seconds since 1970.
     private var changes: [String: Double] = [:]
+    /// Path of the clip of each Live Photo. Empty for those that were left without it.
+    private(set) var motions: [String: String] = [:]
     /// Lowercase, as some disks don't tell them apart.
     private var paths: Set<String> = []
-    private enum CodingKeys: CodingKey { case sent, changes }
+    private enum CodingKeys: CodingKey { case sent, changes, motions }
     public init() {}
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         sent = try c.decode([String: String].self, forKey: .sent)
         changes = try c.decodeIfPresent([String: Double].self, forKey: .changes) ?? [:]
-        paths = Set(sent.values.map { $0.lowercased() })
+        motions = try c.decodeIfPresent([String: String].self, forKey: .motions) ?? [:]
+        paths = Set((Array(sent.values) + motions.values).map { $0.lowercased() })
     }
     public func contains(_ id: String) -> Bool { sent[id] != nil }
     /// Never sent, or edited since then.
@@ -73,6 +79,13 @@ public struct BackupLog: Codable, Sendable {
         guard contains(id) else { return true }
         guard replaces, let changed else { return false }
         return changes[id].map { changed.timeIntervalSince1970 > $0 + 0.01 } ?? true
+    }
+    /// Also when it was sent by a version that only copied the still picture.
+    public func needsMotion(_ id: String) -> Bool { motions[id] == nil }
+    mutating func setMotion(_ id: String, _ path: String) {
+        if let old = motions[id] { paths.remove(old.lowercased()) }
+        motions[id] = path
+        if !path.isEmpty { paths.insert(path.lowercased()) }
     }
     func isTaken(_ path: String) -> Bool { paths.contains(path.lowercased()) }
     mutating func set(_ id: String, _ path: String) {
@@ -125,6 +138,44 @@ public actor PhotoBackup {
         self.file = file
         self.calendar = calendar
         self.server = server
+    }
+
+    /// Sends a Live Photo with its clip next to it: the server joins them by their name.
+    public func send(_ item: BackupItem, export: @Sendable () async throws -> URL, motion: @Sendable () async throws -> URL) async throws -> Outcome {
+        let still = try await send(item, export: export)
+        guard let ext = item.motion, let path = log.sent[item.id], log.needsMotion(item.id) || still == .replaced else { return still }
+        let folder = (path as NSString).deletingLastPathComponent, name = (path as NSString).lastPathComponent
+        if still == .alreadyThere, try await entries(folder)[name.lowercased()] == nil { listing = nil }
+        // Without the photo, deleted there on purpose, the clip would be a loose video.
+        guard try await entries(folder)[name.lowercased()] != nil || still != .alreadyThere else { return forgetMotion(item, still) }
+        var wanted = ((name as NSString).deletingPathExtension as NSString).appendingPathExtension(ext) ?? name
+        let old = log.motions[item.id].flatMap { $0.isEmpty ? nil : ($0 as NSString).lastPathComponent }
+        if let old, old != wanted, try await entries(folder)[old.lowercased()] != nil {
+            // The photo got another name when it was edited.
+            guard try await entries(folder)[wanted.lowercased()] == nil else { return still }
+            try await server.rename("\(folder)/\(old)", wanted)
+            listing = nil
+        }
+        let there = try await entries(folder)[wanted.lowercased()]
+        // A video with that name that isn't of this photo stays.
+        if there != nil, old == nil, log.isTaken("\(folder)/\(wanted)") { return forgetMotion(item, still) }
+        let exported = try await measure(motion())
+        if let there {
+            wanted = there.name
+            if there.size != exported.size {
+                guard old != nil, !there.isDir else { return forgetMotion(item, still) }
+                try await upload(exported.url, folder, wanted, item.date, overwrite: true)
+                listing = nil
+            }
+        } else { try await upload(exported.url, folder, wanted, item.date, overwrite: false) }
+        log.setMotion(item.id, "\(folder)/\(wanted)")
+        unsaved += 1
+        return still == .alreadyThere ? .sent : still
+    }
+    private func forgetMotion(_ item: BackupItem, _ outcome: Outcome) -> Outcome {
+        log.setMotion(item.id, "")
+        unsaved += 1
+        return outcome
     }
 
     /// `export` writes the photo to a file. It may have to be downloaded from iCloud, so it is only called when needed.

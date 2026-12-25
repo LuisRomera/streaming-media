@@ -32,13 +32,17 @@ public final class VideoSession: NowPlayingSource {
         public var subtitles: (_ file: MediaID, _ track: String) async throws -> String
         /// Position in milliseconds; called every few seconds and when playback stops.
         public var report: (Playback, Int64) -> Void
+        /// Something that the person didn't ask for and is good to know.
+        public var notify: (String) -> Void
         public init(client: APIClient?, connection: Connection?, local: @escaping (Playback) async -> URL?,
-                    subtitles: @escaping (MediaID, String) async throws -> String, report: @escaping (Playback, Int64) -> Void) {
+                    subtitles: @escaping (MediaID, String) async throws -> String, report: @escaping (Playback, Int64) -> Void,
+                    notify: @escaping (String) -> Void = { _ in }) {
             self.client = client
             self.connection = connection
             self.local = local
             self.subtitles = subtitles
             self.report = report
+            self.notify = notify
         }
     }
 
@@ -55,6 +59,8 @@ public final class VideoSession: NowPlayingSource {
     public private(set) var hasEnded = false
     public private(set) var audio: Int?
     public private(set) var subtitle: Playback.Subtitle?
+    /// Those of the file and the ones downloaded while watching.
+    public private(set) var subtitles: [Playback.Subtitle]
     public private(set) var quality: VideoQuality = .original
     public var rate: Float = 1 {
         didSet {
@@ -73,6 +79,7 @@ public final class VideoSession: NowPlayingSource {
     @ObservationIgnored private var pinging: Task<Void, Never>?
     @ObservationIgnored private var cues: SubtitleTrack?
     @ObservationIgnored private var cueLoading: Task<Void, Never>?
+    @ObservationIgnored private var downloading: Task<Void, Never>?
     @ObservationIgnored private var observers: [NSKeyValueObservation] = []
     @ObservationIgnored private var tokens: [NSObjectProtocol] = []
     @ObservationIgnored private var timeObserver: Any?
@@ -88,6 +95,7 @@ public final class VideoSession: NowPlayingSource {
     public init(_ info: Playback, environment: Environment, startAt seconds: Double? = nil) {
         self.info = info
         self.environment = environment
+        subtitles = info.subtitles
         clock.duration = Double(info.durationMs) / 1000
         audio = (info.audio.first(where: \.default) ?? info.audio.first)?.index
         #if !os(macOS)
@@ -99,6 +107,7 @@ public final class VideoSession: NowPlayingSource {
         observe()
         if let preferred = Self.preferredSubtitle(info) { select(subtitle: preferred, remember: false) }
         open(at: seconds ?? (info.watched ? 0 : Double(info.positionMs) / 1000))
+        if info.subtitleSearch?.auto == true, let client = environment.client { downloading = Task { await findSubtitles(client) } }
     }
 
     /// Whether the system can decode the file as it is.
@@ -106,7 +115,8 @@ public final class VideoSession: NowPlayingSource {
 
     static func preferredSubtitle(_ info: Playback) -> Playback.Subtitle? {
         if let language = UserDefaults.standard.string(forKey: "subtitleLanguage") {
-            return info.subtitles.first { $0.language == language && !$0.burn && !$0.forced } ?? info.subtitles.first { $0.language == language && !$0.burn }
+            let known = info.subtitles.filter { Formatting.sameLanguage($0.language, language) && !$0.burn }
+            return known.first { !$0.forced } ?? known.first
         }
         return info.subtitles.first { $0.forced && $0.default && !$0.burn }
     }
@@ -320,6 +330,23 @@ public final class VideoSession: NowPlayingSource {
             }
         }
     }
+    /// The video has none: the server looks for them while it plays.
+    private func findSubtitles(_ client: APIClient) async {
+        // Nobody asked for them. Searching by hand explains what is wrong.
+        guard let found = try? await client.downloadSubtitles(for: info.id), !isClosed else { return }
+        add(found)
+        if subtitle == nil, Formatting.sameLanguage(found.language, UserDefaults.standard.string(forKey: "subtitleLanguage")) {
+            select(subtitle: found, remember: false)
+        } else { environment.notify("Subtitles in \(Formatting.language(found.language) ?? "your language") are now available") }
+    }
+    public func add(_ new: Playback.Subtitle) {
+        subtitles.removeAll { $0.track == new.track }
+        subtitles.append(new)
+    }
+    public func remove(_ old: Playback.Subtitle) {
+        if subtitle == old { select(subtitle: nil, remember: false) }
+        subtitles.removeAll { $0.track == old.track }
+    }
     private nonisolated static func parse(_ text: String) async -> SubtitleTrack { SubtitleTrack(text) }
 
     public func select(quality new: VideoQuality) {
@@ -340,6 +367,7 @@ public final class VideoSession: NowPlayingSource {
         attempt += 1
         opening?.cancel()
         cueLoading?.cancel()
+        downloading?.cancel()
         stopConversion()
         player.pause()
         observers = []

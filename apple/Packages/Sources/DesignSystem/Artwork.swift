@@ -74,8 +74,11 @@ public struct PaletteReader<Content: View>: View {
         self.content = content
     }
     public var body: some View {
-        content(palette).task(id: key) {
+        // At once when it is known, instead of fading in every time that a screen opens.
+        let known = key.flatMap { pipeline?.cachedPalette($0) }
+        content(known ?? palette).task(id: key) {
             guard let key else { return palette = nil }
+            if let known { return palette = known }
             let new = await pipeline?.palette(for: key)
             if !Task.isCancelled { withAnimation(.easeInOut(duration: 0.8)) { palette = new } }
         }

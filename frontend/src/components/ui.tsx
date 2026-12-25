@@ -25,10 +25,10 @@ type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
 
 export function Button({ variant = "default", icon: Icon, busy, compact, className, children, ...rest }: ButtonProps) {
   const styles = {
-    primary: "bg-accent text-accent-ink font-medium hover:brightness-110",
-    default: "bg-ink/10 hover:bg-ink/18",
+    primary: "bg-ink text-bg font-semibold hover:bg-white",
+    default: "bg-ink/10 font-medium hover:bg-ink/18",
     ghost: "text-soft hover:bg-ink/10 hover:text-ink",
-    danger: "bg-danger/15 text-danger hover:bg-danger/25",
+    danger: "bg-danger/15 font-medium text-danger hover:bg-danger/25",
   }[variant];
   return (
     <button
@@ -36,8 +36,8 @@ export function Button({ variant = "default", icon: Icon, busy, compact, classNa
       {...rest}
       disabled={rest.disabled || busy}
       className={cx(
-        "inline-flex h-8.5 shrink-0 items-center justify-center gap-2 rounded-full text-[13px] whitespace-nowrap transition-colors disabled:opacity-50",
-        compact ? "px-4 max-sm:w-8.5 max-sm:px-0" : "px-4",
+        "inline-flex h-9 shrink-0 items-center justify-center gap-2 rounded-full text-[13px] whitespace-nowrap transition active:scale-[0.97] disabled:opacity-50",
+        compact ? "px-4 max-sm:w-9 max-sm:px-0" : "px-4",
         styles,
         className,
       )}
@@ -47,6 +47,19 @@ export function Button({ variant = "default", icon: Icon, busy, compact, classNa
     </button>
   );
 }
+
+/** Mark of the photos with movement. */
+export const LiveIcon = ({ size = 16, className }: { size?: number; className?: string }) => (
+  <svg viewBox="0 0 24 24" width={size} height={size} fill="none" stroke="currentColor" strokeWidth="2" aria-hidden className={className}>
+    <circle cx="12" cy="12" r="2.5" fill="currentColor" stroke="none" />
+    <circle cx="12" cy="12" r="6" />
+    <circle cx="12" cy="12" r="10" strokeDasharray="0.1 3.4" strokeLinecap="round" />
+  </svg>
+);
+
+/** A link that looks like a button. */
+export const linkButton =
+  "inline-flex h-9 shrink-0 items-center justify-center gap-2 rounded-full bg-ink/10 px-4 text-[13px] font-medium whitespace-nowrap transition-colors hover:bg-ink/18";
 
 export function IconButton({
   icon: Icon,
@@ -82,20 +95,20 @@ export function Field({ label, ...rest }: InputHTMLAttributes<HTMLInputElement> 
   );
 }
 export const inputClass =
-  "w-full rounded-xl border border-line bg-bg px-3.5 py-2.5 text-sm outline-none placeholder:text-faint focus:border-accent";
+  "w-full rounded-xl border border-ink/12 bg-ink/5 px-3.5 py-2.5 text-sm outline-none transition-colors placeholder:text-faint hover:border-ink/20 focus:border-accent focus:bg-ink/8";
 
 /** Track and entries of a row of tabs. */
 export const tabsClass = "no-scrollbar flex w-fit max-w-full gap-0.5 overflow-x-auto rounded-full bg-panel p-1";
 export const tab = (active: boolean) =>
   cx(
     "inline-flex h-7.5 shrink-0 items-center rounded-full px-3.5 text-[13px] whitespace-nowrap transition-colors",
-    active ? "bg-line font-medium text-ink" : "text-soft hover:text-ink",
+    active ? "bg-ink/14 font-medium text-ink" : "text-soft hover:text-ink",
   );
 
 /** Look of the buttons that filter or sort a page. */
 const chip = (active: boolean) =>
   cx(
-    "inline-flex h-8.5 min-w-0 items-center gap-2 rounded-full border text-[13px] whitespace-nowrap transition-colors",
+    "inline-flex h-9 min-w-0 items-center gap-2 rounded-full border text-[13px] whitespace-nowrap transition-colors",
     active
       ? "border-transparent bg-tint font-medium text-accent hover:brightness-115"
       : "border-line text-soft hover:border-faint/60 hover:bg-ink/5 hover:text-ink aria-expanded:bg-ink/10 aria-expanded:text-ink",
@@ -141,7 +154,7 @@ export function Select<T extends string>({
           aria-label={`Clear ${label.toLowerCase()}`}
           title="Clear"
           onClick={() => onChange(neutral)}
-          className="absolute top-1 right-1 flex size-6.5 items-center justify-center rounded-full text-accent hover:bg-accent/20"
+          className="absolute top-1.25 right-1.25 flex size-6.5 items-center justify-center rounded-full text-accent hover:bg-accent/20"
         >
           <X size={14} />
         </button>
@@ -218,7 +231,7 @@ export const Spinner = ({ className }: { className?: string }) => (
 export function Empty({ icon: Icon, title, children }: { icon: LucideIcon; title: string; children?: ReactNode }) {
   return (
     <div className="mx-auto flex max-w-sm flex-col items-center gap-3 px-4 py-20 text-center">
-      <span className="mb-1 flex size-16 items-center justify-center rounded-full bg-panel text-soft">
+      <span className="mb-1 flex size-16 items-center justify-center rounded-full bg-panel text-soft ring-1 ring-ink/8 ring-inset">
         <Icon className="size-7" strokeWidth={1.5} />
       </span>
       <h2 className="display text-lg">{title}</h2>
@@ -242,8 +255,8 @@ export function Failure({ error, retry }: { error: unknown; retry?: () => void }
 
 export function PageHeader({ title, children }: { title: ReactNode; children?: ReactNode }) {
   return (
-    <header className="mb-5 flex flex-wrap items-center justify-between gap-x-6 gap-y-4">
-      <h1 className="display min-w-0 truncate pb-0.5 text-2xl md:text-[28px]">{title}</h1>
+    <header className="mb-6 flex flex-wrap items-center justify-between gap-x-6 gap-y-4">
+      <h1 className="display min-w-0 truncate pb-0.5 text-[28px] md:text-[34px]">{title}</h1>
       {children && <div className="flex flex-wrap items-center gap-2.5">{children}</div>}
     </header>
   );
@@ -277,7 +290,7 @@ export function Modal({
       onMouseDown={(e) => e.target === e.currentTarget && onClose()}
       onKeyDown={(e) => e.stopPropagation()}
       className={cx(
-        "max-h-[85dvh] w-[calc(100vw-2rem)] rounded-2xl bg-panel p-0 shadow-2xl open:flex open:flex-col",
+        "max-h-[85dvh] w-[calc(100vw-2rem)] menu-in rounded-3xl bg-sheet p-0 shadow-2xl ring-1 ring-ink/10 open:flex open:flex-col",
         wide ? "max-w-2xl" : "max-w-md",
       )}
     >
@@ -378,14 +391,14 @@ function Popup({
         role="menu"
         aria-label={title}
         className={cx(
-          "pointer-events-auto fixed overflow-y-auto overscroll-contain bg-raised",
+          "pointer-events-auto fixed overflow-y-auto overscroll-contain",
           sheet
-            ? "sheet-in inset-x-0 bottom-0 max-h-[75dvh] rounded-t-2xl px-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))]"
-            : cx("menu-in max-h-[70dvh] min-w-48 rounded-xl p-1.5 shadow-2xl ring-1 shadow-black/50 ring-ink/10", className),
+            ? "sheet-in inset-x-0 bottom-0 max-h-[75dvh] rounded-t-3xl bg-sheet px-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))]"
+            : cx("glass menu-in max-h-[70dvh] min-w-48 rounded-2xl p-1.5", className),
         )}
       >
         {sheet && (
-          <div className="sticky top-0 bg-raised px-3 pt-2.5 pb-2">
+          <div className="sticky top-0 bg-sheet px-3 pt-2.5 pb-2">
             <div className="mx-auto mb-3 h-1 w-9 rounded-full bg-faint/50" />
             <p className="text-sm font-medium">{title}</p>
           </div>
@@ -524,9 +537,9 @@ export function Picture({
 
 export function ProgressBar({ value, className }: { value: number | null; className?: string }) {
   return (
-    <div className={cx("h-1 overflow-hidden rounded-full bg-ink/15", className)}>
+    <div className={cx("h-1.5 overflow-hidden rounded-full bg-ink/12", className)}>
       <div
-        className={cx("h-full bg-accent transition-[width]", value === null && "w-1/3 animate-pulse")}
+        className={cx("h-full rounded-full bg-accent transition-[width]", value === null && "w-1/3 animate-pulse")}
         style={value === null ? undefined : { width: `${Math.min(100, value * 100)}%` }}
       />
     </div>
@@ -602,7 +615,7 @@ export function Overlays() {
             type="button"
             onClick={() => dismiss(t.id)}
             className={cx(
-              "pointer-events-auto max-w-lg rounded-2xl bg-raised px-5 py-3 text-left text-sm shadow-xl ring-1 ring-ink/10",
+              "glass menu-in pointer-events-auto max-w-lg rounded-2xl px-5 py-3 text-left text-sm",
               t.error && "text-danger",
             )}
           >

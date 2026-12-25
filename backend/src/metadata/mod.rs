@@ -2,4 +2,5 @@
 //! so browsing never depends on them.
 pub mod artwork;
 pub mod music;
+pub mod opensubtitles;
 pub mod tmdb;

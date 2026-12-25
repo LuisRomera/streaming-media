@@ -16,6 +16,8 @@ final class PhotoBackupModel: NSObject {
         /// Always chosen by the person: nothing is sent before.
         var folder: String?
         var videos = true
+        /// The clips of Live Photos.
+        var motion = true
         var wifiOnly = true
         var byMonth = true
         var replaces = true
@@ -30,6 +32,7 @@ final class PhotoBackupModel: NSObject {
             let old = try decoder.container(keyedBy: OldKeys.self)
             if let sub = try old.decodeIfPresent(String.self, forKey: .subfolder), !sub.isEmpty { (folder, isOn) = (nil, false) }
             videos = try c.decodeIfPresent(Bool.self, forKey: .videos) ?? videos
+            motion = try c.decodeIfPresent(Bool.self, forKey: .motion) ?? motion
             wifiOnly = try c.decodeIfPresent(Bool.self, forKey: .wifiOnly) ?? wifiOnly
             byMonth = try c.decodeIfPresent(Bool.self, forKey: .byMonth) ?? byMonth
             replaces = try c.decodeIfPresent(Bool.self, forKey: .replaces) ?? replaces
@@ -153,7 +156,7 @@ final class PhotoBackupModel: NSObject {
                 forgets = false
                 try? FileManager.default.removeItem(at: logFile)
             }
-            if !Task.isCancelled { await run(backup) }
+            if !Task.isCancelled { await run(backup, client) }
             await backup.save()
             // Another one may have replaced it.
             guard id == runID else { return }
@@ -181,13 +184,15 @@ final class PhotoBackupModel: NSObject {
         return nil
     }
 
-    private func run(_ backup: PhotoBackup) async {
+    private func run(_ backup: PhotoBackup, _ client: APIClient) async {
         state = .checking
         failures = []
         try? FileManager.default.removeItem(at: PhotoLibrary.temporary)
         let ids = await PhotoLibrary.ids(videos: settings.videos), replaces = settings.replaces
         let log = await backup.log
-        let pending = ids.filter { log.needs($0.id, changed: $0.changed, replaces: replaces) }.map(\.id)
+        // Servers from before Live Photos, which are also from before the trash, would show the clips as loose videos.
+        let motion = settings.motion && ids.contains { $0.isLive } ? (try? await client.load(.trash)) != nil : false
+        let pending = ids.filter { log.needs($0.id, changed: $0.changed, replaces: replaces) || motion && $0.isLive && log.needsMotion($0.id) }.map(\.id)
         guard !Task.isCancelled else { return }
         (total, saved) = (ids.count, ids.count - pending.count)
         var sent = 0, inARow = 0
@@ -195,14 +200,15 @@ final class PhotoBackupModel: NSObject {
         for id in pending {
             let found = await PhotoLibrary.item(id)
             guard !Task.isCancelled else { return }
-            guard let item = found else {
+            guard var item = found else {
                 // Deleted in the meantime.
                 total -= 1
                 continue
             }
             current = (item.name, 0)
+            if !motion { item.motion = nil }
             do {
-                if try await backup.send(item, export: { try await PhotoLibrary.export(id) }) != .alreadyThere { sent += 1 }
+                if try await backup.send(item, export: { try await PhotoLibrary.export(id) }, motion: { try await PhotoLibrary.exportMotion(id) }) != .alreadyThere { sent += 1 }
                 guard !Task.isCancelled else { return }
                 saved += 1
                 inARow = 0
@@ -277,15 +283,15 @@ nonisolated enum PhotoLibrary {
     static let temporary = FileManager.default.temporaryDirectory.appending(path: "PhotoBackup")
 
     /// Newest first.
-    @concurrent static func ids(videos: Bool) async -> [(id: String, changed: Date?)] {
+    @concurrent static func ids(videos: Bool) async -> [(id: String, changed: Date?, isLive: Bool)] {
         let options = PHFetchOptions()
         options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
         // Not the shared albums of other people.
         options.includeAssetSourceTypes = .typeUserLibrary
         let kinds = [PHAssetMediaType.image] + (videos ? [.video] : [])
         options.predicate = NSPredicate(format: "mediaType IN %@", kinds.map(\.rawValue))
-        var ids: [(id: String, changed: Date?)] = []
-        PHAsset.fetchAssets(with: options).enumerateObjects { asset, _, _ in ids.append((asset.localIdentifier, asset.modificationDate)) }
+        var ids: [(id: String, changed: Date?, isLive: Bool)] = []
+        PHAsset.fetchAssets(with: options).enumerateObjects { asset, _, _ in ids.append((asset.localIdentifier, asset.modificationDate, asset.mediaSubtypes.contains(.photoLive))) }
         return ids
     }
 
@@ -299,22 +305,37 @@ nonisolated enum PhotoLibrary {
         return (asset, original, (isVideo ? first(.fullSizeVideo) : first(.fullSizePhoto)) ?? original)
     }
 
+    /// Clip of a Live Photo, with the changes made in Photos.
+    private static func findMotion(_ id: String) -> PHAssetResource? {
+        guard let asset = PHAsset.fetchAssets(withLocalIdentifiers: [id], options: nil).firstObject, asset.mediaSubtypes.contains(.photoLive) else { return nil }
+        let all = PHAssetResource.assetResources(for: asset)
+        return all.first { $0.type == .fullSizePairedVideo } ?? all.first { $0.type == .pairedVideo }
+    }
+
     @concurrent static func item(_ id: String) async -> BackupItem? {
         guard let (asset, original, version) = find(id) else { return nil }
         let ext = (version.originalFilename as NSString).pathExtension
         return BackupItem(id: id, original: original.originalFilename,
                           ext: ext.isEmpty ? UTType(version.uniformTypeIdentifier)?.preferredFilenameExtension ?? "" : ext,
-                          date: asset.creationDate ?? asset.modificationDate ?? .now, changed: asset.modificationDate)
+                          date: asset.creationDate ?? asset.modificationDate ?? .now, changed: asset.modificationDate,
+                          motion: findMotion(id).map { ($0.originalFilename as NSString).pathExtension }.map { $0.isEmpty ? "MOV" : $0 })
     }
 
     /// Downloads it first if it is only in iCloud.
     @concurrent static func export(_ id: String) async throws -> URL {
         guard let (_, _, version) = find(id) else { throw CocoaError(.fileNoSuchFile) }
+        return try await write(version)
+    }
+    @concurrent static func exportMotion(_ id: String) async throws -> URL {
+        guard let clip = findMotion(id) else { throw CocoaError(.fileNoSuchFile) }
+        return try await write(clip)
+    }
+    private static func write(_ resource: PHAssetResource) async throws -> URL {
         try FileManager.default.createDirectory(at: temporary, withIntermediateDirectories: true)
         let file = temporary.appending(path: UUID().uuidString)
         let options = PHAssetResourceRequestOptions()
         options.isNetworkAccessAllowed = true
-        try await PHAssetResourceManager.default().writeData(for: version, toFile: file, options: options)
+        try await PHAssetResourceManager.default().writeData(for: resource, toFile: file, options: options)
         return file
     }
     static func clean() { try? FileManager.default.removeItem(at: temporary) }

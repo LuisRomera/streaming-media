@@ -19,9 +19,9 @@ export function Activity() {
   // Failures first, then what's in progress; thousands of rows would only slow the page down.
   const order = { error: 0, conflict: 0, uploading: 1, waiting: 2, done: 3 };
   const shown = [...items].sort((a, b) => order[a.status] - order[b.status]).slice(0, 50);
-  const verbs: Record<string, string> = { copy: "Copying", move: "Moving", delete: "Deleting" };
+  const verbs: Record<string, string> = { copy: "Copying", move: "Moving", delete: "Moving to the trash" };
   return (
-    <section aria-label="Transfers" className="fixed right-4 bottom-40 z-20 w-84 max-w-[calc(100vw-2rem)] rounded-2xl bg-raised shadow-2xl lg:bottom-28">
+    <section aria-label="Transfers" className="glass absolute right-4 bottom-40 z-20 w-84 max-w-[calc(100vw-2rem)] rounded-3xl lg:bottom-28">
       <div className="flex items-center gap-1 py-2.5 pr-2.5 pl-5 text-sm font-medium">
         <span className="flex-1 truncate">
           {active.length

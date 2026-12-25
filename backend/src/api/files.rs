@@ -7,7 +7,7 @@ use crate::{
     file_manager::{self as fm, UPLOAD_PREFIX},
     scanner,
     state::AppState,
-    streaming,
+    streaming, trash,
 };
 use axum::{
     body::Body,
@@ -211,6 +211,7 @@ pub struct Delete {
     paths: Vec<String>,
 }
 
+/// Moves to the trash.
 pub async fn delete(State(app): State<AppState>, Json(b): Json<Delete>) -> JsonResult {
     let paths = tokio::task::spawn_blocking({
         let app = app.clone();
@@ -226,8 +227,8 @@ pub async fn delete(State(app): State<AppState>, Json(b): Json<Delete>) -> JsonR
         return Err(AppError::bad("Nothing selected"));
     }
     let jobs = paths.into_iter().map(|p| (p.clone(), p)).collect();
-    let id = spawn_op(&app, "delete", jobs, |_, (path, _), _, _| {
-        fm::delete(&path)?;
+    let id = spawn_op(&app, "delete", jobs, |app, (path, _), _, _| {
+        tokio::runtime::Handle::current().block_on(trash::discard(app, &path))?;
         Ok(vec![path])
     });
     Ok(Json(json!({ "op": id })))

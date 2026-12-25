@@ -41,7 +41,7 @@ pub async fn system(State(app): State<AppState>) -> JsonResult {
                 (SELECT count(*) FROM titles WHERE category = 'shows') AS shows,
                 (SELECT count(*) FROM titles WHERE category = 'documentaries') AS documentaries,
                 (SELECT count(*) FROM tracks) AS tracks,
-                (SELECT count(*) FROM photos) AS photos,
+                (SELECT count(*) FROM photos WHERE still_id IS NULL) AS photos,
                 (SELECT COALESCE(sum(size), 0)::bigint FROM files) AS bytes",
     ))
     .fetch_one(&app.db)
@@ -121,7 +121,7 @@ pub async fn home(State(app): State<AppState>) -> JsonResult {
             titles::CARD_JOIN
         ));
         let sql_photos = as_json(&format!(
-            "SELECT {} WHERE p.sort_at >= '0002-01-01' ORDER BY p.sort_at DESC, p.file_id DESC LIMIT 24", super::photos::ITEM
+            "SELECT {} WHERE p.still_id IS NULL AND p.sort_at >= '0002-01-01' ORDER BY p.sort_at DESC, p.file_id DESC LIMIT 24", super::photos::ITEM
         ));
         let (progress, next, movies, shows, docs, albums, photos, featured, watchlist) = tokio::try_join!(
             sqlx::query_scalar::<_, Value>(&progress).fetch_all(db),
@@ -179,7 +179,7 @@ pub async fn search(State(app): State<AppState>, Query(s): Query<Search>) -> Jso
         run(format!(
             // By file or folder name, ignoring the part above the library's own folder.
             "SELECT {} CROSS JOIN LATERAL (SELECT '%' || replace(replace(replace($2, '\\', '\\\\'), '%', '\\%'), '_', '\\_') || '%' AS pat) x
-             WHERE $1::text IS NOT NULL AND f.path ILIKE x.pat AND EXISTS (
+             WHERE $1::text IS NOT NULL AND p.still_id IS NULL AND f.path ILIKE x.pat AND EXISTS (
                 SELECT 1 FROM library_folders lf WHERE lf.library_id = f.library_id
                 AND starts_with(f.path, lf.path || '/') AND substr(f.path, length(lf.path) + 2) ILIKE x.pat)
              ORDER BY p.sort_at DESC LIMIT 30",

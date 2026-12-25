@@ -7,18 +7,29 @@ import SwiftUI
 
 struct ListenNowView: View {
     @Environment(AppModel.self) private var app
+    /// Of this device, for when the server can't be asked or doesn't keep a history.
     @State private var recent: [Track] = []
     @State private var favorites: [Track] = []
+    @State private var history = Loader<MusicHistory>()
+    @State private var mixes = Loader<[Mix]>()
     @State private var albums = Loader<Page<Album>>()
     @State private var playlists = Loader<[Playlist]>()
 
     var body: some View {
+        let shared = app.isOffline ? nil : history.value
+        let recent = shared?.recent ?? recent, favorites = shared.map { $0.top.count > 3 ? $0.top : [] } ?? favorites
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 34) {
                 OfflineBanner()
+                if let list = mixes.value, !list.isEmpty {
+                    Shelf("Made for You") { ForEach(list) { m in NavigationLink(value: Route.mix(m.id)) { MixCard(mix: m) }.cardButton() } }
+                }
                 if let items = albums.value?.items, !items.isEmpty { EditorialCards(albums: Array(items.prefix(5))) }
                 if !recent.isEmpty { tracks("Recently Played", recent) }
                 if !favorites.isEmpty { tracks("Heavy Rotation", favorites) }
+                if let list = shared?.albums, !list.isEmpty {
+                    Shelf("Albums You Play") { ForEach(list) { a in NavigationLink(value: Route.album(a.id)) { AlbumCard(album: a) }.cardButton().frame(width: Theme.tile) } }
+                }
                 if let items = albums.value?.items, !items.isEmpty {
                     Shelf("Recently Added") {
                         ForEach(items) { a in NavigationLink(value: Route.album(a.id)) { AlbumCard(album: a) }.cardButton().frame(width: Theme.tile) }
@@ -35,6 +46,7 @@ struct ListenNowView: View {
             }
             .padding(.vertical, 12)
         }
+        .litBackground(Art.artwork(app.audio.current?.cover ?? mixes.value?.first?.cover ?? albums.value?.items.first?.cover))
         .navigationTitle("Listen Now")
         .task(id: ReloadKey(key: app.audio.current.map { "\($0.id)" } ?? "", revision: app.revision, offline: app.isOffline)) { await load() }
         #if !os(tvOS)
@@ -47,8 +59,11 @@ struct ListenNowView: View {
         // One play isn't a habit.
         let most = await app.store.mostPlayed(server: app.serverID, limit: 20)
         favorites = most.count > 3 ? most : []
-        await albums.load(.albums(sort: .added, limit: 30), app)
-        await playlists.load(.playlists, app)
+        async let a: Void = albums.load(.albums(sort: .added, limit: 30), app)
+        async let b: Void = playlists.load(.playlists, app)
+        async let c: Void = history.load(.musicHistory, app)
+        async let d: Void = mixes.load(.mixes, app)
+        _ = await (a, b, c, d)
     }
     private func tracks(_ title: String, _ list: [Track]) -> some View {
         Shelf(title) {
@@ -91,6 +106,48 @@ struct EditorialCards: View {
     }
 }
 
+/// Square with the name over the cover.
+struct MixCard: View {
+    let mix: Mix
+    private let side = Theme.tile * 1.12
+    var body: some View {
+        Artwork(Art.artwork(mix.cover), side: side, symbol: "music.note.list").frame(width: side, height: side)
+            .overlay { LinearGradient(stops: [.init(color: .clear, location: 0.2), .init(color: .black.opacity(0.75), location: 1)], startPoint: .top, endPoint: .bottom) }
+            .overlay(alignment: .bottomLeading) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(mix.name).font(.headline).lineLimit(3).minimumScaleFactor(0.8)
+                    Text(Formatting.count(mix.tracks, "song")).font(.footnote).opacity(0.8)
+                }
+                .multilineTextAlignment(.leading).foregroundStyle(.white).padding(14)
+            }
+            .artworkShape(Theme.Radius.large).cardHighlight()
+            .accessibilityElement(children: .combine)
+    }
+}
+
+/// Playlist that the server makes from what is played. It can't be changed, but it can be saved as a normal one.
+struct MixView: View {
+    let id: String
+    @Environment(AppModel.self) private var app
+    @Environment(Navigator.self) private var nav
+    var body: some View {
+        ResourceView(.mix(id), isRecent: true) { mix, _ in
+            List {
+                CollectionHeader(art: Art.artwork(mix.tracks.first?.cover), title: mix.name, subtitle: "",
+                                 detail: "\(Formatting.count(Int64(mix.tracks.count), "song")), \(Formatting.duration(ms: mix.tracks.reduce(0) { $0 + $1.durationMs }))",
+                                 symbol: "music.note.list", tracks: mix.tracks) { EmptyView() }
+                    .plainRow().listRowInsets(EdgeInsets())
+                ForEach(Array(mix.tracks.enumerated()), id: \.element.id) { i, t in TrackRow(track: t) { app.audio.play(mix.tracks, startAt: i) } }
+            }
+            .listStyle(.plain)
+            .litBackground(Art.artwork(mix.tracks.first?.cover))
+            .navigationTitle(mix.name)
+            .toolbar { Menu("More", systemImage: "ellipsis") { TrackMenu(tracks: mix.tracks) } }
+        }
+        .inlineTitle()
+    }
+}
+
 struct PlaylistCard: View {
     let playlist: Playlist
     var body: some View {
@@ -111,20 +168,23 @@ struct MusicLibraryView: View {
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
-                ForEach(rows, id: \.0) { name, symbol, route in
-                    NavigationLink(value: route) {
-                        HStack(spacing: 16) {
-                            Image(systemName: symbol).font(.title3).foregroundStyle(Theme.accent).frame(width: 30)
-                            Text(name).font(.title3)
-                            Spacer()
-                            Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 10)], spacing: 10) {
+                    ForEach(rows, id: \.0) { name, symbol, route in
+                        NavigationLink(value: route) {
+                            HStack(spacing: 12) {
+                                Image(systemName: symbol).font(.system(size: 17, weight: .semibold)).foregroundStyle(Theme.accent).frame(width: 26)
+                                Text(name).font(.subheadline.weight(.semibold)).lineLimit(1)
+                                Spacer(minLength: 0)
+                            }
+                            .padding(.horizontal, 16).frame(height: 54)
+                            .background(.primary.opacity(0.07), in: .rect(cornerRadius: 16, style: .continuous))
+                            .overlay { RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(.primary.opacity(0.07), lineWidth: 0.7) }
+                            .contentShape(.rect)
                         }
-                        .padding(.vertical, 12).contentShape(.rect)
+                        .cardButton()
                     }
-                    .buttonStyle(.plain)
-                    .padding(.horizontal, Theme.margin)
-                    Divider().padding(.leading, Theme.margin + 46)
                 }
+                .padding(.horizontal, Theme.margin)
                 Text("Recently Added").font(.shelfTitle).padding(.horizontal, Theme.margin).padding(.top, 28).padding(.bottom, 14)
                 AlbumGrid(loader: albums, minimum: 150)
             }
@@ -337,7 +397,7 @@ struct CollectionHeader<Actions: View>: View {
         let side: CGFloat = isWide ? Theme.tile * 1.5 : 250
         let layout = isWide ? AnyLayout(HStackLayout(alignment: .bottom, spacing: 30)) : AnyLayout(VStackLayout(spacing: 18))
         layout {
-            Artwork(art, side: side, symbol: symbol).frame(width: side, height: side).artworkShape(12).shadow(color: .black.opacity(0.3), radius: 22, y: 12)
+            Artwork(art, side: side, symbol: symbol).frame(width: side, height: side).artworkShape(20).shadow(color: .black.opacity(0.35), radius: 30, y: 16)
             VStack(alignment: isWide ? .leading : .center, spacing: 5) {
                 Text(title).font(.system(isWide ? .largeTitle : .title2, weight: .bold)).lineLimit(3)
                 if !subtitle.isEmpty {
@@ -384,6 +444,7 @@ struct AlbumView: View {
                     .font(.footnote).foregroundStyle(.secondary).padding(.horizontal, Theme.margin).padding(.vertical, 18)
                 }
             }
+            .litBackground(Art.artwork(album.cover))
             .navigationTitle(album.title)
             .toolbar { ToolbarItemGroup(placement: .primaryAction) { menu(album) } }
         }
@@ -508,6 +569,7 @@ struct PlaylistView: View {
                     .moveDisabled(app.isOffline).deleteDisabled(app.isOffline)
             }
             .listStyle(.plain)
+            .litBackground(Art.artwork(tracks.first?.cover))
             .navigationTitle(list.name)
             .toolbar {
                 ToolbarItemGroup(placement: .primaryAction) {

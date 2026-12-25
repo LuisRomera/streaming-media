@@ -1,9 +1,10 @@
-import { FolderOpen, LibraryBig, LogOut, Menu as MenuIcon, Search, Settings, X } from "lucide-react";
+import { FolderOpen, LibraryBig, LogOut, Menu as MenuIcon, Search, Settings, Trash2, X } from "lucide-react";
 import { Suspense, useEffect, useRef, useState } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate, useNavigationType, useSearchParams } from "react-router";
 import { api, queryClient } from "../lib/api";
 import { useLive } from "../lib/events";
-import { music } from "../lib/music";
+import { useAmbient } from "../lib/ambient";
+import { currentTrack, music, useMusic } from "../lib/music";
 import { Activity } from "./Activity";
 import { MusicBar } from "./MusicBar";
 import { useSections, type Section } from "./nav";
@@ -13,6 +14,7 @@ import { cx, Menu, Spinner } from "./ui";
 const MANAGE: Section[] = [
   { to: "/files", label: "Files", icon: FolderOpen },
   { to: "/libraries", label: "Libraries", icon: LibraryBig },
+  { to: "/trash", label: "Trash", icon: Trash2 },
   { to: "/settings", label: "Settings", icon: Settings },
 ];
 
@@ -84,7 +86,7 @@ function SearchBox() {
           typed.current = true;
           setText(e.target.value);
         }}
-        className="h-9 w-full rounded-full bg-ink/8 pr-9 pl-9.5 text-sm outline-none placeholder:text-faint hover:bg-ink/12 focus:bg-ink/12 focus:ring-1 focus:ring-accent lg:rounded-lg lg:text-[13px] [&::-webkit-search-cancel-button]:hidden"
+        className="h-9 w-full rounded-full bg-ink/8 pr-9 pl-9.5 text-sm outline-none transition-colors placeholder:text-faint hover:bg-ink/12 focus:bg-ink/12 focus:ring-1 focus:ring-accent lg:rounded-xl lg:text-[13px] [&::-webkit-search-cancel-button]:hidden"
       />
       {text && (
         <button
@@ -138,7 +140,29 @@ function useScrollRestoration(ref: React.RefObject<HTMLElement | null>) {
   }, [key, pathname, type, ref]);
 }
 
-const ROW = "flex h-9 w-full shrink-0 items-center gap-3 rounded-lg px-3 text-left text-[13.5px] transition-colors";
+/** Soft light behind the page, with the colours of the title or the album in it. */
+function Ambient() {
+  const image = useAmbient((s) => s.image);
+  const [layers, setLayers] = useState<string[]>([]);
+  useEffect(() => {
+    // The previous one stays below while the new one appears.
+    if (image) setLayers((l) => [...l.filter((x) => x !== image).slice(-1), image]);
+  }, [image]);
+  return (
+    <div
+      aria-hidden
+      className={cx("pointer-events-none absolute inset-0 -z-10 overflow-hidden transition-opacity duration-700", image ? "opacity-40" : "opacity-0")}
+    >
+      {layers.map((src) => (
+        <img key={src} src={src} alt="" className="ambient fade-in" />
+      ))}
+      <div className="absolute inset-0 bg-linear-to-b from-transparent via-bg/40 to-bg/90" />
+    </div>
+  );
+}
+
+const ROW = "flex h-9.5 w-full shrink-0 items-center gap-3 rounded-xl px-3 text-left text-[13.5px] transition-colors";
+const CURRENT = "bg-ink/12 font-medium text-ink [&_svg]:text-accent";
 
 function SideLink({ to, label, icon: Icon, end, pages }: Section) {
   const { pathname } = useLocation();
@@ -152,7 +176,7 @@ function SideLink({ to, label, icon: Icon, end, pages }: Section) {
           cx(
             ROW,
             // With its pages in sight, the current one of them is marked instead.
-            open ? "font-medium text-ink" : isActive ? "bg-tint font-medium text-accent" : "text-soft hover:bg-ink/6 hover:text-ink",
+            open ? "font-medium text-ink" : isActive ? CURRENT : "text-soft hover:bg-ink/6 hover:text-ink",
           )
         }
       >
@@ -169,7 +193,7 @@ function SideLink({ to, label, icon: Icon, end, pages }: Section) {
               className={({ isActive }) =>
                 cx(
                   "flex h-8 shrink-0 items-center gap-2.5 rounded-lg px-2.5 text-[13px] transition-colors",
-                  isActive ? "bg-tint font-medium text-accent" : "text-soft hover:bg-ink/6 hover:text-ink",
+                  isActive ? CURRENT : "text-soft hover:bg-ink/6 hover:text-ink",
                 )
               }
             >
@@ -186,8 +210,8 @@ function SideLink({ to, label, icon: Icon, end, pages }: Section) {
 /** Menu at the left of wide screens. */
 function SideMenu({ sections, onSignOut }: { sections: Section[]; onSignOut?: () => void }) {
   return (
-    <aside className="hidden w-(--side) shrink-0 flex-col bg-side lg:flex">
-      <div className="px-3 pt-4 pb-3">
+    <aside className="glass absolute inset-y-3 left-3 z-20 hidden w-[calc(var(--side)-0.75rem)] flex-col rounded-3xl lg:flex">
+      <div className="px-3 pt-5 pb-3">
         <Link to="/" aria-label="Home" className="mb-4 flex w-fit items-center gap-2.5 rounded-lg px-2">
           <img src="/icon.svg" alt="" className="size-7" />
           <span className="display text-base whitespace-nowrap">Streaming Media</span>
@@ -223,6 +247,10 @@ export function Layout({ authEnabled }: { authEnabled: boolean }) {
   const [scrolled, setScrolled] = useState(false);
   const navigate = useNavigate();
   const sections = useSections();
+  const { pathname } = useLocation();
+  // Pages of the same section change in place.
+  const section = pathname.startsWith("/music") ? "/music" : pathname;
+  const playing = useMusic((s) => !!currentTrack(s));
   useScrollRestoration(scroll);
   const signOut = async () => {
     music.clear();
@@ -239,18 +267,14 @@ export function Layout({ authEnabled }: { authEnabled: boolean }) {
     authEnabled && { label: "Sign out", icon: LogOut, separate: true, onSelect: () => void signOut() },
   ];
   return (
-    <div className="flex h-full flex-col">
-      <div className="flex min-h-0 flex-1">
-        <SideMenu sections={sections} onSignOut={authEnabled ? () => void signOut() : undefined} />
-        <div
-          ref={scroll}
-          onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 24)}
-          className="relative min-w-0 flex-1 overflow-x-hidden overflow-y-auto"
-        >
+    <div className="relative isolate h-full overflow-hidden">
+      <Ambient />
+      <SideMenu sections={sections} onSignOut={authEnabled ? () => void signOut() : undefined} />
+      <div ref={scroll} onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 24)} className="relative h-full overflow-x-hidden overflow-y-auto">
           <header
             className={cx(
               "sticky top-0 z-30 -mb-(--header) flex h-(--header) items-center gap-2 px-(--gutter) transition-colors duration-300 lg:hidden",
-              scrolled ? "bg-bg" : "bg-linear-to-b from-bg/70 to-transparent",
+              scrolled ? "bg-bg/80 backdrop-blur-xl" : "bg-linear-to-b from-bg/70 to-transparent",
             )}
           >
             <Link to="/" aria-label="Home" className="mr-1 shrink-0 rounded-lg">
@@ -260,30 +284,33 @@ export function Layout({ authEnabled }: { authEnabled: boolean }) {
             <ScanStatus />
             <Menu icon={MenuIcon} label="Menu" items={menu} />
           </header>
-          <main className="relative min-h-full px-(--gutter) pt-[calc(var(--header)+1rem)] pb-12 lg:pt-6">
+          <main className={cx("relative min-h-full px-(--gutter) pt-[calc(var(--header)+1rem)] lg:pt-8 lg:pl-[calc(var(--side)+var(--gutter))]", playing ? "pb-48 lg:pb-32" : "pb-28 lg:pb-12")}>
             <ScrollContext value={scroll}>
               <Suspense fallback={<Spinner />}>
-                <Outlet />
+                <div key={section} className="page-in">
+                  <Outlet />
+                </div>
               </Suspense>
             </ScrollContext>
           </main>
-        </div>
       </div>
       <Activity />
+      {/* They float over the page, which leaves room for them at its end. */}
+      <div className="pointer-events-none absolute inset-x-0 bottom-0 z-30 flex flex-col gap-2 p-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] *:pointer-events-auto lg:left-(--side) lg:px-(--gutter) lg:pb-4">
       <MusicBar />
-      <nav aria-label="Sections" className="flex shrink-0 border-t border-ink/8 bg-side pb-[env(safe-area-inset-bottom)] lg:hidden">
+      <nav aria-label="Sections" className="glass flex shrink-0 rounded-[1.75rem] px-1 lg:hidden">
         {main.map(({ to, label, icon: Icon, end }) => (
           <NavLink
             key={to}
             to={to}
             end={end}
             className={({ isActive }) =>
-              cx("flex flex-1 flex-col items-center gap-1 pt-2 pb-1.5 text-[11px] transition-colors", isActive ? "font-medium text-accent" : "text-faint")
+              cx("flex flex-1 flex-col items-center gap-0.5 pt-2 pb-2 text-[11px] transition-colors", isActive ? "font-medium text-ink" : "text-soft")
             }
           >
             {({ isActive }) => (
               <>
-                <span className={cx("rounded-full px-4 py-0.5 transition-colors", isActive && "bg-tint")}>
+                <span className={cx("rounded-full px-4 py-0.5 transition-colors", isActive && "bg-ink/14 text-accent")}>
                   <Icon size={20} strokeWidth={1.8} />
                 </span>
                 {label}
@@ -292,6 +319,7 @@ export function Layout({ authEnabled }: { authEnabled: boolean }) {
           </NavLink>
         ))}
       </nav>
+      </div>
     </div>
   );
 }

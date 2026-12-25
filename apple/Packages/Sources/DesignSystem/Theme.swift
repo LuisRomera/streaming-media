@@ -2,13 +2,34 @@ import ImagePipeline
 import SwiftUI
 
 public enum Theme {
-    /// Crimson, lighter on dark surfaces to keep the contrast.
-    public static let accent = Color(red: 0.98, green: 0.20, blue: 0.31)
+    /// Blue of the icon, darker on light surfaces to keep the contrast.
+    public static let accent = adaptive(light: (0.13, 0.38, 0.86), dark: (0.525, 0.69, 1))
+    /// What is drawn on top of the accent.
+    public static let onAccent = adaptive(light: (1, 1, 1), dark: (0.04, 0.06, 0.12))
+    public static let favorite = Color(red: 1, green: 0.32, blue: 0.42)
+    /// Behind everything. Not pure black, so that dark covers and glass stand out.
+    public static let background = adaptive(light: (0.965, 0.967, 0.976), dark: (0.043, 0.047, 0.059))
+
+    private static func adaptive(light: (Double, Double, Double), dark: (Double, Double, Double)) -> Color {
+        #if os(watchOS)
+        Color(red: dark.0, green: dark.1, blue: dark.2)
+        #elseif os(macOS)
+        Color(nsColor: NSColor(name: nil) { appearance in
+            let c = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light
+            return NSColor(srgbRed: c.0, green: c.1, blue: c.2, alpha: 1)
+        })
+        #else
+        Color(uiColor: UIColor { traits in
+            let c = traits.userInterfaceStyle == .dark ? dark : light
+            return UIColor(red: c.0, green: c.1, blue: c.2, alpha: 1)
+        })
+        #endif
+    }
 
     public enum Radius {
-        public static let small: CGFloat = 6
-        public static let card: CGFloat = 10
-        public static let large: CGFloat = 16
+        public static let small: CGFloat = 8
+        public static let card: CGFloat = 14
+        public static let large: CGFloat = 24
     }
     /// Margin of the content of a screen.
     public static var margin: CGFloat {

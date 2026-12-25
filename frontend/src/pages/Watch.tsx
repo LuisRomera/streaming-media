@@ -16,20 +16,24 @@ import {
   Settings,
   SkipBack,
   SkipForward,
+  Search,
+  Trash2,
   Volume2,
   VolumeX,
   type LucideIcon,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router";
+import { SubtitleSearch } from "../components/SubtitleSearch";
 import { Button, cx, Failure, IconButton, menuItem, Spinner } from "../components/ui";
 import { api, errorText, qs, queryClient, thumb } from "../lib/api";
 import { clock, episodeCode, language } from "../lib/format";
 import { music } from "../lib/music";
 import { turned } from "../lib/rotation";
-import { toastError } from "../lib/ui";
+import { sameLanguage } from "../lib/subtitles";
+import { attempt as attemptTo, toast, toastError } from "../lib/ui";
 import { canPlayDirectly, startHls, type HlsSession } from "../lib/stream";
-import type { MediaStream, Playback } from "../lib/types";
+import type { MediaStream, Playback, SubtitleTrack } from "../lib/types";
 
 export function Watch() {
   const id = Number(useParams().id);
@@ -84,10 +88,12 @@ function Player({ info, start }: { info: Playback; start: number }) {
   const [audio, setAudio] = useState(() => preferredAudio(info.audio)?.index);
   const [subtitle, setSubtitle] = useState<string | null>(() => {
     const lang = stored("subtitle");
-    return (lang && lang !== "off" && info.subtitles.find((s) => (s.language ?? s.title) === lang && !s.burn)?.track) || null;
+    return (lang && lang !== "off" && info.subtitles.find((s) => sameLanguage(s.language ?? s.title, lang) && !s.burn)?.track) || null;
   });
+  const [subtitles, setSubtitles] = useState(info.subtitles);
+  const [searching, setSearching] = useState(false);
   const [height, setHeight] = useState<number | undefined>();
-  const burn = info.subtitles.find((s) => s.track === subtitle && s.burn)?.stream;
+  const burn = subtitles.find((s) => s.track === subtitle && s.burn)?.stream;
   const [mode, setMode] = useState<Mode>(() => (canPlayDirectly(info) ? "direct" : "hls"));
   const special = audio !== defaultAudio?.index || height !== undefined || burn !== undefined;
   const direct = mode === "direct" && !special;
@@ -105,6 +111,31 @@ function Player({ info, start }: { info: Playback; start: number }) {
   const [fullscreen, setFullscreen] = useState(false);
 
   useEffect(() => music.pause(), []);
+
+  // Looks for subtitles when the video has none.
+  const auto = !!info.subtitle_search?.auto;
+  useEffect(() => {
+    if (!auto) return;
+    let gone = false;
+    void api
+      .post<{ track: SubtitleTrack | null }>(`/files/${info.id}/subtitles/auto`)
+      .then(({ track }) => {
+        if (gone || !track) return;
+        setSubtitles((all) => [...all.filter((s) => s.track !== track.track), track]);
+        if (sameLanguage(track.language, stored("subtitle"))) setSubtitle((s) => s ?? track.track);
+        else toast(`Subtitles in ${language(track.language) ?? "your language"} are now available`);
+      })
+      // Nobody asked for them; searching by hand explains what is wrong.
+      .catch(() => undefined);
+    return () => {
+      gone = true;
+    };
+  }, [auto, info.id]);
+  const removeSubtitles = async (track: string) => {
+    if (!(await attemptTo(() => api.delete(`/files/${info.id}/subtitles/${track}`)))) return;
+    if (subtitle === track) setSubtitle(null);
+    setSubtitles((all) => all.filter((s) => s.track !== track));
+  };
 
   // Loading ------------------------------------------------------------------
   const openAt = useCallback(
@@ -234,6 +265,8 @@ function Player({ info, start }: { info: Playback; start: number }) {
   useEffect(() => {
     if (video.current) video.current.playbackRate = speed;
   }, [speed, base]);
+  // Not in its last second, when it would do nothing useful.
+  const inIntro = !!info.intro && time * 1000 >= info.intro.start_ms && time * 1000 < info.intro.end_ms - 1000;
   const toggleFullscreen = useCallback(() => {
     const el = video.current as (HTMLVideoElement & { webkitEnterFullscreen?: () => void }) | null;
     if (document.fullscreenElement) void document.exitFullscreen();
@@ -267,6 +300,7 @@ function Player({ info, start }: { info: Playback; start: number }) {
         l: () => seek(wanted.current + 10),
         ArrowLeft: () => seek(wanted.current - 10),
         ArrowRight: () => seek(wanted.current + 10),
+        ...(inIntro && info.intro ? { s: () => seek(info.intro!.end_ms / 1000) } : {}),
         ArrowUp: () => setVolume((v) => Math.min(1, v + 0.05)),
         ArrowDown: () => setVolume((v) => Math.max(0, v - 0.05)),
       };
@@ -399,6 +433,19 @@ function Player({ info, start }: { info: Playback; start: number }) {
       )}
       {ended && info.next !== null && <NextEpisode id={info.next} onPlay={() => episode(info.next)} onCancel={() => setEnded(false)} />}
 
+      {inIntro && info.intro && !failure && (
+        <button
+          type="button"
+          onClick={() => seek(info.intro!.end_ms / 1000)}
+          className={cx(
+            "fade-in absolute right-4 z-10 inline-flex h-11 items-center gap-2.5 rounded-full bg-white px-6 text-sm font-semibold text-black shadow-2xl transition-[bottom,background-color] hover:bg-white/85 md:right-8",
+            visible ? "bottom-32 sm:bottom-28" : "bottom-8",
+          )}
+        >
+          Skip intro <SkipForward size={17} fill="currentColor" />
+        </button>
+      )}
+
       <div
         className={cx(
           "absolute inset-x-0 top-0 flex items-center gap-3 bg-linear-to-b from-black/85 to-transparent p-4 pb-16 md:p-6 md:pb-20 transition-opacity",
@@ -451,7 +498,7 @@ function Player({ info, start }: { info: Playback; start: number }) {
               {clock(time)} / {clock(duration)}
             </span>
           </span>
-          {info.subtitles.length > 0 && (
+          {(subtitles.length > 0 || info.subtitle_search?.available) && (
             <Popup id="subtitles" icon={Captions} label="Subtitles" active={subtitle !== null} open={menu} setOpen={setMenu}>
               <Option
                 selected={subtitle === null}
@@ -462,19 +509,34 @@ function Player({ info, start }: { info: Playback; start: number }) {
               >
                 Off
               </Option>
-              {info.subtitles.map((s, i) => (
-                <Option
-                  key={s.track}
-                  selected={subtitle === s.track}
-                  onSelect={() => {
-                    setSubtitle(s.track);
-                    store("subtitle", s.language ?? s.title ?? "off");
+              {subtitles.map((s, i) => (
+                <div key={s.track} className="flex items-center">
+                  <Option
+                    selected={subtitle === s.track}
+                    onSelect={() => {
+                      setSubtitle(s.track);
+                      store("subtitle", s.language ?? s.title ?? "off");
+                    }}
+                  >
+                    {trackLabel(s, i)}
+                    {s.forced && " (forced)"}
+                  </Option>
+                  {s.downloaded && <IconButton icon={Trash2} size={15} label={`Remove ${trackLabel(s, i)}`} onClick={() => void removeSubtitles(s.track)} />}
+                </div>
+              ))}
+              {info.subtitle_search?.available && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className={cx(menuItem, "mt-1 border-t border-line text-soft")}
+                  onClick={() => {
+                    video.current?.pause();
+                    setSearching(true);
                   }}
                 >
-                  {trackLabel(s, i)}
-                  {s.forced && " (forced)"}
-                </Option>
-              ))}
+                  <Search size={15} /> Find more…
+                </button>
+              )}
             </Popup>
           )}
           {info.audio.length > 1 && (
@@ -530,6 +592,20 @@ function Player({ info, start }: { info: Playback; start: number }) {
           <IconButton icon={fullscreen ? Minimize : Maximize} label={fullscreen ? "Exit fullscreen" : "Fullscreen"} onClick={toggleFullscreen} />
         </div>
       </div>
+      {searching && (
+        <SubtitleSearch
+          file={info.id}
+          languages={info.subtitle_search?.languages ?? []}
+          onClose={() => setSearching(false)}
+          onPick={(track) => {
+            setSearching(false);
+            setSubtitles((all) => [...all.filter((s) => s.track !== track.track), track]);
+            setSubtitle(track.track);
+            if (track.language) store("subtitle", track.language);
+            void video.current?.play().catch(() => undefined);
+          }}
+        />
+      )}
     </div>
   );
 }
@@ -618,7 +694,7 @@ function Popup({
       {open === id && (
         <div
           role="menu"
-          className="absolute right-2 bottom-14 max-h-[55dvh] w-max max-w-[80vw] min-w-44 overflow-y-auto menu-in rounded-xl bg-raised p-1.5 shadow-2xl ring-1 shadow-black/50 ring-ink/10 sm:right-0 sm:bottom-13 sm:max-w-80"
+          className="absolute right-2 bottom-14 max-h-[55dvh] w-max max-w-[80vw] min-w-44 overflow-y-auto menu-in glass rounded-2xl p-1.5 sm:right-0 sm:bottom-13 sm:max-w-80"
           onClick={(e) => (e.target as HTMLElement).closest("button") && setOpen(null)}
         >
           {children}
@@ -653,7 +729,7 @@ function NextEpisode({ id, onPlay, onCancel }: { id: number; onPlay: () => void;
     return () => clearTimeout(t);
   }, [left]);
   return (
-    <div className="absolute right-4 bottom-28 w-80 rounded-2xl bg-raised p-5 shadow-2xl md:right-8">
+    <div className="absolute right-4 bottom-28 w-80 glass rounded-3xl p-5 md:right-8">
       <img src={thumb(id, "md")} alt="" className="mb-3 aspect-video w-full rounded-xl bg-panel object-cover" />
       <p className="mb-3 font-medium">Next episode in {left} s</p>
       <div className="flex gap-2">

@@ -44,6 +44,7 @@ struct PhotoBackupView: View {
             }
             Section {
                 Toggle("Include Videos", isOn: $backup.settings.videos)
+                Toggle("Include the Motion of Live Photos", isOn: $backup.settings.motion)
                 Toggle("Wi-Fi Only", isOn: $backup.settings.wifiOnly)
             }
             if backup.settings.isOn, backup.settings.folder != nil {

@@ -1,4 +1,5 @@
 import APIClient
+import AVFoundation
 import CoreModels
 import DesignSystem
 import ImagePipeline
@@ -26,6 +27,7 @@ struct PhotoScreen: View {
     @State private var favorites: [MediaID: Bool] = [:]
     @State private var size = CGSize.zero
     @State private var clip = ClipPlayer()
+    @State private var live = LivePlayer()
 
     private var photo: Photo? { photo(at: viewer.index) }
     private func photo(at index: Int) -> Photo? { viewer.photo(index).map(app.rotator.photo) }
@@ -34,7 +36,7 @@ struct PhotoScreen: View {
         GeometryReader { g in
             ZStack {
                 ForEach([viewer.index - 1, viewer.index, viewer.index + 1].filter { (0..<viewer.count).contains($0) }, id: \.self) { i in
-                    PhotoPage(photo: photo(at: i), size: g.size, clip: clip, zoom: i == viewer.index ? zoom : 1)
+                    PhotoPage(photo: photo(at: i), size: g.size, clip: clip, live: live, zoom: i == viewer.index ? zoom : 1)
                         .scaleEffect(i == viewer.index ? zoom : 1)
                         .offset(i == viewer.index ? pan : .zero)
                         .offset(x: CGFloat(i - viewer.index) * (g.size.width + 24) + drag.width, y: i == viewer.index ? drag.height : 0)
@@ -56,10 +58,11 @@ struct PhotoScreen: View {
         .onChange(of: viewer.index, initial: true) { _, index in
             resetZoom()
             clip.close()
+            live.stop()
             for i in [index, index + 1, index - 1] where (0..<viewer.count).contains(i) { viewer.appeared(i) }
             prefetch(index)
         }
-        .onDisappear { clip.close() }
+        .onDisappear { clip.close(); live.stop() }
         #if os(iOS)
         .statusBarHidden(!showsChrome)
         #endif
@@ -67,7 +70,7 @@ struct PhotoScreen: View {
         .focusable()
         .onMoveCommand { switch $0 { case .left: step(-1); case .right: step(1); case .up, .down: showsDetails.toggle(); default: break } }
         .onTapGesture { withAnimation { showsChrome.toggle() } }
-        .onPlayPauseCommand { if let photo, photo.isVideo { clip.toggle(photo.id, app) } }
+        .onPlayPauseCommand { if let photo { if photo.isVideo { clip.toggle(photo.id, app) } else { live.toggle(photo, app) } } }
         .onExitCommand { if showsDetails { showsDetails = false } else { close() } }
         .overlay(alignment: .trailing) { if showsDetails, let photo { PhotoDetails(id: photo.id).frame(width: 620).background(.regularMaterial) } }
         #elseif os(macOS)
@@ -120,11 +123,14 @@ struct PhotoScreen: View {
         func body(content: Content) -> some View {
             content
                 .gesture(DragGesture(minimumDistance: 8).onChanged { screen.dragging($0.translation) }.onEnded { screen.dropped($0, size) })
+                // As in Photos.
+                .simultaneousGesture(LongPressGesture(minimumDuration: 0.35).onEnded { _ in screen.playLive() })
                 .simultaneousGesture(MagnifyGesture().onChanged { screen.magnify($0.magnification, $0.startAnchor, size) }.onEnded { _ in screen.settle(size) })
                 .gesture(SpatialTapGesture(count: 2).onEnded { screen.doubleTap($0.location, size) }
                     .exclusively(before: TapGesture().onEnded { withAnimation(.easeInOut(duration: 0.2)) { screen.showsChrome.toggle() } }))
         }
     }
+    fileprivate func playLive() { if let photo, photo.motion != nil, live.photo == nil { live.toggle(photo, app) } }
     fileprivate func dragging(_ t: CGSize) {
         if zoom > 1 { pan = CGSize(width: basePan.width + t.width, height: basePan.height + t.height) } else if abs(t.height) > abs(t.width), t.height > 0, drag.width == 0 || drag.height > 0 {
             drag = CGSize(width: 0, height: t.height)
@@ -193,11 +199,20 @@ struct PhotoScreen: View {
                 Text("\(viewer.index + 1) / \(viewer.count)").font(.caption.monospacedDigit()).opacity(0.75).frame(minWidth: 44)
                 #endif
             }
+            if let photo, photo.motion != nil, !photo.isVideo {
+                #if os(tvOS)
+                LiveBadge(isPlaying: live.photo == photo.id)
+                #else
+                Button { live.toggle(photo, app) } label: { LiveBadge(isPlaying: live.photo == photo.id).frame(minHeight: 44).contentShape(.rect) }
+                    .buttonStyle(.plain).frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityLabel(live.photo == photo.id ? "Stop Live Photo" : "Play Live Photo")
+                #endif
+            }
             Spacer()
             #if !os(tvOS)
             HStack(spacing: 4) {
                 Button(isFavorite ? "Remove from Favorites" : "Favorite", systemImage: isFavorite ? "heart.fill" : "heart") { favorite() }
-                    .foregroundStyle(isFavorite ? Theme.accent : .white).contentTransition(.symbolEffect(.replace))
+                    .foregroundStyle(isFavorite ? Theme.favorite : .white).contentTransition(.symbolEffect(.replace))
                 Button("Add to Album", systemImage: "rectangle.stack.badge.plus") { if let photo { nav.sheet = .addToAlbum([photo.id]) } }
                 Button("Rotate", systemImage: "rotate.right", action: rotate)
                 Button("Details", systemImage: "info.circle") { withAnimation(Theme.spring) { showsDetails.toggle() } }
@@ -236,6 +251,7 @@ private struct PhotoPage: View {
     let photo: Photo?
     let size: CGSize
     let clip: ClipPlayer
+    let live: LivePlayer
     let zoom: CGFloat
     @Environment(AppModel.self) private var app
     var body: some View {
@@ -249,7 +265,17 @@ private struct PhotoPage: View {
                     LoadedImage(key: Art.thumb(photo, .large), size: size)
                     if zoom > 1.8 { LoadedImage(key: Art.original(photo), size: CGSize(width: size.width * 2.5, height: size.height * 2.5), rotation: photo.rotation ?? 0) }
                 }
-                .frame(width: fitted.width, height: fitted.height).rotationEffect(.degrees(Double(turn))).frame(width: size.width, height: size.height)
+                .frame(width: fitted.width, height: fitted.height).rotationEffect(.degrees(Double(turn)))
+                .overlay {
+                    if live.photo == photo.id {
+                        let turned = turn % 180 != 0
+                        PlayerSurface(player: live.player, fills: true, rotation: (photo.rotation ?? 0) + turn)
+                            .frame(width: turned ? fitted.height : fitted.width, height: turned ? fitted.width : fitted.height).clipped()
+                            .opacity(live.isReady ? 1 : 0).allowsHitTesting(false)
+                    }
+                }
+                .animation(.easeInOut(duration: 0.25), value: live.isReady).animation(.easeInOut(duration: 0.25), value: live.photo)
+                .frame(width: size.width, height: size.height)
                 .accessibilityElement().accessibilityLabel("Photo").accessibilityAddTraits(.isImage)
             }
         } else { ProgressView().frame(width: size.width, height: size.height) }
@@ -283,6 +309,56 @@ struct LoadedImage: View {
                 guard let request, let image = try? await pipeline?.image(for: request), !Task.isCancelled else { return }
                 loaded = image
             }
+    }
+}
+
+/// Plays the clip of a Live Photo once, over the still picture.
+@Observable
+private final class LivePlayer {
+    let player = AVPlayer()
+    private(set) var photo: MediaID?
+    /// Until then the still picture stays.
+    private(set) var isReady = false
+    @ObservationIgnored private var following: Task<Void, Never>?
+
+    func toggle(_ p: Photo, _ app: AppModel) {
+        let wasOn = photo == p.id
+        stop()
+        guard !wasOn, let motion = p.motion else { return }
+        guard let connection = app.connection, !app.isOffline else { return app.show(APIError.offline) }
+        photo = p.id
+        // Doesn't interrupt the music.
+        player.isMuted = app.audio.isPlaying
+        let item = AVPlayerItem(asset: MediaSource(url: connection.stream(motion), cookies: connection.cookies).asset)
+        player.replaceCurrentItem(with: item)
+        player.play()
+        following = Task {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(60))
+                guard !Task.isCancelled else { return }
+                if item.status == .failed {
+                    stop()
+                    return app.show(item.error ?? APIError.offline)
+                }
+                if !isReady, item.currentTime().seconds > 0 { isReady = true }
+                if isReady, item.currentTime() >= item.duration || player.rate == 0 && player.timeControlStatus == .paused { return stop() }
+            }
+        }
+    }
+    func stop() {
+        following?.cancel()
+        photo = nil
+        isReady = false
+        player.replaceCurrentItem(with: nil)
+    }
+}
+
+private struct LiveBadge: View {
+    let isPlaying: Bool
+    var body: some View {
+        Label("LIVE", systemImage: isPlaying ? "livephoto.play" : "livephoto").labelStyle(.titleAndIcon)
+            .font(.caption.weight(.semibold)).foregroundStyle(isPlaying ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(.white))
+            .padding(.horizontal, 12).padding(.vertical, 7).floatingSurface(Capsule(), interactive: true)
     }
 }
 
@@ -393,6 +469,7 @@ struct PhotoDetails: View {
                     if !d.undated, let date = ServerDate.capture(d.takenAt) { row("Taken", date.formatted(date: .long, time: .shortened)) }
                     row("Size", "\(d.width) × \(d.height) · \(Formatting.bytes(d.size))")
                     if d.durationMs > 0 { row("Length", Formatting.clock(Double(d.durationMs) / 1000)) }
+                    if d.motion != nil { row("Kind", "Live Photo") }
                     row("Folder", d.dir)
                 }
                 if d.camera != nil || d.lens != nil || d.iso != nil {

@@ -7,9 +7,12 @@ mod libraries;
 mod music;
 mod photos;
 mod playback;
+mod plays;
 mod settings;
 mod shares;
+mod subtitles;
 mod titles;
+mod trash;
 
 pub use auth::{load_password, Password};
 
@@ -104,6 +107,10 @@ pub fn router(app: AppState) -> Router {
             "/settings/tmdb",
             put(settings::set_tmdb).delete(settings::remove_tmdb_key),
         )
+        .route(
+            "/settings/subtitles",
+            put(settings::set_subtitles).delete(settings::remove_subtitles),
+        )
         // libraries
         .route("/libraries", get(libraries::list).post(libraries::create))
         .route(
@@ -132,7 +139,13 @@ pub fn router(app: AppState) -> Router {
         .route("/files/{id}/playback", get(playback::info))
         .route("/files/{id}/stream", get(playback::stream))
         .route("/files/{id}/thumb/{size}", get(playback::thumb))
-        .route("/files/{id}/subtitles/{track}", get(playback::subtitles))
+        .route("/files/{id}/subtitles", post(subtitles::download))
+        .route("/files/{id}/subtitles/search", get(subtitles::search))
+        .route("/files/{id}/subtitles/auto", post(subtitles::auto))
+        .route(
+            "/files/{id}/subtitles/{track}",
+            get(playback::subtitles).delete(subtitles::remove),
+        )
         .route("/files/{id}/progress", put(playback::progress))
         .route("/files/{id}/rotation", put(playback::rotate))
         .route("/files/{id}/hls", post(playback::hls_start))
@@ -156,6 +169,10 @@ pub fn router(app: AppState) -> Router {
         )
         .route("/music/albums/{id}/cover", put(music::cover))
         .route("/music/tracks", get(music::tracks))
+        .route("/music/plays", post(plays::add))
+        .route("/music/history", get(plays::history))
+        .route("/music/mixes", get(plays::mixes))
+        .route("/music/mixes/{id}", get(plays::mix))
         .route("/music/genres", get(music::genres))
         .route("/music/folders", get(music::folders))
         .route(
@@ -214,6 +231,9 @@ pub fn router(app: AppState) -> Router {
         .route("/fs/rename", post(files::rename))
         .route("/fs/transfer", post(files::transfer))
         .route("/fs/delete", post(files::delete))
+        .route("/trash", get(trash::list))
+        .route("/trash/restore", post(trash::restore))
+        .route("/trash/erase", post(trash::erase))
         .route("/fs/ops/{id}", delete(files::cancel_op))
         .route("/fs/download", get(files::download))
         .route("/fs/uploads", post(files::upload_create))
@@ -309,6 +329,9 @@ async fn frontend(State(app): State<AppState>, req: Request) -> Response {
     let hashed = req.uri().path().starts_with("/assets/");
     let shared = req.uri().path().starts_with("/s/");
     let service = ServeDir::new(dir)
+        // Made when the web application was built.
+        .precompressed_br()
+        .precompressed_gzip()
         .append_index_html_on_directories(true)
         .fallback(ServeFile::new(dir.join("index.html")));
     match service.oneshot(req).await {
@@ -329,6 +352,9 @@ async fn frontend(State(app): State<AppState>, req: Request) -> Response {
             let mut res = res.map(axum::body::Body::new).into_response();
             res.headers_mut()
                 .insert(header::CACHE_CONTROL, HeaderValue::from_static(cache));
+            // A proxy in between must not give the compressed version to those who can't read it.
+            res.headers_mut()
+                .insert(header::VARY, HeaderValue::from_static("accept-encoding"));
             if shared {
                 res.headers_mut()
                     .insert("x-robots-tag", HeaderValue::from_static("noindex"));

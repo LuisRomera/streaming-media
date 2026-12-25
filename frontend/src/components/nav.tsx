@@ -18,6 +18,7 @@ import {
   MicVocal,
   Music,
   Music2,
+  Sparkles,
   Tv,
   type LucideIcon,
 } from "lucide-react";
@@ -42,6 +43,7 @@ export const useUndated = (enabled = true) =>
 
 const MUSIC: Section[] = [
   { to: "/music", label: "Albums", icon: Disc3, end: true },
+  { to: "/music/for-you", label: "For you", icon: Sparkles },
   { to: "/music/artists", label: "Artists", icon: MicVocal },
   { to: "/music/tracks", label: "Tracks", icon: Music2 },
   { to: "/music/genres", label: "Genres", icon: Guitar },

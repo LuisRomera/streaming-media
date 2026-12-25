@@ -13,6 +13,8 @@ use std::{
 
 /// Prefix of partially uploaded files. Hidden, so the scanner and listings skip it.
 pub const UPLOAD_PREFIX: &str = ".smupload-";
+/// Folder with what was deleted. Out of reach for clients, except through the trash.
+pub const TRASH_DIR: &str = ".smtrash";
 
 #[derive(Debug, Clone)]
 pub struct Roots(Vec<PathBuf>);
@@ -63,7 +65,7 @@ impl Roots {
         if raw.contains('\0') || !p.is_absolute() {
             return Err(AppError::bad("Invalid path"));
         }
-        if raw.split('/').any(|c| c == ".." || c == ".") {
+        if raw.split('/').any(|c| matches!(c, ".." | "." | TRASH_DIR)) {
             return Err(outside());
         }
         Ok(p.components().collect())
@@ -158,6 +160,7 @@ pub fn validate_name(name: &str) -> ApiResult<()> {
         || name.len() > 255
         || name.trim().is_empty()
         || name.starts_with(UPLOAD_PREFIX)
+        || name == TRASH_DIR
     {
         return Err(AppError::bad(format!("Invalid name: {name:?}")));
     }
@@ -169,7 +172,7 @@ pub fn list_dir(dir: &Path) -> ApiResult<Vec<Entry>> {
     for entry in fs::read_dir(dir)? {
         let Ok(entry) = entry else { continue };
         let name = entry.file_name().to_string_lossy().into_owned();
-        if name.starts_with(UPLOAD_PREFIX) {
+        if name.starts_with(UPLOAD_PREFIX) || name == TRASH_DIR {
             continue;
         }
         let Ok(link) = entry.metadata() else { continue };
@@ -186,7 +189,11 @@ pub fn list_dir(dir: &Path) -> ApiResult<Vec<Entry>> {
             is_symlink,
             size: if is_dir { 0 } else { meta.len() },
             modified: meta.modified().ok().map(unix_millis),
-            kind: if is_dir { "folder" } else { file_kind(&name) },
+            kind: if is_dir {
+                "folder"
+            } else {
+                file_kind(Path::new(&name))
+            },
             name,
         });
     }
@@ -198,13 +205,13 @@ fn unix_millis(t: std::time::SystemTime) -> i64 {
     chrono::DateTime::<chrono::Utc>::from(t).timestamp_millis()
 }
 
-fn file_kind(name: &str) -> &'static str {
+pub fn file_kind(name: &Path) -> &'static str {
     use crate::scanner::MediaKind;
-    match MediaKind::of(Path::new(name)) {
+    match MediaKind::of(name) {
         Some(MediaKind::Video) => "video",
         Some(MediaKind::Audio) => "audio",
         Some(MediaKind::Photo) => "photo",
-        None => match Path::new(name)
+        None => match name
             .extension()
             .map(|e| e.to_string_lossy().to_lowercase())
             .as_deref()
@@ -378,6 +385,7 @@ mod tests {
             format!("{r}/./movies"),
             p(e.base.join("secret.txt")),
             p(e.base.join("missing.txt")),
+            format!("{r}/{TRASH_DIR}/x"),
             "/etc/passwd".into(),
             "/".into(),
         ] {
@@ -437,6 +445,7 @@ mod tests {
             "  ",
             "a/",
             ".smupload-x",
+            TRASH_DIR,
         ] {
             assert!(validate_name(bad).is_err(), "{bad:?}");
         }

@@ -10,7 +10,8 @@ import { music } from "../lib/music";
 import { rotate, setFavorite, type LoadedSource } from "../lib/photos";
 import type { Photo } from "../lib/types";
 import { VideoClip } from "./VideoClip";
-import { cx, IconButton } from "./ui";
+import { toast } from "../lib/ui";
+import { cx, IconButton, LiveIcon } from "./ui";
 
 interface Detail {
   id: number;
@@ -34,6 +35,8 @@ interface Detail {
   focal_length: number | null;
   latitude: number | null;
   longitude: number | null;
+  /** Clip of a Live Photo. */
+  motion?: number | null;
   albums: { id: number; name: string }[];
 }
 
@@ -242,6 +245,8 @@ export function Lightbox({
     if (photo?.v) music.pause();
   }, [photo?.id, photo?.v]);
 
+  const [live, setLive] = useState(false);
+  useEffect(() => setLive(false), [photo?.id]);
   const { data: detail } = useDetail(photo?.id, info);
   const save = async () => {
     if (!photo) return;
@@ -264,6 +269,20 @@ export function Lightbox({
             <ZoomImage key={`${photo.id}-${photo.r}`} photo={photo} view={view} setView={setView} onSwipe={go} onClose={onClose} />
           )
         )}
+        {photo?.l && live && (
+          <VideoClip
+            key={photo.l}
+            id={photo.l}
+            still={photo.id}
+            rotation={photo.r}
+            className="fade-in absolute inset-0 size-full"
+            onEnded={() => setLive(false)}
+            onError={() => {
+              setLive(false);
+              toast("This Live Photo can't be played", true);
+            }}
+          />
+        )}
         <div
           className={cx(
             "absolute inset-x-0 top-0 flex items-center gap-1 bg-linear-to-b from-black/70 to-transparent p-3 transition-opacity",
@@ -272,6 +291,23 @@ export function Lightbox({
         >
           <IconButton icon={ArrowLeft} label="Close" onClick={onClose} />
           <span className="flex-1 truncate pl-1 font-medium">{photo && (photo.t ? dateTimeLabel(photo.t) : "No date")}</span>
+          {photo?.l && (
+            <button
+              type="button"
+              aria-pressed={live}
+              onClick={() => {
+                music.pause();
+                setView(FIT);
+                setLive(!live);
+              }}
+              className={cx(
+                "mr-1 inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-xs font-semibold tracking-wide transition-colors",
+                live ? "bg-accent text-accent-ink" : "bg-white/15 text-white hover:bg-white/25",
+              )}
+            >
+              <LiveIcon size={15} /> LIVE
+            </button>
+          )}
           {photo && !photo.v && (
             <IconButton
               icon={view.scale > 1 ? ZoomOut : ZoomIn}
@@ -315,7 +351,7 @@ export function Lightbox({
         aria-label="Details"
         aria-hidden={!info}
         className={cx(
-          "absolute inset-x-0 bottom-0 z-10 max-h-[60dvh] overflow-hidden rounded-t-3xl bg-panel transition-[width,transform] md:static md:max-h-none md:rounded-none",
+          "absolute inset-x-0 bottom-0 z-10 max-h-[60dvh] overflow-hidden rounded-t-3xl bg-sheet transition-[width,transform] md:static md:max-h-none md:rounded-none",
           info ? "translate-y-0 md:w-88" : "invisible translate-y-full md:w-0 md:translate-y-0",
         )}
       >
@@ -376,6 +412,14 @@ function Details({ d, onMoved }: { d: Detail; onMoved: () => void }) {
           {d.is_video && ` · ${clock(d.duration_ms / 1000)}`}
         </span>
       </>,
+    ],
+    [
+      "Live Photo",
+      d.motion && (
+        <a className="text-accent hover:underline" href={`/api/files/${d.motion}/stream`} download={d.name.replace(/\.[^.]+$/, ".mov")}>
+          Download its video
+        </a>
+      ),
     ],
     ["Camera", camera && [camera, d.lens].filter(Boolean).join(" · ")],
     ["Exposure", exposure.length > 0 && exposure.join(" · ")],

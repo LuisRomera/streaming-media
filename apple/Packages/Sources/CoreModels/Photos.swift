@@ -14,12 +14,14 @@ public struct Photo: Codable, Sendable, Hashable, Identifiable {
     public var favorite: Bool
     /// Clockwise turn in degrees, already in the size and the thumbnails. Older servers don't send it.
     public var rotation: Int?
+    /// Clip of a Live Photo. Older servers don't send it.
+    public var motion: MediaID?
 
     private enum CodingKeys: String, CodingKey {
-        case id, taken = "t", width = "w", height = "h", placeholder = "p", isVideo = "v", durationMs = "d", favorite = "f", rotation = "r"
+        case id, taken = "t", width = "w", height = "h", placeholder = "p", isVideo = "v", durationMs = "d", favorite = "f", rotation = "r", motion = "l"
     }
     public init(id: MediaID, taken: String?, width: Int = 1, height: Int = 1, placeholder: String? = nil,
-                isVideo: Bool = false, durationMs: Int64 = 0, favorite: Bool = false, rotation: Int? = nil) {
+                isVideo: Bool = false, durationMs: Int64 = 0, favorite: Bool = false, rotation: Int? = nil, motion: MediaID? = nil) {
         self.id = id
         self.taken = taken
         self.width = width
@@ -29,6 +31,7 @@ public struct Photo: Codable, Sendable, Hashable, Identifiable {
         self.durationMs = durationMs
         self.favorite = favorite
         self.rotation = rotation
+        self.motion = motion
     }
     /// Identifies the picture: another one when the file was replaced. The tiny preview is made from it.
     public var version: String? { keptVersion ?? placeholder.map(Self.fingerprint) }
@@ -126,6 +129,8 @@ public struct PhotoDetail: Codable, Sendable, Hashable, Identifiable {
     public var longitude: Double?
     public var favorite: Bool
     public var rotation: Int?
+    /// Clip of a Live Photo.
+    public var motion: MediaID?
     public var albums: [AlbumRef]
 
     public var camera: String? {

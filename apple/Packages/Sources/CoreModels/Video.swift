@@ -199,13 +199,33 @@ public struct Playback: Codable, Sendable, Hashable, Identifiable {
         public var burn: Bool
         public var forced: Bool
         public var `default`: Bool
+        /// Found in OpenSubtitles, so it can be removed. Older servers don't send these two.
+        public var downloaded: Bool?
+        public var hearingImpaired: Bool?
         public var id: String { track }
         public var label: String {
             var parts = [Formatting.language(language), title].compactMap(\.self).filter { !$0.isEmpty }
             if parts.isEmpty { parts = ["Subtitles \(track)"] }
             if forced { parts.append("Forced") }
+            if hearingImpaired == true { parts.append("SDH") }
             return parts.joined(separator: " · ")
         }
+    }
+    /// Opening that the episodes of a season share.
+    public struct Intro: Codable, Sendable, Hashable {
+        public var startMs: Int64
+        public var endMs: Int64
+        /// Whether to offer skipping it at that second. Not when almost nothing is left of it.
+        public func contains(_ seconds: Double) -> Bool { seconds * 1000 >= Double(startMs) && seconds * 1000 < Double(endMs) - 1000 }
+        public var end: Double { Double(endMs) / 1000 }
+    }
+    public struct SubtitleSearch: Codable, Sendable, Hashable {
+        /// The server has a key of OpenSubtitles.
+        public var available: Bool
+        /// Preferred languages, as two letters.
+        public var languages: [String]
+        /// This video has none in those languages, and the server may look for them.
+        public var auto: Bool
     }
     public var id: MediaID
     public var name: String
@@ -223,6 +243,9 @@ public struct Playback: Codable, Sendable, Hashable, Identifiable {
     public var watched: Bool
     public var previous: MediaID?
     public var next: MediaID?
+    /// Older servers don't send these two.
+    public var intro: Intro?
+    public var subtitleSearch: SubtitleSearch?
 
     public var displayTitle: String { title?.title ?? name }
     public var displaySubtitle: String? {
@@ -232,6 +255,20 @@ public struct Playback: Codable, Sendable, Hashable, Identifiable {
         let code = Formatting.episodeCode(season: season, number: number)
         return title.episode.map { "\(code) · \($0)" } ?? code
     }
+}
+
+/// Subtitles of OpenSubtitles for a video.
+public struct FoundSubtitle: Codable, Sendable, Hashable, Identifiable {
+    public var id: Int64
+    public var language: String
+    public var release: String
+    public var downloads: Int64
+    public var hearingImpaired: Bool
+    public var trusted: Bool
+    /// Made for this same file, so they match its timing.
+    public var exact: Bool
+    /// Machine translated.
+    public var automatic: Bool
 }
 
 public struct HLSRequest: Codable, Sendable {

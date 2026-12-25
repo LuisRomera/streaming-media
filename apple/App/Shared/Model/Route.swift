@@ -9,6 +9,8 @@ enum Route: Hashable {
     case artist(MediaID)
     case playlist(MediaID)
     case genre(String)
+    /// Playlist that the server makes.
+    case mix(String)
     case musicFolder(path: String?, name: String)
     case albums, artists, songs, genres, playlists
     case photoAlbum(PhotoAlbum)
@@ -18,7 +20,7 @@ enum Route: Hashable {
     case memories(String)
     /// Photos of a part of the map.
     case photoArea(String)
-    case watchlist
+    case watchlist, trash
     case downloads
     case downloadGroup(String)
     case files(path: String?)
@@ -31,7 +33,7 @@ enum Place: String, Hashable, CaseIterable, Identifiable {
     case movies, shows, documentaries, watchlist
     case listenNow, recentlyAdded, artists, albums, songs, genres, playlists, musicFolders
     case photos, photoAlbums, photoFolders, favorites, photoMap, duplicates
-    case downloads, files, libraries, watchSync, settings
+    case downloads, files, trash, libraries, watchSync, settings
     var id: String { rawValue }
 
     var title: String {
@@ -58,6 +60,7 @@ enum Place: String, Hashable, CaseIterable, Identifiable {
         case .duplicates: "Duplicates"
         case .downloads: "Downloads"
         case .files: "Files"
+        case .trash: "Trash"
         case .libraries: "Libraries"
         case .watchSync: "Watch Sync"
         case .settings: "Settings"
@@ -86,6 +89,7 @@ enum Place: String, Hashable, CaseIterable, Identifiable {
         case .duplicates: "square.on.square"
         case .downloads: "arrow.down.circle"
         case .files: "externaldrive"
+        case .trash: "trash"
         case .libraries: "books.vertical"
         case .watchSync: "applewatch"
         case .settings: "gear"
@@ -95,7 +99,7 @@ enum Place: String, Hashable, CaseIterable, Identifiable {
     static let music: [Place] = [.listenNow, .recentlyAdded, .artists, .albums, .songs, .genres, .playlists, .musicFolders]
     static let photo: [Place] = [.photos, .favorites, .photoAlbums, .photoFolders, .photoMap, .duplicates]
     static let device: [Place] = {
-        var s: [Place] = [.downloads, .files, .libraries]
+        var s: [Place] = [.downloads, .files, .trash, .libraries]
         #if os(iOS)
         s.append(.watchSync)
         #endif

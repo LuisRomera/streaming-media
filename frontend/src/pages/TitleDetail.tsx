@@ -14,6 +14,7 @@ import {
   User,
 } from "lucide-react";
 import { SectionTitle } from "../components/cards";
+import { useAmbientImage } from "../lib/ambient";
 import { Backdrop } from "./Home";
 import { useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
@@ -46,6 +47,8 @@ export function TitleDetail() {
     t?.files.forEach((f) => f.episode_id !== null && map.set(f.episode_id, [...(map.get(f.episode_id) ?? []), f]));
     return map;
   }, [t]);
+
+  useAmbientImage(t && (t.backdrop ?? t.poster) ? artwork((t.backdrop ?? t.poster)!) : null);
 
   if (error)
     return error instanceof ApiError && error.status === 404 ? (
@@ -80,8 +83,8 @@ export function TitleDetail() {
     <article>
       <header
         className={cx(
-          "bleed relative isolate -mt-[calc(var(--header)+1.5rem)] flex flex-col justify-end pt-24 pb-6",
-          t.backdrop ? "min-h-[min(60dvh,540px)] max-sm:pt-[30dvh]" : "bg-linear-to-t from-bg to-panel",
+          "bleed-full relative isolate -mt-[calc(var(--header)+2rem)] flex flex-col justify-end pt-28 pb-8",
+          t.backdrop ? "min-h-[min(68dvh,640px)] max-sm:pt-[34dvh]" : "pt-20",
         )}
       >
         {t.backdrop && <Backdrop src={artwork(t.backdrop)} />}
@@ -90,12 +93,12 @@ export function TitleDetail() {
           src={t.poster ? artwork(t.poster) : t.files[0] ? thumb(t.files[0].id, "md") : null}
           alt={`Poster of ${t.title}`}
           icon={Clapperboard}
-          className={cx("aspect-2/3 w-32 shrink-0 rounded-xl shadow-xl sm:w-40 lg:w-48", t.backdrop && "max-sm:hidden")}
+          className={cx("aspect-2/3 w-32 shrink-0 rounded-2xl shadow-2xl shadow-black/60 sm:w-44 lg:w-56", t.backdrop && "max-sm:hidden")}
         />
         <div className="min-w-0 max-w-3xl flex-1">
-          <h1 className={cx("display text-balance", "text-2xl md:text-[34px]")}>{t.title}</h1>
+          <h1 className={cx("display text-balance", t.title.length > 30 ? "text-3xl md:text-[40px]" : "text-[36px] md:text-[56px]")}>{t.title}</h1>
           {t.original_title && t.original_title !== t.title && <p className="mt-1 text-sm text-faint">{t.original_title}</p>}
-          <p className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px]">
+          <p className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm font-medium">
             {t.rating > 0 && (
               <span className="flex items-center gap-1.5">
                 <Star size={15} fill="currentColor" className="text-accent" />
@@ -116,15 +119,15 @@ export function TitleDetail() {
               ))}
             </p>
           )}
-          <div className="mt-4 flex flex-wrap items-center gap-2">
+          <div className="mt-6 flex flex-wrap items-center gap-2.5">
             {file && (
-              <Button variant="primary" icon={Play} onClick={() => void navigate(`/watch/${file.id}`)} className="h-10 px-5">
+              <Button variant="primary" icon={Play} onClick={() => void navigate(`/watch/${file.id}`)} className="h-12 px-7 text-[15px] [&_svg]:fill-current">
                 {resume ? `Resume from ${clock(file.position_ms / 1000)}` : "Play"}
                 {show && nextEpisode && ` ${episodeCode(nextEpisode.season, nextEpisode.number)}`}
               </Button>
             )}
             {resume && (
-              <Button icon={RotateCcw} className="h-10" onClick={() => void navigate(`/watch/${file.id}?start=0`)}>
+              <Button icon={RotateCcw} className="h-12 px-5" onClick={() => void navigate(`/watch/${file.id}?start=0`)}>
                 Start over
               </Button>
             )}
@@ -132,7 +135,7 @@ export function TitleDetail() {
               icon={Bookmark}
               label={t.watchlist ? "Remove from my list" : "Add to my list"}
               active={t.watchlist}
-              className={cx("size-10 bg-ink/10", t.watchlist && "[&_svg]:fill-current")}
+              className={cx("glass flat size-12 text-ink", t.watchlist && "[&_svg]:fill-current")}
               onClick={() =>
                 void attempt(
                   () => api.put(`/titles/${id}/watchlist`, { listed: !t.watchlist }),
@@ -144,13 +147,13 @@ export function TitleDetail() {
               icon={Check}
               label={watched ? "Mark as unwatched" : "Mark as watched"}
               active={watched}
-              className="size-10 bg-ink/10"
+              className="glass flat size-12 text-ink"
               onClick={() => void mark({ watched: !watched })}
             />
             <Menu
               icon={busy ? RefreshCw : MoreHorizontal}
               label="More options"
-              className="size-10 bg-ink/10"
+              className="glass flat size-12 text-ink"
               items={[
                 { label: "Fix match", icon: Search, onSelect: () => setDialog("match") },
                 { label: "Edit details", icon: Pencil, onSelect: () => setDialog("edit") },
@@ -171,7 +174,7 @@ export function TitleDetail() {
             />
           </div>
           {t.tagline && <p className="mt-4 text-sm text-soft italic">{t.tagline}</p>}
-          {t.overview && <p className="mt-2 text-sm leading-relaxed text-soft">{t.overview}</p>}
+          {t.overview && <p className="mt-3 max-w-2xl text-[15px] leading-relaxed text-ink/80">{t.overview}</p>}
         </div>
         </div>
       </header>
@@ -179,7 +182,7 @@ export function TitleDetail() {
       {show && <Episodes title={t} files={byEpisode} mark={mark} />}
 
       {t.cast.length > 0 && (
-        <section className="mt-7">
+        <section className="mt-9">
           <SectionTitle title="Cast" />
           <ul className="bleed no-scrollbar flex gap-4 overflow-x-auto">
             {t.cast.map((c, i) => (
@@ -215,7 +218,7 @@ function describe(f: TitleFile): string {
 
 function Files({ files }: { files: TitleFile[] }) {
   return (
-    <section className="mt-7">
+    <section className="mt-9">
       <SectionTitle title={files.length > 1 ? "Versions" : "File"} />
       <ul className="grid gap-3 text-[13px] text-faint lg:grid-cols-2">
       {files.map((f) => (

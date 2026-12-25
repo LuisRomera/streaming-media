@@ -104,6 +104,84 @@ async fn fake_tmdb() -> String {
     url
 }
 
+pub const SUBTITLES_KEY: &str = "opensubtitles-key";
+
+/// Stands in for OpenSubtitles: one account, with subtitles in Spanish for everything. Those
+/// of a file with the right content come last, to check that they are preferred.
+async fn fake_opensubtitles() -> String {
+    use axum::{extract::Request, response::IntoResponse, Json};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let base = url.clone();
+    let answer = move |req: Request| {
+        let base = base.clone();
+        let headers = req.headers().clone();
+        async move {
+            let error = |status: StatusCode, m: &str| {
+                (status, Json(serde_json::json!({ "message": m }))).into_response()
+            };
+            let header = |n: &str| {
+                headers
+                    .get(n)
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or("")
+                    .to_string()
+            };
+            let path = req.uri().path().to_string();
+            if path == "/file.srt" {
+                return "1\n00:00:01,000 --> 00:00:02,000\nHola\n".into_response();
+            }
+            assert!(header("user-agent").starts_with("StreamingMedia v"));
+            if header("api-key") != SUBTITLES_KEY {
+                return error(StatusCode::FORBIDDEN, "You cannot consume this service");
+            }
+            let query = req.uri().query().unwrap_or_default().to_string();
+            let signed_in = header("authorization") == "Bearer token";
+            let body = axum::body::to_bytes(req.into_body(), 10_000).await.unwrap();
+            let body: Value = serde_json::from_slice(&body).unwrap_or_default();
+            match path.as_str() {
+                "/infos/formats" => Json(serde_json::json!({})).into_response(),
+                "/login" if body["password"] == "right" => Json(
+                    serde_json::json!({ "token": "token", "base_url": "api.opensubtitles.com" }),
+                )
+                .into_response(),
+                "/login" => error(StatusCode::UNAUTHORIZED, "Error, invalid username/password"),
+                "/subtitles" if !query.contains("es") => {
+                    Json(serde_json::json!({ "data": [] })).into_response()
+                }
+                "/subtitles" => {
+                    assert!(
+                        query.contains("&moviehash=") && query.contains("episode_number=1"),
+                        "{query}"
+                    );
+                    let one = |id: i64, exact: bool| {
+                        serde_json::json!({ "attributes": {
+                            "language": "es", "release": format!("Release {id}"), "download_count": 1000 - id,
+                            "moviehash_match": exact, "files": [{ "file_id": id }],
+                        }})
+                    };
+                    Json(serde_json::json!({ "data": [one(1, false), one(2, true)] }))
+                        .into_response()
+                }
+                "/download" if !signed_in => error(
+                    StatusCode::NOT_ACCEPTABLE,
+                    "You have downloaded your allowed 5 subtitles",
+                ),
+                "/download" => {
+                    Json(serde_json::json!({ "link": format!("{base}/file.srt") })).into_response()
+                }
+                _ => StatusCode::NOT_FOUND.into_response(),
+            }
+        }
+    };
+    tokio::spawn(async move {
+        axum::serve(listener, Router::new().fallback(answer))
+            .await
+            .unwrap()
+    });
+    url
+}
+
 pub async fn server(auth: bool) -> Option<Server> {
     let db = database().await?;
     let tmp = tempfile::tempdir().unwrap();
@@ -132,6 +210,12 @@ pub async fn server(auth: bool) -> Option<Server> {
         tmdb_api_key: None,
         tmdb_language: "en-US".into(),
         tmdb_api_url: fake_tmdb().await,
+        opensubtitles_key: None,
+        opensubtitles_username: None,
+        opensubtitles_password: None,
+        subtitle_languages: "en".into(),
+        opensubtitles_url: fake_opensubtitles().await,
+        detect_intros: true,
         music_metadata: false,
         musicbrainz_contact: None,
         scan_concurrency: 4,

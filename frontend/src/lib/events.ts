@@ -67,6 +67,7 @@ function handle(e: ServerEvent) {
         useLive.setState((s) => ({ ops: without(s.ops, e.id) }));
         if (e.status === "error") toast(e.message ?? "The operation failed", true);
         void queryClient.invalidateQueries({ queryKey: ["fs"] });
+        if (e.op === "delete") void queryClient.invalidateQueries({ queryKey: ["trash"] });
       }
       break;
   }

@@ -137,7 +137,45 @@ pub async fn move_entries(db: &PgPool, from: &str, to: &str) -> sqlx::Result<()>
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
+    move_trash(db, from, to).await?;
     prune_orphans(db).await
+}
+
+/// What was deleted from inside a folder that is now somewhere else.
+pub async fn move_trash(db: &PgPool, from: &str, to: &str) -> sqlx::Result<()> {
+    sqlx::query(
+        "UPDATE trash SET stored = $2 || substr(stored, length($1) + 1) WHERE stored LIKE $3",
+    )
+    .bind(from)
+    .bind(to)
+    .bind(format!("{}/%", like_escape(from)))
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// Joins the clips of Live Photos with their photos: the same folder and name, and a few
+/// seconds long. Undoes it for those that no longer are together.
+pub async fn pair_live_photos(db: &PgPool, library_id: i64) -> sqlx::Result<()> {
+    sqlx::query(
+        r"WITH clips AS (
+            SELECT c.file_id, f.dir, lower(regexp_replace(f.name, '\.[^.]*$', '')) AS stem,
+                f.duration_ms BETWEEN 1 AND 6000 AND f.name ~* '\.(mov|mp4)$' AS short
+            FROM photos c JOIN files f ON f.id = c.file_id WHERE c.library_id = $1 AND c.is_video),
+         pairs AS (
+            SELECT DISTINCT ON (c.file_id) c.file_id, s.file_id AS still
+            FROM clips c JOIN files f ON f.library_id = $1 AND f.kind = 'photo' AND f.dir = c.dir
+                AND lower(regexp_replace(f.name, '\.[^.]*$', '')) = c.stem
+            JOIN photos s ON s.file_id = f.id
+            WHERE c.short ORDER BY c.file_id, f.name !~* '\.(heic|heif|jpe?g)$', s.file_id)
+         UPDATE photos p SET still_id = x.still
+         FROM clips c LEFT JOIN pairs x USING (file_id)
+         WHERE p.file_id = c.file_id AND p.still_id IS DISTINCT FROM x.still",
+    )
+    .bind(library_id)
+    .execute(db)
+    .await?;
+    Ok(())
 }
 
 pub fn like_escape(s: &str) -> String {

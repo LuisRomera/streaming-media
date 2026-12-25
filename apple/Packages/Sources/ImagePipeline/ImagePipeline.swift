@@ -68,7 +68,8 @@ public actor ImagePipeline {
             c.urlCache = nil
             c.httpShouldSetCookies = false
             c.httpCookieAcceptPolicy = .never
-            c.httpMaximumConnectionsPerHost = 6
+            // A screen of the photo grid asks for dozens of small files.
+            c.httpMaximumConnectionsPerHost = 10
             c.timeoutIntervalForRequest = 30
             self.session = URLSession(configuration: c)
         }
@@ -137,9 +138,12 @@ public actor ImagePipeline {
         for request in requests { prefetching.removeValue(forKey: request)?.cancel() }
     }
 
+    /// Colors already computed, if any. Safe to call while drawing.
+    public nonisolated func cachedPalette(_ key: String) -> Palette? { memory.palettes.object(forKey: key as NSString)?.palette }
+
     /// Main colors of an image, for backdrops.
     public func palette(for key: String) async -> Palette? {
-        if let hit = memory.palettes.object(forKey: key as NSString) { return hit.palette }
+        if let hit = cachedPalette(key) { return hit }
         guard let image = try? await image(for: ImageRequest(key: key, pixels: CGSize(width: 64, height: 64))) else { return nil }
         let palette = await Self.extract(image)
         memory.palettes.setObject(PaletteBox(palette), forKey: key as NSString)
