@@ -21,7 +21,7 @@ struct PlayerProvider: TimelineProvider {
         guard let player: WidgetPlayer = WidgetStore.shared?.load(.player) else { return completion(Timeline(entries: [PlayerEntry(date: now)], policy: .never)) }
         var entries = (isStill ? player.moments(from: now) : [now]).map { PlayerEntry(date: $0, player: player) }
         // The app sends the next song before this. If it doesn't, nothing is playing any more.
-        if player.isPlaying { entries.append(PlayerEntry(date: max(now, player.end).addingTimeInterval(3), player: player.stopped(at: player.end))) }
+        if player.isPlaying, !player.isLive { entries.append(PlayerEntry(date: max(now, player.end).addingTimeInterval(3), player: player.stopped(at: player.end))) }
         completion(Timeline(entries: entries, policy: .never))
     }
 }
@@ -48,11 +48,25 @@ struct PlayerClock: View {
 struct PlayerProgress: View {
     let player: WidgetPlayer
     let date: Date
+    var tint = Theme.accent
     var body: some View {
-        if player.isPlaying, player.end > date {
+        if player.isLive {
+            LiveLine()
+        } else if player.isPlaying, player.end > date {
             ProgressView(timerInterval: player.start...player.end, countsDown: false) { EmptyView() } currentValueLabel: { EmptyView() }
-                .progressViewStyle(.linear).tint(Theme.accent).frame(height: 4)
-        } else { ProgressBar(fraction: player.fraction(at: date)) }
+                .progressViewStyle(.linear).tint(tint).frame(height: 4)
+        } else { ProgressBar(fraction: player.fraction(at: date), tint: tint) }
+    }
+}
+/// In the place of the position, for a radio station.
+struct LiveLine: View {
+    var body: some View {
+        HStack(spacing: 5) {
+            Circle().fill(Color(red: 1, green: 0.36, blue: 0.36)).frame(width: 6, height: 6)
+            Text("LIVE").font(.system(size: 9, weight: .bold)).tracking(0.8).foregroundStyle(.white.opacity(0.8)).fixedSize()
+            Capsule().fill(.white.opacity(0.25)).frame(height: 2)
+        }
+        .frame(height: 10).accessibilityElement(children: .ignore).accessibilityLabel("Live")
     }
 }
 /// It changes its symbol at the touch, before the app answers.
@@ -108,7 +122,7 @@ struct NowPlayingContent: View {
                     HStack {
                         VStack(alignment: .leading, spacing: 1) {
                             Text(track.title).font(.headline).widgetAccentable()
-                            Text(track.artist).font(.caption)
+                            Text(player.detail).font(.caption)
                             PlayerProgress(player: player, date: date)
                         }
                         .lineLimit(1)
@@ -143,7 +157,7 @@ struct NowPlayingContent: View {
             }
             Spacer(minLength: 6)
             Text(track.title).font(.subheadline.weight(.bold)).lineLimit(1).invalidatableContent()
-            Text(track.artist).font(.caption).foregroundStyle(.white.opacity(0.7)).lineLimit(1)
+            Text(player.detail).font(.caption).foregroundStyle(.white.opacity(0.7)).lineLimit(1)
             PlayerProgress(player: player, date: date).padding(.top, 8)
         }
         .foregroundStyle(.white).padding(14)
@@ -153,7 +167,7 @@ struct NowPlayingContent: View {
             StoredImage(name: player.cover, symbol: "music.note").aspectRatio(1, contentMode: .fit).clipShape(.rect(cornerRadius: 14, style: .continuous))
             VStack(alignment: .leading, spacing: 0) {
                 Text(track.title).font(.headline).lineLimit(1).invalidatableContent()
-                Text(track.artist).font(.subheadline).foregroundStyle(.white.opacity(0.7)).lineLimit(1)
+                Text(player.detail).font(.subheadline).foregroundStyle(.white.opacity(0.7)).lineLimit(1)
                 Spacer(minLength: 4)
                 HStack(spacing: 0) {
                     button(.previous, "backward.fill", "Previous", 40)
@@ -175,7 +189,7 @@ struct NowPlayingContent: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             VStack(alignment: .leading, spacing: 1) {
                 Text(track.title).font(family.isPage ? .title2.weight(.bold) : .headline).invalidatableContent()
-                Text(track.artist).font(family.isPage ? .body : .subheadline).foregroundStyle(.white.opacity(0.7))
+                Text(player.detail).font(family.isPage ? .body : .subheadline).foregroundStyle(.white.opacity(0.7))
             }
             .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, family.isPage ? 16 : 10)
             position(player)
@@ -200,7 +214,7 @@ struct NowPlayingContent: View {
             HStack {
                 PlayerClock(player: player, date: date)
                 Spacer()
-                Text(Formatting.clock(player.duration))
+                if !player.isLive { Text(Formatting.clock(player.duration)) }
             }
             .font(.caption2.monospacedDigit()).foregroundStyle(.white.opacity(0.7))
         }

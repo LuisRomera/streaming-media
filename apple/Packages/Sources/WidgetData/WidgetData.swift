@@ -3,7 +3,7 @@ import Foundation
 
 /// Names by which the system knows each widget. Changing one removes it from the Home Screen.
 public enum WidgetKind {
-    public static let nowPlaying = "NowPlaying", retro = "RetroPlayer", unfinished = "ContinueWatching", memories = "OnThisDay", recent = "RecentlyAdded", rotatingPhotos = "RotatingPhotos"
+    public static let nowPlaying = "NowPlaying", music = "Music", retro = "RetroPlayer", unfinished = "ContinueWatching", memories = "OnThisDay", recent = "RecentlyAdded", rotatingPhotos = "RotatingPhotos"
 }
 
 /// What the app leaves for its widgets. They never talk to the server, so they don't need the session.
@@ -30,12 +30,14 @@ public struct WidgetPlayer: Codable, Sendable, Equatable {
     public var isShuffled: Bool
     public var repeatMode: String
     public var cover: String?
+    /// Song that a radio station is playing.
+    public var note: String?
     public var kbps: Int?
     public var kHz: Double?
     public var channels: Int?
 
     public init(server: UUID, queue: [Entry], index: Int, offset: Int = 0, total: Int? = nil, isPlaying: Bool, elapsed: Double, date: Date = .now,
-                isShuffled: Bool = false, repeatMode: String = "off", cover: String? = nil, kbps: Int? = nil, kHz: Double? = nil, channels: Int? = nil) {
+                isShuffled: Bool = false, repeatMode: String = "off", cover: String? = nil, note: String? = nil, kbps: Int? = nil, kHz: Double? = nil, channels: Int? = nil) {
         self.server = server
         self.queue = queue
         self.index = index
@@ -47,18 +49,23 @@ public struct WidgetPlayer: Codable, Sendable, Equatable {
         self.isShuffled = isShuffled
         self.repeatMode = repeatMode
         self.cover = cover
+        self.note = note
         self.kbps = kbps
         self.kHz = kHz
         self.channels = channels
     }
 
     public var current: Track? { queue.indices.contains(index) ? queue[index].track : nil }
+    /// A radio station, which has no end.
+    public var isLive: Bool { current?.isLive == true }
+    /// What goes under the title.
+    public var detail: String { note ?? current?.artist ?? "" }
     public var duration: Double { current?.seconds ?? 0 }
-    public func elapsed(at now: Date) -> Double { min(max(duration, elapsed), max(0, elapsed + (isPlaying ? now.timeIntervalSince(date) : 0))) }
+    public func elapsed(at now: Date) -> Double { min(isLive ? .infinity : max(duration, elapsed), max(0, elapsed + (isPlaying ? now.timeIntervalSince(date) : 0))) }
     public func fraction(at now: Date) -> Double { duration > 0 ? min(1, elapsed(at: now) / duration) : 0 }
     /// When the song started, or would have started without pauses.
     public var start: Date { date.addingTimeInterval(-elapsed) }
-    public var end: Date { start.addingTimeInterval(max(1, duration)) }
+    public var end: Date { isLive ? .distantFuture : start.addingTimeInterval(max(1, duration)) }
     /// How it is once the song ends, in case the app isn't there to say what comes next.
     public func stopped(at now: Date) -> WidgetPlayer {
         var p = self
@@ -78,7 +85,7 @@ public struct WidgetPlayer: Codable, Sendable, Equatable {
     /// Few, because the system draws them all before it shows the first one.
     public func moments(from now: Date) -> [Date] {
         guard isPlaying, end > now else { return [now] }
-        let left = end.timeIntervalSince(now), step = max(10, left / 12)
+        let left = isLive ? 3600 : end.timeIntervalSince(now), step = max(10, left / 12)
         return stride(from: 0, to: left, by: step).map { now.addingTimeInterval($0) }
     }
 }

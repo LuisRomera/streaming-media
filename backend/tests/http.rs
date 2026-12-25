@@ -1773,6 +1773,55 @@ async fn watchlist() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn radio_stations() {
+    let Some(s) = server(false).await else { return };
+    let list = s.get("/api/music/radios").await;
+    let list = list.as_array().unwrap();
+    assert_eq!(list[0]["name"], "RockFM");
+    assert!(list
+        .iter()
+        .all(|r| r["url"].as_str().unwrap().starts_with("https://")));
+    let rock = list[0]["id"].as_i64().unwrap();
+    let mine = json!({"name": " Mine ", "url": "https://example.com/live.mp3", "genre": " "});
+    s.ok("POST", "/api/music/radios", mine.clone()).await;
+    let all = s.get("/api/music/radios").await;
+    let last = all.as_array().unwrap().last().unwrap().clone();
+    assert_eq!(all.as_array().unwrap().len(), list.len() + 1);
+    assert_eq!(
+        (&last["name"], &last["genre"]),
+        (&json!("Mine"), &Value::Null)
+    );
+    // The same address twice, and those that the clients couldn't play.
+    assert_eq!(s.call("POST", "/api/music/radios", mine).await.status, 409);
+    for url in ["http://example.com/a", "javascript:alert(1)", "radio", ""] {
+        let body = json!({"name": "Bad", "url": url});
+        let answer = s.call("POST", "/api/music/radios", body).await;
+        assert_eq!(answer.status, 400, "{url}");
+    }
+    let nameless = json!({"name": " ", "url": "https://example.com/b"});
+    let answer = s.call("POST", "/api/music/radios", nameless).await;
+    assert_eq!(answer.status, 400);
+    let edited = json!({"name": "Rock", "url": "https://example.com/rock", "genre": "Rock"});
+    s.ok("PUT", &format!("/api/music/radios/{rock}"), edited.clone())
+        .await;
+    s.ok(
+        "DELETE",
+        &format!("/api/music/radios/{}", last["id"]),
+        json!({}),
+    )
+    .await;
+    let now = s.get("/api/music/radios").await;
+    assert_eq!(now.as_array().unwrap().len(), list.len());
+    assert_eq!(
+        (&now[0]["name"], &now[0]["url"]),
+        (&json!("Rock"), &json!("https://example.com/rock"))
+    );
+    let missing = s.call("PUT", "/api/music/radios/9999", edited).await;
+    assert_eq!(missing.status, 404);
+    s.db.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn trash_keeps_what_was_deleted() {
     let Some(s) = server(false).await else { return };
     let dir = s.media.join("photos");

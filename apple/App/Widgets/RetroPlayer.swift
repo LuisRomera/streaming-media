@@ -71,7 +71,7 @@ struct RetroPlayerContent: View {
                     infoPanel
                 }
                 .frame(maxHeight: isPage ? 92 : showsList ? 66 : .infinity).invalidatableContent()
-                SeekBar(fraction: player?.fraction(at: date) ?? 0, isEnabled: player?.current != nil, height: isPage ? 22 : 17)
+                SeekBar(fraction: player?.fraction(at: date) ?? 0, isEnabled: player?.current != nil && player?.isLive != true, height: isPage ? 22 : 17)
                 transport
             }
             .padding(.horizontal, 12).padding(.top, 9).padding(.bottom, showsList ? 8 : 11)
@@ -113,7 +113,7 @@ struct RetroPlayerContent: View {
                 number(player?.kbps.map(String.init), "kbps", "888")
                 number(player?.kHz.map { String(Int($0)) }, "kHz", "88")
                 Spacer(minLength: 0)
-                if let ext = player?.current?.ext { Text(ext.uppercased()).font(Retro.type(8, .heavy)).foregroundStyle(Retro.gold) }
+                if let ext = player?.isLive == true ? "Live" : player?.current?.ext { Text(ext.uppercased()).font(Retro.type(8, .heavy)).foregroundStyle(Retro.gold) }
             }
             Spacer(minLength: 3)
             HStack(spacing: 8) {
@@ -126,7 +126,8 @@ struct RetroPlayerContent: View {
     }
     private var line: String {
         guard let player, let t = player.current else { return "PLAY SOMETHING IN THE APP" }
-        return "\(player.offset + player.index + 1). \(t.artist) - \(t.title)".uppercased()
+        let number = player.offset + player.index + 1
+        return (player.isLive ? "\(number). \(t.title) - \(player.detail)" : "\(number). \(t.artist) - \(t.title)").uppercased()
     }
     private func number(_ value: String?, _ unit: String, _ off: String) -> some View {
         HStack(spacing: 3) {
@@ -193,9 +194,9 @@ struct RetroPlayerContent: View {
                 .padding(3).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top).background(Retro.screen).sunken()
             }
             HStack {
-                Text(player.map { Formatting.count(Int64($0.total), "track") } ?? "empty")
+                Text(player.map { Formatting.count(Int64($0.total), $0.isLive ? "station" : "track") } ?? "empty")
                 Spacer()
-                if let player, let track = player.current { Text("\(Formatting.clock(player.duration)) · \(track.album)").lineLimit(1) }
+                if let player, let track = player.current { Text(player.isLive ? track.artist : "\(Formatting.clock(player.duration)) · \(track.album)").lineLimit(1) }
             }
             .font(Retro.type(9)).foregroundStyle(Retro.green)
             .padding(.horizontal, 6).padding(.vertical, 4).background(Retro.screen).sunken()
@@ -205,9 +206,9 @@ struct RetroPlayerContent: View {
     private func row(_ i: Int, _ entry: WidgetPlayer.Entry, _ isCurrent: Bool) -> some View {
         Button(intent: PlaySongIntent(entry.id)) {
             HStack(spacing: 6) {
-                Text("\((player?.offset ?? 0) + i + 1). \(entry.track.artist) - \(entry.track.title)").lineLimit(1)
+                Text("\((player?.offset ?? 0) + i + 1). " + (entry.track.isLive ? entry.track.title : "\(entry.track.artist) - \(entry.track.title)")).lineLimit(1)
                 Spacer(minLength: 0)
-                Text(Formatting.clock(entry.track.seconds)).fixedSize()
+                Text(entry.track.isLive ? "LIVE" : Formatting.clock(entry.track.seconds)).fixedSize()
             }
             .font(Retro.type(isPage ? 12.5 : 11, isCurrent ? .bold : .medium)).foregroundStyle(isCurrent ? .white : Retro.green)
             .padding(.horizontal, 4).frame(maxHeight: .infinity).background(isCurrent ? Color(red: 0.05, green: 0.12, blue: 0.62) : .clear).contentShape(.rect)

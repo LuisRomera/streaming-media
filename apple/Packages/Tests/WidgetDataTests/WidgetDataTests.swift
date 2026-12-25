@@ -31,6 +31,18 @@ struct WidgetDataTests {
         #expect(long.moments(from: now).count <= 13)
     }
 
+    @Test func radioHasNoEnd() {
+        var p = player(elapsed: 5)
+        p.queue[0].track = Radio(id: 3, name: "RockFM", url: "https://example.com/a.mp3", genre: "Rock").track
+        #expect(p.isLive && p.elapsed(at: now + 7200) == 7205 && p.fraction(at: now + 60) == 0 && p.end > now + 86_400)
+        #expect(p.moments(from: now).count == 12 && p.stopped(at: now + 10).elapsed == 15)
+        #expect(p.detail == "Rock")
+        p.note = "Europe - Carrie"
+        #expect(p.detail == "Europe - Carrie")
+        // Kept by a version without radio.
+        #expect(throws: Never.self) { try JSONDecoder().decode(Track.self, from: JSONEncoder().encode(player().queue[0].track)) }
+    }
+
     @Test func isOnlyDrawnAgainWhenItChanges() {
         let shown = player()
         var later = shown

@@ -40,6 +40,8 @@ public final class AudioPlayer: NowPlayingSource {
     public private(set) var error: String?
     /// Of the current song, once it is known.
     public private(set) var quality: AudioQuality?
+    /// Song that a radio station says it is playing. Not all of them do.
+    public private(set) var liveTitle: String?
     /// Changes when the position jumps, for those who don't follow `clock`.
     public private(set) var seeks = 0
     /// Continue with similar music when the queue ends.
@@ -70,6 +72,11 @@ public final class AudioPlayer: NowPlayingSource {
     @ObservationIgnored private var failures = 0
     /// Where the song that is being loaded starts.
     @ObservationIgnored private var resumeAt: Double?
+    /// Position of the station when it began to sound: some count from hours ago.
+    @ObservationIgnored private var liveStart: Double?
+    /// Times that the station was lost since it last sounded well.
+    @ObservationIgnored private var drops = 0
+    @ObservationIgnored private var titles: LiveTitles?
 
     public init() {
         autoplay = UserDefaults.standard.object(forKey: "autoplay") as? Bool ?? true
@@ -85,6 +92,9 @@ public final class AudioPlayer: NowPlayingSource {
     }
 
     public var current: Track? { queue.current?.track }
+    public var isLive: Bool { current?.isLive == true }
+    /// Second line of the player: the artist, or the song of the radio.
+    public var detail: String { isLive ? liveTitle ?? current?.artist ?? "" : current?.artist ?? "" }
     public var hasQueue: Bool { queue.current != nil }
 
     // Commands ---------------------------------------------------------------------
@@ -124,16 +134,32 @@ public final class AudioPlayer: NowPlayingSource {
     public func pause() {
         player.pause()
         isPlaying = false
+        if isLive { disconnect() }
         NowPlayingCenter.shared.update()
     }
+    /// The radio goes on without us: playing it again joins it where it is by then.
+    private func disconnect() {
+        loading?.cancel()
+        player.removeAllItems()
+        loaded = []
+        isLoading = false
+        liveTitle = nil
+        clock.elapsed = 0
+    }
     public func next() {
-        if queue.advance(manually: true) { load(play: true) } else { reachedEnd() }
+        if queue.advance(manually: true) { load(play: true) } else if isLive, let first = queue.items.first { jump(to: first.id) } else { reachedEnd() }
     }
     public func previous() {
+        if isLive {
+            // It has no beginning to go back to.
+            if queue.goBack() { load(play: true) } else if let last = queue.items.last { jump(to: last.id) }
+            return
+        }
         // As everywhere: first back to the beginning, then to the previous song.
         if clock.elapsed > 3 || !queue.goBack() { seek(to: 0) } else { load(play: true) }
     }
     public func seek(to seconds: Double) {
+        guard !isLive else { return }
         let target = min(max(0, seconds), max(0, clock.duration - 0.5))
         clock.elapsed = target
         seeking = true
@@ -190,7 +216,10 @@ public final class AudioPlayer: NowPlayingSource {
 
     private func load(play: Bool, compatible: Bool = false, from seconds: Double = 0) {
         guard let entry = queue.current else { return }
-        resumeAt = seconds > 0 ? seconds : nil
+        let live = entry.track.stream.flatMap(URL.init(string:))
+        resumeAt = seconds > 0 && live == nil ? seconds : nil
+        liveTitle = nil
+        liveStart = nil
         loading?.cancel()
         preloading?.cancel()
         error = nil
@@ -206,8 +235,14 @@ public final class AudioPlayer: NowPlayingSource {
         player.pause()
         player.removeAllItems()
         loaded = []
+        // Nothing is received from a station until it is played.
+        guard play || live == nil else { return }
         isLoading = true
         isPlaying = play
+        if let live {
+            insert(AVPlayerItem(asset: MediaSource(url: live).asset), entry.id, true)
+            return began(entry, play: true)
+        }
         loading = Task {
             let needsConversion = compatible || !AudioFormat.isNative(entry.track.ext)
             guard let source = await source(entry.track, needsConversion) else {
@@ -224,6 +259,13 @@ public final class AudioPlayer: NowPlayingSource {
     private func insert(_ item: AVPlayerItem, _ id: UUID, _ compatible: Bool) {
         item.preferredForwardBufferDuration = 0
         loaded.append((id, item, compatible))
+        if queue.current?.id == id, isLive {
+            titles = LiveTitles(item) { [weak self] title in
+                guard let self, queue.current?.id == id, title != current?.title, title != liveTitle else { return }
+                liveTitle = title
+                NowPlayingCenter.shared.update()
+            }
+        }
         player.insert(item, after: nil)
         statusObservers = statusObservers.suffix(2)
         statusObservers.append(item.observe(\.status) { [weak self] item, _ in
@@ -267,7 +309,7 @@ public final class AudioPlayer: NowPlayingSource {
             loaded.dropFirst().forEach { player.remove($0.item) }
             loaded.removeLast(loaded.count - 1)
         }
-        guard let next else { return }
+        guard let next, !next.track.isLive else { return }
         preloading = Task(priority: .utility) {
             let convert = !AudioFormat.isNative(next.track.ext)
             guard let source = await source(next.track, convert), !Task.isCancelled,
@@ -282,9 +324,42 @@ public final class AudioPlayer: NowPlayingSource {
         case .readyToPlay:
             isLoading = false
             failures = 0
+        case .failed where isLive: lost(message)
         case .failed where !entry.compatible: load(play: isPlaying, compatible: true)
         case .failed: failed(id, message ?? "This song can't be played.")
         default: break
+        }
+    }
+
+    /// The connection with the station was cut, as in a tunnel. It is tried again for about a minute if it was sounding.
+    private func lost(_ message: String? = nil) {
+        guard isPlaying, let entry = queue.current else { return }
+        let sounded = liveStart != nil || drops > 0
+        guard sounded, drops < 7 else {
+            drops = 0
+            disconnect()
+            isPlaying = false
+            error = message ?? "“\(entry.track.title)” isn't broadcasting right now."
+            NowPlayingCenter.shared.update()
+            return
+        }
+        drops += 1
+        let wait = min(15, pow(2, Double(drops - 1)))
+        disconnect()
+        isLoading = true
+        loading = Task {
+            try? await Task.sleep(for: .seconds(wait))
+            if !Task.isCancelled, isPlaying, queue.current?.id == entry.id { load(play: true) }
+        }
+    }
+    /// The sound stopped by itself. The player goes on when more arrives, unless the network changed and nothing will.
+    private func stalled(_ item: AVPlayerItem) {
+        guard isLive, isPlaying, loaded.first?.item === item else { return }
+        let at = clock.elapsed
+        loading?.cancel()
+        loading = Task {
+            try? await Task.sleep(for: .seconds(8))
+            if !Task.isCancelled, isPlaying, loaded.first?.item === item, clock.elapsed - at < 1 { lost() }
         }
     }
 
@@ -303,6 +378,14 @@ public final class AudioPlayer: NowPlayingSource {
 
     private func tick(_ seconds: Double) {
         guard !seeking, seconds.isFinite, loaded.first?.item === player.currentItem else { return }
+        if isLive {
+            guard isPlaying, player.timeControlStatus == .playing else { return }
+            if liveStart == nil { liveStart = seconds }
+            clock.elapsed = max(0, seconds - (liveStart ?? seconds))
+            if isLoading { isLoading = false }
+            if clock.elapsed > 20 { drops = 0 }
+            return
+        }
         if abs(clock.elapsed - seconds) > 0.05 { clock.elapsed = seconds }
         if seconds > 0, isLoading { isLoading = false }
         if let entry = queue.current, counted != entry.id, seconds > min(20, clock.duration / 2) {
@@ -313,6 +396,7 @@ public final class AudioPlayer: NowPlayingSource {
 
     private func ended(_ item: AVPlayerItem) {
         guard loaded.first?.item === item else { return }
+        if isLive { return lost() }
         if queue.repeatMode == .one {
             counted = nil
             seek(to: 0)
@@ -351,6 +435,14 @@ public final class AudioPlayer: NowPlayingSource {
             let item = note.object as? AVPlayerItem
             MainActor.assumeIsolated { if let item { self?.ended(item) } }
         }
+        center.addObserver(forName: AVPlayerItem.failedToPlayToEndTimeNotification, object: nil, queue: .main) { [weak self] note in
+            let item = note.object as? AVPlayerItem
+            MainActor.assumeIsolated { if let self, let item, self.isLive, self.loaded.first?.item === item { self.lost() } }
+        }
+        center.addObserver(forName: AVPlayerItem.playbackStalledNotification, object: nil, queue: .main) { [weak self] note in
+            let item = note.object as? AVPlayerItem
+            MainActor.assumeIsolated { if let item { self?.stalled(item) } }
+        }
         #if !os(macOS)
         center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
             let type = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
@@ -380,8 +472,29 @@ public final class AudioPlayer: NowPlayingSource {
     public var skipsBySeconds: Bool { false }
     public var nowPlaying: NowPlayingInfo? {
         current.map {
-            NowPlayingInfo(title: $0.title, artist: $0.artist, album: $0.album, duration: clock.duration, elapsed: clock.elapsed,
-                           rate: isPlaying ? 1 : 0, isVideo: false)
+            NowPlayingInfo(title: $0.title, artist: detail, album: $0.album, duration: clock.duration, elapsed: clock.elapsed,
+                           rate: isPlaying ? 1 : 0, isVideo: false, isLive: $0.isLive)
+        }
+    }
+}
+
+/// Listens to the titles that a station sends along with its sound.
+private final class LiveTitles: NSObject, AVPlayerItemMetadataOutputPushDelegate, Sendable {
+    private let found: @MainActor (String) -> Void
+    @MainActor init(_ item: AVPlayerItem, _ found: @escaping @MainActor (String) -> Void) {
+        self.found = found
+        super.init()
+        let output = AVPlayerItemMetadataOutput(identifiers: nil)
+        output.setDelegate(self, queue: .main)
+        item.add(output)
+    }
+    nonisolated func metadataOutput(_ output: AVPlayerItemMetadataOutput, didOutputTimedMetadataGroups groups: [AVTimedMetadataGroup], from track: AVPlayerItemTrack?) {
+        // Metadata items never change once they are made, but the system doesn't declare it.
+        nonisolated(unsafe) let item = groups.flatMap(\.items).last { $0.identifier == .icyMetadataStreamTitle }
+        guard item != nil else { return }
+        Task {
+            guard let title = try? await item?.load(.stringValue)?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty, title != "-" else { return }
+            await found(String(title.prefix(150)))
         }
     }
 }

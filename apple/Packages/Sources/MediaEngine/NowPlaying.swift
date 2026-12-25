@@ -38,6 +38,8 @@ public struct NowPlayingInfo: Sendable {
     public var elapsed: Double
     public var rate: Double
     public var isVideo: Bool
+    /// A radio station: it has no end and can't be moved.
+    public var isLive = false
 }
 
 /// Owns the system's playback controls and hands them to whichever player is active.
@@ -57,6 +59,7 @@ public final class NowPlayingCenter {
         commands.skipBackwardCommand.isEnabled = source.skipsBySeconds
         commands.nextTrackCommand.isEnabled = !source.skipsBySeconds
         commands.previousTrackCommand.isEnabled = !source.skipsBySeconds
+        commands.changePlaybackPositionCommand.isEnabled = source.nowPlaying?.isLive != true
         update()
     }
     public func deactivate(_ source: any NowPlayingSource) {
@@ -94,6 +97,10 @@ public final class NowPlayingCenter {
             MPNowPlayingInfoPropertyPlaybackRate: info.rate,
             MPNowPlayingInfoPropertyMediaType: (info.isVideo ? MPNowPlayingInfoMediaType.video : .audio).rawValue,
         ]
+        if info.isLive {
+            values[MPNowPlayingInfoPropertyIsLiveStream] = true
+            values[MPMediaItemPropertyPlaybackDuration] = nil
+        }
         if let artwork { values[MPMediaItemPropertyArtwork] = artwork }
         let center = MPNowPlayingInfoCenter.default()
         center.nowPlayingInfo = values

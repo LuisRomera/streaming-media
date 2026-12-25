@@ -45,6 +45,7 @@ const ForYou = page(musicPages, "ForYou");
 const MixPage = page(musicPages, "MixPage");
 const Genres = page(musicPages, "Genres");
 const MusicFolders = page(musicPages, "MusicFolders");
+const RadioPage = page(() => import("./pages/Radio"), "RadioPage");
 const Playlists = page(musicPages, "Playlists");
 const PlaylistPage = page(musicPages, "PlaylistPage");
 const AlbumPage = page(musicPages, "AlbumPage");
@@ -135,6 +136,7 @@ const router = createBrowserRouter([
               { path: "artists", element: <Artists /> },
               { path: "tracks", element: <Tracks /> },
               { path: "genres", element: <Genres /> },
+              { path: "radio", element: <RadioPage /> },
               { path: "folders", element: <MusicFolders /> },
               { path: "playlists", element: <Playlists /> },
               { path: "playlist/:id", element: <PlaylistPage /> },

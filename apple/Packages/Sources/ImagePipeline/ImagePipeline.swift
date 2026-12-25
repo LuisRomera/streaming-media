@@ -28,6 +28,8 @@ public enum ImageLocation: Sendable {
     case remote(URLRequest)
     /// `rotation` is what this file lacks.
     case file(URL, rotation: Int = 0)
+    /// Made on the spot, for a size in pixels.
+    case drawn(@Sendable (CGSize) -> CGImage?)
 }
 
 public enum ImageError: Error { case notFound, unreadable }
@@ -93,6 +95,9 @@ public actor ImagePipeline {
         if let file = await disk.file(for: request.key), let image = try await decode(request, file: file) { return image }
         guard let location = await locate(request.key) else { throw ImageError.notFound }
         switch location {
+        case .drawn(let draw):
+            guard let image = draw(request.pixels) else { throw ImageError.unreadable }
+            return DecodedImage(image)
         case .file(let url, let rotation):
             guard let image = try await decode(request, file: url, rotation: rotation) else { throw ImageError.unreadable }
             return image

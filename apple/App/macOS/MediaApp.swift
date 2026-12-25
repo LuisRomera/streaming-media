@@ -178,8 +178,8 @@ struct PlaybackBar: View {
                     Artwork(Art.artwork(track.cover), side: 34).frame(width: 34, height: 34).artworkShape(4)
                     VStack(spacing: 0) {
                         Text(track.title).font(.caption.weight(.semibold))
-                        Text("\(track.artist) — \(track.album)").font(.caption2).foregroundStyle(.secondary)
-                        ClockScrubber(clock: app.audio.clock, showsTimes: false) { app.audio.seek(to: $0) }.scaleEffect(y: 0.55).frame(height: 8)
+                        Text(track.isLive ? app.audio.detail : "\(track.artist) — \(track.album)").font(.caption2).foregroundStyle(.secondary)
+                        if track.isLive { OnAirBadge().padding(.top, 2) } else { ClockScrubber(clock: app.audio.clock, showsTimes: false) { app.audio.seek(to: $0) }.scaleEffect(y: 0.55).frame(height: 8) }
                     }
                     .lineLimit(1)
                     Times(clock: app.audio.clock)
@@ -210,8 +210,8 @@ struct MiniWindow: View {
             if isHovering || showsLyrics || !app.audio.isPlaying {
                 VStack(spacing: 8) {
                     Text(track?.title ?? "Not Playing").font(.headline).lineLimit(1)
-                    Text(track?.artist ?? "").font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                    ClockScrubber(clock: app.audio.clock) { app.audio.seek(to: $0) }
+                    Text(app.audio.detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    if app.audio.isLive { OnAirBadge() } else { ClockScrubber(clock: app.audio.clock) { app.audio.seek(to: $0) } }
                     HStack { Color.clear.frame(width: 26, height: 1); Spacer(); TransportButtons(size: 20, spacing: 26); Spacer()
                         Button("Lyrics", systemImage: showsLyrics ? "quote.bubble.fill" : "quote.bubble") { showsLyrics.toggle() }.labelStyle(.iconOnly).buttonStyle(.plain).frame(width: 26) }
                 }

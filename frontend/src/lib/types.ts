@@ -249,6 +249,15 @@ export interface Track {
   cover: string | null;
   duration_ms: number;
   ext: string | null;
+  /** Address of a radio station, which is played live and isn't a file of the library. */
+  stream?: string;
+}
+
+export interface Radio {
+  id: number;
+  name: string;
+  url: string;
+  genre: string | null;
 }
 
 export interface Playlist {

@@ -122,10 +122,10 @@ struct SearchButton: View {
 }
 
 struct MusicTab: View {
-    private enum Page: String, CaseIterable { case listen = "Listen Now", library = "Library" }
+    private enum Page: String, CaseIterable { case listen = "Listen Now", radio = "Radio", library = "Library" }
     @State private var page = Page.listen
     var body: some View {
-        Group { if page == .listen { ListenNowView() } else { MusicLibraryView() } }
+        Group { switch page { case .listen: ListenNowView(); case .radio: RadioView(); case .library: MusicLibraryView() } }
             .navigationTitle(page.rawValue)
             .toolbar {
                 ToolbarItem(placement: .principal) { Picker("Section", selection: $page) { ForEach(Page.allCases, id: \.self) { Text($0.rawValue) } }.pickerStyle(.segmented).fixedSize() }

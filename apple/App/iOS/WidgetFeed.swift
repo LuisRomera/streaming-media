@@ -39,7 +39,7 @@ final class WidgetFeed {
     private func followPlayer() {
         withObservationTracking {
             let audio = app.audio
-            _ = (audio.queue, audio.isPlaying, audio.isLoading, audio.seeks, audio.quality)
+            _ = (audio.queue, audio.isPlaying, audio.isLoading, audio.seeks, audio.quality, audio.liveTitle)
         } onChange: { [weak self] in
             // The new value is there afterwards.
             Task { @MainActor in
@@ -69,7 +69,7 @@ final class WidgetFeed {
             return WidgetPlayer(
                 server: app.serverID, queue: items[range].map { .init(id: $0.id, track: $0.track) }, index: index - range.lowerBound, offset: range.lowerBound, total: items.count,
                 isPlaying: audio.isPlaying, elapsed: audio.position, isShuffled: audio.queue.isShuffled, repeatMode: audio.queue.repeatMode.rawValue,
-                cover: cover.flatMap { store.hasImage($0) ? $0 : nil }, kbps: audio.quality?.kbps, kHz: audio.quality?.kHz, channels: audio.quality?.channels)
+                cover: cover.flatMap { store.hasImage($0) ? $0 : nil }, note: audio.liveTitle, kbps: audio.quality?.kbps, kHz: audio.quality?.kHz, channels: audio.quality?.channels)
         }
         let first = state()
         guard waitsForCover, let key, first.cover == nil else { return savePlayer(first, store) }
@@ -84,7 +84,7 @@ final class WidgetFeed {
         let shown: WidgetPlayer? = store.load(.player)
         if let shown, state.looksLike(shown, at: .now) { return }
         try? store.save(state, .player)
-        WidgetCenter.shared.reloadTimelines(ofKind: WidgetKind.nowPlaying)
+        for kind in [WidgetKind.music, WidgetKind.nowPlaying] { WidgetCenter.shared.reloadTimelines(ofKind: kind) }
         // It has no cover.
         if var shown {
             shown.cover = state.cover

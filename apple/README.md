@@ -102,6 +102,14 @@ They need a server with migration 0008. With an older one, deleting is permanent
 - **Made for You** and **Recently Played** come from the history of the server, the same on every device. What you play without a connection is sent when it returns. The history that each device already had is sent once.
 - **Live Photos** move when you hold the picture or press *LIVE*.
 
+## Radio
+
+*Radio*, in Music, has live stations from the internet, on every platform and in CarPlay. The Apple Watch only shows the one that plays on the iPhone.
+
+- They sound directly from the station, so they work without your server too. Pausing leaves the station, and playing joins it where it is by then.
+- The song on air is shown if the station tells it. After losing the connection, as in a tunnel, the app tries again for about a minute.
+- *Add Station*, and *Edit* or *Remove* when holding one, change the list of the server, the same for every device. They need a server with migration 0009. With an older one the app shows the list it brings. On Apple TV the list can't be changed.
+
 ## Deleting photos and videos
 
 On iPhone, iPad and Mac. Everything goes to the trash of the server for 30 days, and the app always asks first.
@@ -116,7 +124,8 @@ On iPhone, iPad and Mac. Everything goes to the trash of the server for 30 days,
 For the Home Screen of the iPhone and iPad. Hold the Home Screen, then *Edit* › *Add Widget* › *Streaming Media*.
 
 - **Retro Player:** a player from the nineties. Its buttons work, a tap on the bar moves the song, and the larger sizes have the playlist, where a tap plays a song.
-- **Now Playing**, also for the Lock Screen. With the app closed, both players go on with the last song where it was.
+- **Music:** the cover from edge to edge over its own colors, with the buttons. The larger sizes also have the next songs, where a tap plays one.
+- **Now Playing**, also for the Lock Screen. With the app closed, the three players go on with the last song where it was, or with the last radio station.
 - **Continue Watching**, also for the Lock Screen, **On This Day**, **Rotating Photos** and **Recently Added**.
 
 With iOS 27 or later, all of them also have an extra large portrait size, which takes most of a page of the iPhone.
@@ -128,8 +137,8 @@ The app leaves what they show in an App Group, `group.` and the bundle identifie
 Settings › Photo Backup copies the photos and videos of the iPhone or iPad to the server. It is off until you turn it on. You choose or create the folder first, and nothing is copied until then; folders outside photo libraries don't appear in Photos. Folders by year and month are optional.
 
 - One way: nothing is deleted on either side.
-- *Replace Existing Photos* (on by default) replaces a file of that folder with the same name, whoever put it there. Two photos of the device with the same name never replace each other: the second gets a number. Turned off, nothing is replaced.
-- Photos edited on the device are copied as edited. With replacement on, later edits are sent too; the copy keeps its favorites and albums. If the format changes (HEIC to JPG), the copy is renamed. Photos that are only in iCloud are downloaded for the copy.
+- Photos that are already in that folder are skipped: those with the same name and the same date or size. A different photo with the same name is copied with a number. *Replace Existing Photos* (off by default) replaces a file with the same name instead, whoever put it there; two photos of the device never replace each other.
+- Photos edited on the device are copied as edited. Later edits are only sent with replacement on; the copy keeps its favorites and albums. If the format changes (HEIC to JPG), the copy is renamed. Photos that are only in iCloud are downloaded for the copy.
 - *Include the Motion of Live Photos* (on by default) also copies their clip, next to the photo and with the same name. Turning it on adds the clips of the photos already copied.
 - Each device remembers what it sent, so photos deleted from the server aren't sent again unless you ask for it with *Check All Photos Again*. After reinstalling, it recognises what is already there by name and size (or name and date without replacement).
 - It runs while the app is open and for a short time after leaving it. iOS also lets it run now and then in the background, usually while charging, but decides when. Keep the app open for the first copy.

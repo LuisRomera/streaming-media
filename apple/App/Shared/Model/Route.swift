@@ -12,7 +12,7 @@ enum Route: Hashable {
     /// Playlist that the server makes.
     case mix(String)
     case musicFolder(path: String?, name: String)
-    case albums, artists, songs, genres, playlists
+    case albums, artists, songs, genres, playlists, radio
     case photoAlbum(PhotoAlbum)
     case photoFolder(MediaFolder)
     case photoAlbums, photoFolders, photoFavorites, photoVideos, photoMap, duplicates
@@ -31,7 +31,7 @@ enum Route: Hashable {
 enum Place: String, Hashable, CaseIterable, Identifiable {
     case home, search
     case movies, shows, documentaries, watchlist
-    case listenNow, recentlyAdded, artists, albums, songs, genres, playlists, musicFolders
+    case listenNow, recentlyAdded, artists, albums, songs, genres, playlists, radio, musicFolders
     case photos, photoAlbums, photoFolders, favorites, photoMap, duplicates
     case downloads, files, trash, libraries, watchSync, settings
     var id: String { rawValue }
@@ -51,6 +51,7 @@ enum Place: String, Hashable, CaseIterable, Identifiable {
         case .songs: "Songs"
         case .genres: "Genres"
         case .playlists: "Playlists"
+        case .radio: "Radio"
         case .musicFolders: "Folders"
         case .photos: "Timeline"
         case .photoAlbums: "Albums"
@@ -81,6 +82,7 @@ enum Place: String, Hashable, CaseIterable, Identifiable {
         case .songs: "music.note"
         case .genres: "guitars"
         case .playlists: "music.note.list"
+        case .radio: "dot.radiowaves.left.and.right"
         case .musicFolders, .photoFolders: "folder"
         case .photos: "photo.on.rectangle.angled"
         case .photoAlbums: "rectangle.stack"
@@ -96,7 +98,7 @@ enum Place: String, Hashable, CaseIterable, Identifiable {
         }
     }
     static let video: [Place] = [.movies, .shows, .documentaries, .watchlist]
-    static let music: [Place] = [.listenNow, .recentlyAdded, .artists, .albums, .songs, .genres, .playlists, .musicFolders]
+    static let music: [Place] = [.listenNow, .recentlyAdded, .artists, .albums, .songs, .genres, .playlists, .radio, .musicFolders]
     static let photo: [Place] = [.photos, .favorites, .photoAlbums, .photoFolders, .photoMap, .duplicates]
     static let device: [Place] = {
         var s: [Place] = [.downloads, .files, .trash, .libraries]

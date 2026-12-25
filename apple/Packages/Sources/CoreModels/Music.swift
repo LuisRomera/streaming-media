@@ -33,10 +33,12 @@ public struct Track: Codable, Sendable, Hashable, Identifiable {
     public var cover: String?
     public var durationMs: Int64
     public var ext: String?
+    /// Address of a radio station, which is played live and isn't a file of the library.
+    public var stream: String?
 
     public init(id: MediaID, title: String, trackNo: Int = 0, discNo: Int = 1, year: Int = 0, genre: String? = nil,
                 artistId: MediaID = 0, artist: String, albumId: MediaID = 0, album: String, cover: String? = nil,
-                durationMs: Int64, ext: String?) {
+                durationMs: Int64, ext: String?, stream: String? = nil) {
         self.id = id
         self.title = title
         self.trackNo = trackNo
@@ -50,7 +52,9 @@ public struct Track: Codable, Sendable, Hashable, Identifiable {
         self.cover = cover
         self.durationMs = durationMs
         self.ext = ext
+        self.stream = stream
     }
+    public var isLive: Bool { stream != nil }
     public var seconds: Double { Double(durationMs) / 1000 }
 }
 
