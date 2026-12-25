@@ -48,7 +48,17 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
         let repeatButton = CPNowPlayingRepeatButton { _ in
             AppModel.shared.audio.cycleRepeat()
         }
-        nowPlaying.updateNowPlayingButtons([shuffle, repeatButton])
+        // Until the car is disconnected, the heart follows the song.
+        guard interfaceController != nil else { return }
+        withObservationTracking {
+            let app = AppModel.shared
+            guard let track = app.audio.current, !track.isLive else { return nowPlaying.updateNowPlayingButtons([shuffle, repeatButton]) }
+            let on = app.favorites.ids.contains(track.id)
+            let heart = CPNowPlayingImageButton(image: UIImage(systemName: on ? "heart.fill" : "heart") ?? UIImage()) { _ in app.setFavorite([track], !on) }
+            nowPlaying.updateNowPlayingButtons([shuffle, heart, repeatButton])
+        } onChange: { [weak self] in
+            Task { @MainActor in self?.configureNowPlayingTemplate() }
+        }
     }
 
     private func loadListenNow(into template: CPListTemplate) async {

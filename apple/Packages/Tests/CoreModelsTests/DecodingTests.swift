@@ -50,6 +50,8 @@ struct DecodingTests {
         #expect(try decode(MusicFolderListing.self, "music_folders").folders.count == 1)
         #expect(try decode(MusicFolderListing.self, "music_folder").tracks.count == 5)
         #expect(try decode([Playlist].self, "playlists").first?.tracks == 8)
+        let favorites = Data(#"{"id":2,"name":"Favorites","favorites":true,"tracks":1,"duration_ms":10,"cover":null}"#.utf8)
+        #expect(try ServerJSON.decode(Playlist.self, from: favorites).favorites == true)
         let list = try decode(PlaylistDetail.self, "playlist")
         #expect(Set(list.tracks.map(\.id)).count == 8 && list.tracks.first?.track.title.isEmpty == false)
         // Kept as JSON for offline use, so it must survive a round trip.

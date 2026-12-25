@@ -191,6 +191,10 @@ pub fn router(app: AppState) -> Router {
             "/music/playlists/{id}/items",
             post(music::add_to_playlist).put(music::set_playlist),
         )
+        .route(
+            "/music/favorites",
+            get(music::favorites).post(music::favorite),
+        )
         .route("/music/radios", get(radios::list).post(radios::add))
         .route(
             "/music/radios/{id}",

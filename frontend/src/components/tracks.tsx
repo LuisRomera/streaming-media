@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { ListEnd, ListMusic, ListStart, MoreHorizontal, Music2, Pause, Play, Plus, User, Disc3, Trash2 } from "lucide-react";
+import { Heart, HeartOff, ListEnd, ListMusic, ListStart, MoreHorizontal, Music2, Pause, Play, Plus, User, Disc3, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { api, artwork, queryClient } from "../lib/api";
@@ -7,6 +7,7 @@ import { clock, count } from "../lib/format";
 import { currentTrack, music, useMusic } from "../lib/music";
 import type { Playlist, Track } from "../lib/types";
 import { attempt, prompt } from "../lib/ui";
+import { FavoriteButton, setFavorite, useFavorites } from "./FavoriteButton";
 import { VirtualList } from "./scroll";
 import { cx, IconButton, Menu, Modal, Picture, Spinner } from "./ui";
 
@@ -18,8 +19,7 @@ export function AddToPlaylist({ tracks, onClose }: { tracks: Track[]; onClose: (
       () => api.post(`/music/playlists/${id}/items`, { tracks: tracks.map((t) => t.id) }),
       `Added to ${name}`,
     );
-    void queryClient.invalidateQueries({ queryKey: ["playlists"] });
-    void queryClient.invalidateQueries({ queryKey: ["playlist", id] });
+    for (const queryKey of [["playlists"], ["playlist", id], ["favorites"]]) void queryClient.invalidateQueries({ queryKey });
   };
   const create = async () => {
     const name = await prompt({ title: "New playlist", label: "Name", action: "Create" });
@@ -47,7 +47,7 @@ export function AddToPlaylist({ tracks, onClose }: { tracks: Track[]; onClose: (
             onClick={() => void add(p.id, p.name)}
             className="flex w-full items-center gap-3 rounded-xl p-2 text-left text-sm hover:bg-raised"
           >
-            <Picture src={p.cover && artwork(p.cover)} icon={ListMusic} className="size-10 rounded-md" />
+            <Picture src={p.cover && artwork(p.cover)} icon={p.favorites ? Heart : ListMusic} className="size-10 rounded-md" />
             <span className="min-w-0 flex-1 truncate">{p.name}</span>
             <span className="text-faint">{p.tracks}</span>
           </button>
@@ -72,6 +72,7 @@ interface Props {
 export function TrackList({ tracks, numbered, brief, onEnd, onRemove, onMove }: Props) {
   const playingId = useMusic((s) => currentTrack(s)?.id);
   const playing = useMusic((s) => s.playing);
+  const favorites = useFavorites();
   const navigate = useNavigate();
   const [adding, setAdding] = useState<Track | null>(null);
   const [drag, setDrag] = useState<{ from: number; over: number } | null>(null);
@@ -84,6 +85,7 @@ export function TrackList({ tracks, numbered, brief, onEnd, onRemove, onMove }: 
         onEnd={onEnd}
         render={(t, i) => {
           const current = t.id === playingId;
+          const favorite = favorites?.has(t.id) ?? false;
           const start = () => (current ? music.toggle() : music.play(tracks, i));
           return (
             <div
@@ -139,6 +141,11 @@ export function TrackList({ tracks, numbered, brief, onEnd, onRemove, onMove }: 
                   {t.album}
                 </Link>
               )}
+              <FavoriteButton
+                track={t}
+                size={16}
+                className={favorite ? "" : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:hidden"}
+              />
               <span className="text-xs text-faint tabular-nums">{clock(t.duration_ms / 1000)}</span>
               {onRemove && (
                 <IconButton icon={Trash2} label={`Remove ${t.title}`} size={16} onClick={() => onRemove(i)} />
@@ -149,6 +156,11 @@ export function TrackList({ tracks, numbered, brief, onEnd, onRemove, onMove }: 
                 items={[
                   { label: "Play next", icon: ListStart, onSelect: () => music.enqueue([t], true) },
                   { label: "Add to queue", icon: ListEnd, onSelect: () => music.enqueue([t]) },
+                  {
+                    label: favorite ? "Remove from Favorites" : "Add to Favorites",
+                    icon: favorite ? HeartOff : Heart,
+                    onSelect: () => void setFavorite([t.id], !favorite),
+                  },
                   { label: "Add to playlist", icon: Plus, onSelect: () => setAdding(t) },
                   { label: "Go to album", icon: Disc3, onSelect: () => void navigate(`/music/album/${t.album_id}`) },
                   { label: "Go to artist", icon: User, onSelect: () => void navigate(`/music/artist/${t.artist_id}`) },

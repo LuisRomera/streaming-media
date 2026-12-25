@@ -30,6 +30,7 @@ final class AppModel {
     let audio = AudioPlayer()
     let uploads = UploadCenter()
     let rotator = Rotator()
+    let favorites = Favorites()
     private(set) var images: ImagePipeline
     private(set) var client: APIClient?
     private(set) var connection: Connection?
@@ -103,6 +104,7 @@ final class AppModel {
         operations = [:]
         reach = .unknown
         needsSignIn = false
+        favorites.clear()
         #if os(iOS)
         defer { backup.load() }
         #endif
@@ -129,6 +131,7 @@ final class AppModel {
             await self?.checkServer()
         }
         revision += 1
+        Task { await loadFavorites() }
     }
 
     private func makePipeline(_ server: UUID) -> ImagePipeline {
@@ -213,6 +216,7 @@ final class AppModel {
                 downloads.resumeInterrupted()
                 await syncPending()
                 await sendPlays()
+                await loadFavorites()
                 #if os(iOS)
                 backup.wake()
                 #endif
@@ -332,7 +336,10 @@ final class AppModel {
         return gone
     }
     func show(_ error: Error) { toast = Toast(message: error.localizedDescription, symbol: "exclamationmark.triangle.fill", isError: true) }
-    func contentsChanged() { revision += 1 }
+    func contentsChanged() {
+        revision += 1
+        Task { await loadFavorites() }
+    }
 
     // Live events ------------------------------------------------------------------------
 
@@ -385,6 +392,19 @@ final class AppModel {
     func stations() async -> (list: [Radio], canEdit: Bool) {
         if let list = try? await fetch(.radios) { return (list, true) }
         return (await cached(.radios) ?? Radio.builtIn, false)
+    }
+
+    func loadFavorites() async {
+        guard servers.active != nil else { return }
+        await favorites.load { try await fetchOrCached(.favoriteSongs) }
+    }
+    func setFavorite(_ tracks: [Track], _ favorite: Bool) {
+        let ids = tracks.filter { !$0.isLive }.map(\.id)
+        Task {
+            guard await attempt(nil, { try await favorites.set(ids, favorite, $0) }) else { return }
+            toast = Toast(message: favorite ? "Added to Favorites" : "Removed from Favorites", symbol: favorite ? "heart.fill" : "heart.slash.fill")
+            contentsChanged()
+        }
     }
 
     private func configureAudio() {

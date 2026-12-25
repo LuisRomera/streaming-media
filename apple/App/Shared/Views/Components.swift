@@ -135,6 +135,7 @@ struct TrackRow: View {
                 }
                 .lineLimit(1)
                 Spacer(minLength: 8)
+                if app.favorites.ids.contains(track.id) { Image(systemName: "heart.fill").font(.caption).foregroundStyle(Theme.favorite).accessibilityLabel("Favorite") }
                 if let download { DownloadBadge(item: download) }
                 Text(Formatting.clock(track.seconds)).font(.time).foregroundStyle(.secondary)
             }
@@ -173,6 +174,22 @@ struct ProgressRing: View {
     }
 }
 
+/// Adds the song to the playlist of favorites, or removes it. Radio stations don't have it.
+struct FavoriteButton: View {
+    let track: Track
+    @Environment(AppModel.self) private var app
+    var body: some View {
+        let on = app.favorites.ids.contains(track.id)
+        Button(on ? "Remove from Favorites" : "Add to Favorites", systemImage: on ? "heart.fill" : "heart") { app.setFavorite([track], !on) }
+            .labelStyle(.iconOnly)
+            .foregroundStyle(on ? AnyShapeStyle(Theme.favorite) : AnyShapeStyle(.primary))
+            .contentTransition(.symbolEffect(.replace)).symbolEffect(.bounce, value: on).animation(Theme.quick, value: on)
+            #if os(iOS)
+            .sensoryFeedback(.impact(weight: .light), trigger: on)
+            #endif
+    }
+}
+
 struct TrackMenu: View {
     let tracks: [Track]
     @Environment(AppModel.self) private var app
@@ -180,6 +197,8 @@ struct TrackMenu: View {
     var body: some View {
         Button("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward") { app.audio.playNext(tracks) }
         Button("Play Last", systemImage: "text.line.last.and.arrowtriangle.forward") { app.audio.playLast(tracks) }
+        let isFavorite = app.favorites.contains(tracks)
+        Button(isFavorite ? "Remove from Favorites" : "Add to Favorites", systemImage: isFavorite ? "heart.slash" : "heart") { app.setFavorite(tracks, !isFavorite) }
         Button("Add to Playlist…", systemImage: "text.badge.plus") { nav.sheet = .addToPlaylist(tracks) }
         if let track = tracks.first, tracks.count == 1 {
             Divider()

@@ -95,6 +95,16 @@ struct APIClientTests {
         await #expect(throws: APIError.server(status: 404, message: "Update your server to delete from here.")) { _ = try await client("old.test").deleteMedia([1]) }
     }
 
+    @Test func addsFavoriteSongs() async throws {
+        StubProtocol.on("favorites.test") { r in
+            #expect(r.url?.path == "/api/music/favorites")
+            return (200, [:], Data((r.httpMethod == "POST" ? #"{"ok":true}"# : "[3,1]").utf8))
+        }
+        let c = client("favorites.test")
+        try await c.setFavoriteSongs([3, 1], true)
+        #expect(try await c.load(.favoriteSongs) == [3, 1])
+    }
+
     @Test func switchesToTheFallbackAddress() async throws {
         // "home.test" has no handler: it can't be found, as when away from home.
         StubProtocol.on("away.test") { r in

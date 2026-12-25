@@ -109,6 +109,7 @@ struct WatchTracks: View {
 /// Music of the server or stored on the watch, for headphones and speakers paired with it.
 struct WatchPlayer: View {
     @Environment(WatchModel.self) private var model
+    @State private var failure: String?
     var body: some View {
         let audio = model.audio
         VStack(spacing: 8) {
@@ -117,7 +118,9 @@ struct WatchPlayer: View {
                 Text(audio.current?.artist ?? "").font(.caption).foregroundStyle(.secondary)
             }
             .lineLimit(1)
-            if let error = audio.error { Text(error).font(.caption2).foregroundStyle(.orange).lineLimit(3).onTapGesture { audio.clearError() } }
+            if let error = audio.error ?? failure {
+                Text(error).font(.caption2).foregroundStyle(.orange).lineLimit(3).onTapGesture { audio.clearError(); failure = nil }
+            }
             if audio.needsOutput {
                 Button("Play on Speaker", systemImage: "speaker.wave.2.fill") {
                     audio.usesSpeaker = true
@@ -132,6 +135,18 @@ struct WatchPlayer: View {
                 Button("Shuffle", systemImage: "shuffle") { audio.toggleShuffle() }.foregroundStyle(audio.queue.isShuffled ? Theme.accent : .secondary)
                     .symbolEffect(.bounce, value: audio.queue.isShuffled).animation(Theme.quick, value: audio.queue.isShuffled)
                 Spacer()
+                if let track = audio.current, !track.isLive, let client = model.client {
+                    let on = model.favorites.ids.contains(track.id)
+                    Button(on ? "Remove from Favorites" : "Add to Favorites", systemImage: on ? "heart.fill" : "heart") {
+                        Task {
+                            failure = nil
+                            do { try await model.favorites.set([track.id], !on, client) } catch { failure = WatchFailure.text(error) }
+                        }
+                    }
+                    .foregroundStyle(on ? Theme.favorite : .secondary)
+                    .contentTransition(.symbolEffect(.replace)).symbolEffect(.bounce, value: on).animation(Theme.quick, value: on)
+                    Spacer()
+                }
                 VolumeControl().frame(width: 34, height: 34)
                 Spacer()
                 Button("Repeat", systemImage: audio.queue.repeatMode == .one ? "repeat.1" : "repeat") { audio.cycleRepeat() }.foregroundStyle(audio.queue.repeatMode == .off ? .secondary : Theme.accent)

@@ -3,6 +3,7 @@ import {
   ArrowDownWideNarrow,
   Disc3,
   Folder as FolderIcon,
+  Heart,
   ImageUp,
   ListEnd,
   ListMusic,
@@ -554,7 +555,7 @@ export function ArtistPage() {
 }
 
 const refreshPlaylists = () =>
-  queryClient.invalidateQueries({ predicate: (q) => ["playlists", "playlist"].includes(String(q.queryKey[0])) });
+  queryClient.invalidateQueries({ predicate: (q) => ["playlists", "playlist", "favorites"].includes(String(q.queryKey[0])) });
 
 export function Playlists() {
   const { data, error, refetch } = useQuery({ queryKey: ["playlists"], queryFn: () => api.get<Playlist[]>("/music/playlists") });
@@ -592,7 +593,7 @@ export function Playlists() {
           render={(p) => (
             <Link to={`/music/playlist/${p.id}`} className="group block">
               <div className="frame">
-                <Picture src={p.cover && artwork(p.cover)} icon={ListMusic} className="aspect-square" />
+                <Picture src={p.cover && artwork(p.cover)} icon={p.favorites ? Heart : ListMusic} className="aspect-square" />
               </div>
               <div className="truncate pt-2.5 text-sm font-medium">{p.name}</div>
               <div className="text-[13px] text-faint">{count(p.tracks, "track")}</div>
@@ -619,6 +620,7 @@ export function PlaylistPage() {
     const ok = await attempt(() => api.put(`/music/playlists/${id}/items`, { tracks: tracks.map((t) => t.id) }));
     if (!ok) queryClient.setQueryData(key, p);
     void queryClient.invalidateQueries({ queryKey: ["playlists"] });
+    void queryClient.invalidateQueries({ queryKey: ["favorites"] });
   };
   const rename = async () => {
     const name = await prompt({ title: "Rename playlist", label: "Name", value: p.name, action: "Rename" });
@@ -653,7 +655,7 @@ export function PlaylistPage() {
       </Hero>
       {p.tracks.length === 0 ? (
         <Empty icon={ListMusic} title="This playlist is empty">
-          Use “Add to playlist” in the menu of any track or album.
+          Use the heart of a track, or “Add to playlist” in its menu.
         </Empty>
       ) : (
         <TrackList

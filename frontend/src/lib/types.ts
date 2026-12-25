@@ -263,6 +263,8 @@ export interface Radio {
 export interface Playlist {
   id: number;
   name: string;
+  /** The one that hearts add to. */
+  favorites: boolean;
   tracks: number;
   duration_ms: number;
   cover: string | null;

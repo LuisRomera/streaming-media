@@ -95,7 +95,7 @@ struct NowPlayingView: View {
             Artwork(Art.artwork(track?.cover), side: 64).frame(width: 64, height: 64).artworkShape(8)
             VStack(alignment: .leading, spacing: 2) { Text(track?.title ?? "").font(.headline); Text(app.audio.detail).foregroundStyle(.secondary) }.lineLimit(1)
             Spacer()
-            if let track, !track.isLive { MoreButton(track: track) }
+            if let track, !track.isLive { SongButtons(track: track) }
         }
     }
     @ViewBuilder private var panelView: some View {
@@ -107,6 +107,22 @@ struct NowPlayingView: View {
     }
 }
 
+/// Heart and menu of the song.
+private struct SongButtons: View {
+    let track: Track
+    var body: some View {
+        HStack(spacing: 2) {
+            FavoriteButton(track: track)
+                #if os(tvOS)
+                .frame(width: 34, height: 34)
+                #else
+                .buttonStyle(.icon(34, 34))
+                .background(.white.opacity(0.14), in: .circle).padding(5)
+                #endif
+            MoreButton(track: track)
+        }
+    }
+}
 private struct MoreButton: View {
     let track: Track
     var body: some View {
@@ -137,7 +153,7 @@ struct PlayerControls: View {
                     }
                     .lineLimit(1)
                     Spacer()
-                    if let track, !track.isLive { MoreButton(track: track) }
+                    if let track, !track.isLive { SongButtons(track: track) }
                 }
             }
             if let error = audio.error {

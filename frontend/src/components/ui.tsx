@@ -65,10 +65,11 @@ export function IconButton({
   icon: Icon,
   label,
   active,
+  filled,
   className,
   size = 20,
   ...rest
-}: ButtonHTMLAttributes<HTMLButtonElement> & { icon: LucideIcon; label: string; active?: boolean; size?: number }) {
+}: ButtonHTMLAttributes<HTMLButtonElement> & { icon: LucideIcon; label: string; active?: boolean; filled?: boolean; size?: number }) {
   return (
     <button
       type="button"
@@ -81,7 +82,7 @@ export function IconButton({
         className,
       )}
     >
-      <Icon size={size} />
+      <Icon size={size} fill={filled ? "currentColor" : "none"} />
     </button>
   );
 }
