@@ -151,7 +151,7 @@ struct DownloadGroupView: View {
                 .contentShape(.rect)
             }
             #if !os(tvOS)
-            .buttonStyle(.plain)
+            .buttonStyle(.touch)
             #endif
             .disabled(item.state != .finished)
             .contextMenu { Button("Remove Download", systemImage: "trash", role: .destructive) { Task { await app.downloads.remove([item.id]) } } }
@@ -168,7 +168,7 @@ struct DownloadGroupView: View {
                         Artwork(Art.thumb(app.rotator.photo(p)), points: CGSize(width: 120, height: 120)).aspectRatio(1, contentMode: .fill)
                             .overlay(alignment: .bottomTrailing) { if p.isVideo { Image(systemName: "video.fill").font(.caption2).foregroundStyle(.white).padding(5) } }
                     }
-                    .buttonStyle(.plain).accessibilityLabel(p.isVideo ? "Video" : "Photo")
+                    .buttonStyle(.touch).accessibilityLabel(p.isVideo ? "Video" : "Photo")
                 }
             }
         }

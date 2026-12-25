@@ -288,7 +288,7 @@ private struct PhotoCell: View {
         #if os(tvOS)
         .buttonStyle(.borderless)
         #else
-        .buttonStyle(.plain)
+        .buttonStyle(.touch)
         #endif
         .onChange(of: model.generation, initial: true) { model.appeared(index, app) }
         .accessibilityLabel(label(photo)).accessibilityAddTraits(isSelected ? .isSelected : [])
@@ -476,7 +476,7 @@ struct AddToAlbumView: View {
                                 .frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
                             }
                             #if !os(tvOS)
-                            .buttonStyle(.plain)
+                            .buttonStyle(.touch)
                             #endif
                         }
                     }

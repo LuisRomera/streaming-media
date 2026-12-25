@@ -62,7 +62,7 @@ struct RetroPlayerView: View {
                 .background(RetroStyle.key)
                 .retroRaised()
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.touch)
             .accessibilityLabel("Switch to Modern Player")
 
             RetroTitleBar(text: "STREAMING MEDIA")
@@ -77,7 +77,7 @@ struct RetroPlayerView: View {
                     .background(RetroStyle.key)
                     .retroRaised()
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.touch)
             .accessibilityLabel("Close Player")
         }
     }
@@ -324,7 +324,7 @@ struct RetroPlayerView: View {
                 .retroRaised()
                 .contentShape(.rect)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.touch)
         .accessibilityLabel(label)
     }
 
@@ -346,7 +346,7 @@ struct RetroPlayerView: View {
             .retroRaised()
             .contentShape(.rect)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.touch)
         .accessibilityLabel(label)
         .accessibilityValue(on ? "On" : "Off")
     }
@@ -380,7 +380,7 @@ struct RetroPlayerView: View {
                                 .background(isCurrent ? Color(red: 0.05, green: 0.12, blue: 0.62) : .clear)
                                 .contentShape(.rect)
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.touch)
                             .id(entry.id)
                             .accessibilityAddTraits(isCurrent ? .isSelected : [])
                         }

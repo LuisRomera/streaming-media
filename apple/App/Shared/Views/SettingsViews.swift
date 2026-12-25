@@ -86,7 +86,7 @@ struct ServersView: View {
                         .contentShape(.rect)
                     }
                     #if !os(tvOS)
-                    .buttonStyle(.plain)
+                    .buttonStyle(.touch)
                     .swipeActions { Button("Remove", systemImage: "trash") { removing = p }.tint(.red); Button("Edit", systemImage: "pencil") { editing = p } }
                     #endif
                     .contextMenu { Button("Edit…", systemImage: "pencil") { editing = p }; Button("Remove…", systemImage: "trash", role: .destructive) { removing = p } }

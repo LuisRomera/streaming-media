@@ -27,7 +27,7 @@ struct ListenNowView: View {
                 }
                 if !stations.isEmpty {
                     Shelf("Radio") { ForEach(stations.prefix(12)) { StationCard(station: $0, list: stations).frame(width: Theme.tile) } } more: {
-                        NavigationLink(value: Route.radio) { ShelfLink("Radio") }.buttonStyle(.plain)
+                        NavigationLink(value: Route.radio) { ShelfLink("Radio") }.buttonStyle(.touch)
                     }
                 }
                 if let items = albums.value?.items, !items.isEmpty { EditorialCards(albums: Array(items.prefix(5))) }
@@ -39,12 +39,12 @@ struct ListenNowView: View {
                 if let items = albums.value?.items, !items.isEmpty {
                     Shelf("Recently Added") {
                         ForEach(items) { a in NavigationLink(value: Route.album(a.id)) { AlbumCard(album: a) }.cardButton().frame(width: Theme.tile) }
-                    } more: { NavigationLink(value: Route.albums) { ShelfLink("Recently Added") }.buttonStyle(.plain) }
+                    } more: { NavigationLink(value: Route.albums) { ShelfLink("Recently Added") }.buttonStyle(.touch) }
                 }
                 if let lists = playlists.value, !lists.isEmpty {
                     Shelf("Playlists") {
                         ForEach(lists) { p in NavigationLink(value: Route.playlist(p.id)) { PlaylistCard(playlist: p) }.cardButton().frame(width: Theme.tile) }
-                    } more: { NavigationLink(value: Route.playlists) { ShelfLink("Playlists") }.buttonStyle(.plain) }
+                    } more: { NavigationLink(value: Route.playlists) { ShelfLink("Playlists") }.buttonStyle(.touch) }
                 }
                 if albums.value?.items.isEmpty == true {
                     ContentUnavailableView("No Music Yet", systemImage: "music.note", description: Text("Albums appear here once your server has a music library.")).frame(maxWidth: .infinity)
@@ -409,7 +409,7 @@ struct CollectionHeader<Actions: View>: View {
             VStack(alignment: isWide ? .leading : .center, spacing: 5) {
                 Text(title).font(.system(isWide ? .largeTitle : .title2, weight: .bold)).lineLimit(3)
                 if !subtitle.isEmpty {
-                    Button { onSubtitle?() } label: { Text(subtitle).font(.title3).foregroundStyle(Theme.accent) }.buttonStyle(.plain).disabled(onSubtitle == nil)
+                    Button { onSubtitle?() } label: { Text(subtitle).font(.title3).foregroundStyle(Theme.accent) }.buttonStyle(.touch).disabled(onSubtitle == nil)
                 }
                 Text(detail).font(.footnote.weight(.medium)).foregroundStyle(.secondary)
                 HStack(spacing: 14) {
@@ -648,7 +648,7 @@ struct AddToPlaylistView: View {
                                 .frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
                             }
                             #if !os(tvOS)
-                            .buttonStyle(.plain)
+                            .buttonStyle(.touch)
                             #endif
                         }
                     }

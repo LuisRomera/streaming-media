@@ -7,7 +7,7 @@ Native SwiftUI apps for iPhone, iPad, Mac, Apple TV and Apple Watch. They use th
 | `MediaApp-iOS` | iOS / iPadOS 17 | Everything, including downloads, photo backup and Apple Watch sync |
 | `MediaApp-macOS` | macOS 14 | Everything except photo backup and Apple Watch sync |
 | `MediaApp-tvOS` | tvOS 17 | Video, music, photos and slideshows. Streaming only |
-| `MediaApp-watchOS` | watchOS 10 | Music and photos stored on the watch, and a remote for the iPhone. Embedded in the iOS app |
+| `MediaApp-watchOS` | watchOS 10 | All the music, videos and photos of the server, what is stored on the watch, and a remote for the iPhone. Embedded in the iOS app |
 
 ## Build
 
@@ -75,7 +75,9 @@ The setup screen also lists servers announced with Bonjour. The backend doesn't 
 - Pages you have opened stay readable offline. Offline Mode makes no requests at all, and the app also changes to saved content by itself when the server doesn't answer.
 - Positions and watched marks made offline are queued, one per file. When the server returns, a change is sent if nothing changed there. If something did, the newest wins when the server gives its time; otherwise the furthest position is kept.
 
-**Apple Watch.** The iPhone prepares each file and sends it with WatchConnectivity. Lossless songs and those above 192 kbps are converted to AAC at 128–160 kbps. The iPhone keeps the list of what the watch should have, the watch reports what it really has, and anything missing is sent again. Optionally the watch downloads by itself over Wi-Fi.
+**Apple Watch.** The watch shows the whole library by itself: the iPhone app gives it the addresses of the server and the session, which it keeps in its Keychain, so open that app once after installing or changing servers. *Use the Server from the Watch*, in Watch Sync, turns it off. Songs arrive in pieces, as AAC at 128 kbps, and videos are converted to a small size, both by the server. With a server from before this, songs are downloaded whole before they sound, and pictures aren't seen: watchOS can't read WebP, so the watch asks for `?format=jpeg`.
+
+Sending files is only needed to have them without a connection. The iPhone prepares each file and sends it with WatchConnectivity. Lossless songs and those above 192 kbps are converted to AAC at 128–160 kbps. The iPhone keeps the list of what the watch should have, the watch reports what it really has, and anything missing is sent again. With the server in reach, the watch also downloads them by itself.
 
 **Apple TV.** tvOS may delete the files of an app at any time, so there are no downloads: only a cache of images (300 MB) and pages, which the app explains in its settings.
 

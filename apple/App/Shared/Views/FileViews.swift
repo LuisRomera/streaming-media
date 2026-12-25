@@ -186,7 +186,7 @@ private struct ActivityRows: View {
                             Text(op.message ?? (op.doneBytes > 0 ? Formatting.bytes(op.doneBytes) : op.status.capitalized)).font(.caption).foregroundStyle(.secondary)
                         }
                         Spacer()
-                        if op.status == "running" { Button("Cancel", systemImage: "xmark.circle.fill") { Task { await app.attempt { try await $0.cancelOperation(op.id) } } }.labelStyle(.iconOnly).buttonStyle(.plain) }
+                        if op.status == "running" { Button("Cancel", systemImage: "xmark.circle.fill") { Task { await app.attempt { try await $0.cancelOperation(op.id) } } }.labelStyle(.iconOnly).buttonStyle(.touch) }
                     }
                 }
                 ForEach(uploads) { UploadRow(upload: $0) }
@@ -210,8 +210,8 @@ private struct UploadRow: View {
                 }
             }
             Spacer()
-            if case .failed = upload.state { Button("Retry", systemImage: "arrow.clockwise") { app.uploads.retry(upload, app) }.labelStyle(.iconOnly).buttonStyle(.plain) }
-            Button(upload.state == .done ? "Remove" : "Cancel", systemImage: "xmark.circle.fill") { app.uploads.cancel(upload, app) }.labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(.secondary)
+            if case .failed = upload.state { Button("Retry", systemImage: "arrow.clockwise") { app.uploads.retry(upload, app) }.labelStyle(.iconOnly).buttonStyle(.touch) }
+            Button(upload.state == .done ? "Remove" : "Cancel", systemImage: "xmark.circle.fill") { app.uploads.cancel(upload, app) }.labelStyle(.iconOnly).buttonStyle(.touch).foregroundStyle(.secondary)
         }
     }
 }

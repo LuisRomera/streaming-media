@@ -1,4 +1,3 @@
-#if !os(watchOS)
 import APIClient
 import AVFoundation
 import CoreModels
@@ -34,15 +33,18 @@ public final class VideoSession: NowPlayingSource {
         public var report: (Playback, Int64) -> Void
         /// Something that the person didn't ask for and is good to know.
         public var notify: (String) -> Void
+        /// For a tiny screen: the server always makes a version this tall.
+        public var height: Int?
         public init(client: APIClient?, connection: Connection?, local: @escaping (Playback) async -> URL?,
                     subtitles: @escaping (MediaID, String) async throws -> String, report: @escaping (Playback, Int64) -> Void,
-                    notify: @escaping (String) -> Void = { _ in }) {
+                    notify: @escaping (String) -> Void = { _ in }, height: Int? = nil) {
             self.client = client
             self.connection = connection
             self.local = local
             self.subtitles = subtitles
             self.report = report
             self.notify = notify
+            self.height = height
         }
     }
 
@@ -98,7 +100,7 @@ public final class VideoSession: NowPlayingSource {
         subtitles = info.subtitles
         clock.duration = Double(info.durationMs) / 1000
         audio = (info.audio.first(where: \.default) ?? info.audio.first)?.index
-        #if !os(macOS)
+        #if os(iOS) || os(tvOS)
         player.preventsDisplaySleepDuringVideoPlayback = true
         #endif
         #if os(iOS)
@@ -123,7 +125,7 @@ public final class VideoSession: NowPlayingSource {
 
     // Opening ---------------------------------------------------------------------------
 
-    private var needsServer: Bool { quality != .original || forceTranscode || subtitle?.burn == true || !Self.playsDirectly(info) }
+    private var needsServer: Bool { environment.height != nil || quality != .original || forceTranscode || subtitle?.burn == true || !Self.playsDirectly(info) }
 
     private func open(at seconds: Double) {
         attempt += 1
@@ -153,7 +155,7 @@ public final class VideoSession: NowPlayingSource {
     private func convert(from seconds: Double, _ turn: Int) async {
         guard let client = environment.client else { return fail("Connect to your server to play this video.") }
         Self.order += 1
-        let request = HLSRequest(start: seconds, audio: audio, height: quality == .original ? nil : quality.rawValue,
+        let request = HLSRequest(start: seconds, audio: audio, height: environment.height ?? (quality == .original ? nil : quality.rawValue),
                                  burn: subtitle?.burn == true ? subtitle?.stream : nil, forceTranscode: forceTranscode,
                                  player: Self.playerID, order: Self.order)
         do {
@@ -206,16 +208,28 @@ public final class VideoSession: NowPlayingSource {
         case .readyToPlay:
             if mode == .direct || mode == .local { applyAudioSelection() }
             let time = CMTime(seconds: max(0, seconds - offset), preferredTimescale: 600)
-            player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .positiveInfinity) { [weak self] _ in
-                Task { @MainActor in
-                    guard let self, turn == self.attempt else { return }
-                    self.isSeeking = false
-                    self.isLoading = false
-                    if self.wantsPlay { self.play() }
-                }
-            }
+            begin(at: time, turn)
         case .failed: recover(message, from: seconds)
         default: break
+        }
+    }
+
+    private func begin(at time: CMTime, _ turn: Int, tries: Int = 3) {
+        // A playlist that is still growing starts at its end, and with a wide tolerance the player stays there.
+        let isGrowing = if case .converted = mode { true } else { false }
+        player.seek(to: time, toleranceBefore: .zero, toleranceAfter: isGrowing ? CMTime(seconds: 1, preferredTimescale: 600) : .positiveInfinity) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, turn == self.attempt else { return }
+                // The Apple Watch may go back to the end while it loads the playlist.
+                if isGrowing, tries > 0, abs(self.player.currentTime().seconds - time.seconds) > 2 {
+                    try? await Task.sleep(for: .milliseconds(200))
+                    if turn == self.attempt { self.begin(at: time, turn, tries: tries - 1) }
+                    return
+                }
+                self.isSeeking = false
+                self.isLoading = false
+                if self.wantsPlay { self.play() }
+            }
         }
     }
 
@@ -238,7 +252,8 @@ public final class VideoSession: NowPlayingSource {
     private func activateSession() async {
         #if !os(macOS)
         let session = AVAudioSession.sharedInstance()
-        #if os(tvOS)
+        #if !os(iOS)
+        // The watch also plays videos on its speaker, unlike music.
         try? session.setCategory(.playback, mode: .moviePlayback)
         #else
         try? session.setCategory(.playback, mode: .moviePlayback, policy: .longFormVideo)
@@ -442,4 +457,3 @@ public final class VideoSession: NowPlayingSource {
     public func next() { skip(15) }
     public func previous() { skip(-15) }
 }
-#endif

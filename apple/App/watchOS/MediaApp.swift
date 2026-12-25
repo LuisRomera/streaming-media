@@ -40,8 +40,10 @@ struct WatchHome: View {
                     HStack { PlayingIndicator(isPlaying: model.audio.isPlaying); VStack(alignment: .leading) { Text(track.title).font(.headline); Text(track.artist).font(.caption2).foregroundStyle(.secondary) }.lineLimit(1) }
                 }
             }
-            NavigationLink { WatchMusic() } label: { row("Music", "music.note", model.songs.count) }
-            NavigationLink { WatchPhotos() } label: { row("Photos", "photo.on.rectangle", model.photos.count) }
+            NavigationLink { WatchMusic() } label: { row("Music", "music.note", model.client == nil ? model.songs.count : 0) }
+            if model.client != nil { NavigationLink { WatchVideos() } label: { row("Videos", "film", 0) } }
+            NavigationLink { WatchPhotos() } label: { row("Photos", "photo.on.rectangle", model.client == nil ? model.photos.count : 0) }
+            if model.client != nil { NavigationLink { WatchSearch() } label: { row("Search", "magnifyingglass", 0) } }
             NavigationLink { WatchDownloads() } label: { row("Downloads", "arrow.down.circle", model.waiting.count) }
             NavigationLink { RemoteView() } label: { Label("iPhone Remote", systemImage: "iphone.radiowaves.left.and.right") }
         }
@@ -54,11 +56,16 @@ struct WatchHome: View {
 
 struct WatchMusic: View {
     @Environment(WatchModel.self) private var model
-    @State private var showsPlayer = false
     var body: some View {
         List {
+            if model.client != nil {
+                NavigationLink { WatchSongs() } label: { Label("Songs", systemImage: "music.note") }
+                NavigationLink { WatchAlbums() } label: { Label("Albums", systemImage: "square.stack") }
+                NavigationLink { WatchArtists() } label: { Label("Artists", systemImage: "music.mic") }
+                NavigationLink { WatchPlaylists() } label: { Label("Playlists", systemImage: "music.note.list") }
+            }
             if !model.manifest.collections.isEmpty {
-                Section("Playlists & Albums") {
+                Section("On This Watch") {
                     ForEach(model.manifest.collections) { c in
                         NavigationLink { WatchTracks(title: c.name, tracks: model.tracks(of: c)) } label: {
                             VStack(alignment: .leading) { Text(c.name).lineLimit(1); Text("\(model.tracks(of: c).count) of \(c.tracks.count) songs").font(.caption2).foregroundStyle(.secondary) }
@@ -66,9 +73,9 @@ struct WatchMusic: View {
                     }
                 }
             }
-            if !model.songs.isEmpty { NavigationLink { WatchTracks(title: "All Songs", tracks: model.songs.compactMap(\.track)) } label: { Label("All Songs", systemImage: "music.note.list") } }
+            if !model.songs.isEmpty { NavigationLink { WatchTracks(title: "All Songs", tracks: model.songs.compactMap(\.track)) } label: { Label(model.client == nil ? "All Songs" : "Songs on This Watch", systemImage: "applewatch") } }
         }
-        .overlay { if model.songs.isEmpty, model.manifest.collections.isEmpty { ContentUnavailableView("No Music", systemImage: "music.note", description: Text("On your iPhone, choose “Send to Apple Watch” on a song, album or playlist.")) } }
+        .overlay { if model.client == nil, model.songs.isEmpty, model.manifest.collections.isEmpty { ContentUnavailableView("No Music", systemImage: "music.note", description: Text("Open the app on your iPhone once to see everything here.")) } }
         .navigationTitle("Music")
     }
 }
@@ -85,14 +92,9 @@ struct WatchTracks: View {
                 Button { play(0, true) } label: { Image(systemName: "shuffle").frame(maxWidth: .infinity) }.accessibilityLabel("Shuffle")
             }
             .buttonStyle(.bordered).tint(Theme.accent).listRowBackground(Color.clear).disabled(tracks.isEmpty)
-            ForEach(Array(tracks.enumerated()), id: \.element.id) { i, t in
-                Button { play(i, false) } label: {
-                    VStack(alignment: .leading) {
-                        Text(t.title).foregroundStyle(model.audio.current?.id == t.id ? Theme.accent : .primary)
-                        Text(t.artist).font(.caption2).foregroundStyle(.secondary)
-                    }
-                    .lineLimit(1)
-                }
+            // A song may be in a playlist more than once.
+            ForEach(Array(tracks.enumerated()), id: \.offset) { i, t in
+                WatchSongRow(track: t) { play(i, false) }
             }
         }
         .navigationTitle(title)
@@ -104,7 +106,7 @@ struct WatchTracks: View {
     }
 }
 
-/// Music stored on the watch, for headphones and speakers paired with it.
+/// Music of the server or stored on the watch, for headphones and speakers paired with it.
 struct WatchPlayer: View {
     @Environment(WatchModel.self) private var model
     var body: some View {
@@ -116,18 +118,31 @@ struct WatchPlayer: View {
             }
             .lineLimit(1)
             if let error = audio.error { Text(error).font(.caption2).foregroundStyle(.orange).lineLimit(3).onTapGesture { audio.clearError() } }
-            WatchClock(clock: audio.clock)
-            WatchTransport(isPlaying: audio.isPlaying, previous: audio.previous, toggle: audio.toggle, next: audio.next)
+            if audio.needsOutput {
+                Button("Play on Speaker", systemImage: "speaker.wave.2.fill") {
+                    audio.usesSpeaker = true
+                    audio.play()
+                }
+                .font(.footnote).buttonStyle(.bordered).tint(Theme.accent)
+            } else if let track = audio.current, audio.isLoading, let part = model.arriving[track.id] {
+                ProgressView(value: min(1, part)) { Text("Loading").font(.caption2).foregroundStyle(.secondary) }.tint(.secondary)
+            } else { WatchClock(clock: audio.clock) }
+            WatchTransport(isPlaying: audio.isPlaying, isLoading: audio.isLoading, previous: audio.previous, toggle: audio.toggle, next: audio.next)
             HStack {
                 Button("Shuffle", systemImage: "shuffle") { audio.toggleShuffle() }.foregroundStyle(audio.queue.isShuffled ? Theme.accent : .secondary)
+                    .symbolEffect(.bounce, value: audio.queue.isShuffled).animation(Theme.quick, value: audio.queue.isShuffled)
                 Spacer()
                 VolumeControl().frame(width: 34, height: 34)
                 Spacer()
                 Button("Repeat", systemImage: audio.queue.repeatMode == .one ? "repeat.1" : "repeat") { audio.cycleRepeat() }.foregroundStyle(audio.queue.repeatMode == .off ? .secondary : Theme.accent)
+                    .contentTransition(.symbolEffect(.replace)).animation(Theme.quick, value: audio.queue.repeatMode)
             }
-            .labelStyle(.iconOnly).buttonStyle(.plain)
+            .buttonStyle(.icon(34, 34))
         }
         .padding(.horizontal, 8).navigationTitle("Now Playing")
+        .background {
+            if model.client != nil, let cover = audio.current?.cover { Artwork(Art.artwork(cover), side: 200).blur(radius: 24).opacity(0.4).ignoresSafeArea() }
+        }
     }
 }
 private struct WatchClock: View {
@@ -141,14 +156,20 @@ private struct WatchClock: View {
 }
 private struct WatchTransport: View {
     let isPlaying: Bool
+    var isLoading = false
     let previous: () -> Void, toggle: () -> Void, next: () -> Void
+    @State private var backs = 0
+    @State private var skips = 0
     var body: some View {
         HStack {
-            Button("Previous", systemImage: "backward.fill", action: previous).frame(maxWidth: .infinity)
-            Button(isPlaying ? "Pause" : "Play", systemImage: isPlaying ? "pause.fill" : "play.fill", action: toggle).font(.title).frame(maxWidth: .infinity)
-            Button("Next", systemImage: "forward.fill", action: next).frame(maxWidth: .infinity)
+            Button("Previous", systemImage: "backward.fill") { previous(); backs += 1 }.symbolEffect(.bounce, value: backs).frame(maxWidth: .infinity)
+            Button(isPlaying ? "Pause" : "Play", systemImage: isPlaying ? "pause.fill" : "play.fill", action: toggle).font(.title)
+                .contentTransition(.symbolEffect(.replace)).animation(Theme.quick, value: isPlaying).opacity(isLoading && isPlaying ? 0.25 : 1)
+                .overlay { if isLoading, isPlaying { ProgressView().allowsHitTesting(false) } }.frame(maxWidth: .infinity)
+            Button("Next", systemImage: "forward.fill") { next(); skips += 1 }.symbolEffect(.bounce, value: skips).frame(maxWidth: .infinity)
         }
-        .labelStyle(.iconOnly).buttonStyle(.plain).font(.title3).frame(minHeight: 44)
+        .buttonStyle(.icon(44, 44)).font(.title3)
+        .sensoryFeedback(.impact, trigger: isPlaying).sensoryFeedback(.impact, trigger: backs + skips)
     }
 }
 /// System volume of the watch, turned with the Digital Crown.
@@ -200,15 +221,36 @@ struct RemoteView: View {
 struct WatchPhotos: View {
     @Environment(WatchModel.self) private var model
     var body: some View {
+        if model.client != nil {
+            List {
+                NavigationLink { WatchPhotoGrid(title: "All Photos", filter: .all) } label: { Label("All Photos", systemImage: "photo.on.rectangle") }
+                NavigationLink { WatchPhotoGrid(title: "Favorites", filter: .favorites) } label: { Label("Favorites", systemImage: "heart") }
+                NavigationLink { WatchPhotoGrid(title: "Videos", filter: PhotoFilter(video: true)) } label: { Label("Videos", systemImage: "video") }
+                NavigationLink {
+                    WatchResource(.photoAlbums) { albums in
+                        List(albums) { album in
+                            NavigationLink { WatchPhotoGrid(title: album.name, filter: PhotoFilter(album: album.id)) } label: {
+                                WatchRow(art: Art.thumb(album.cover), title: album.name, subtitle: Formatting.count(album.count, "photo"), symbol: "rectangle.stack")
+                            }
+                        }
+                        .overlay { if albums.isEmpty { ContentUnavailableView("No Albums", systemImage: "rectangle.stack") } }
+                    }
+                    .navigationTitle("Albums")
+                } label: { Label("Albums", systemImage: "rectangle.stack") }
+                if !model.photos.isEmpty { NavigationLink { saved.navigationTitle("On This Watch") } label: { Label("On This Watch", systemImage: "applewatch") } }
+            }
+            .navigationTitle("Photos")
+        } else { saved.navigationTitle("Photos") }
+    }
+    private var saved: some View {
         ScrollView {
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 3), GridItem(.flexible(), spacing: 3)], spacing: 3) {
                 ForEach(model.photos) { p in
-                    NavigationLink { PhotoPager(first: p.id) } label: { Artwork(p.fileName, side: 90, symbol: "photo").aspectRatio(1, contentMode: .fill).artworkShape(6) }.buttonStyle(.plain).accessibilityLabel("Photo")
+                    NavigationLink { PhotoPager(first: p.id) } label: { Artwork(p.fileName, side: 90, symbol: "photo").aspectRatio(1, contentMode: .fill).artworkShape(6).contentShape(.rect) }.buttonStyle(.touch).accessibilityLabel("Photo")
                 }
             }
         }
-        .overlay { if model.photos.isEmpty { ContentUnavailableView("No Photos", systemImage: "photo", description: Text("Send favorites from your iPhone.")) } }
-        .navigationTitle("Photos")
+        .overlay { if model.photos.isEmpty { ContentUnavailableView("No Photos", systemImage: "photo", description: Text("Open the app on your iPhone once to see everything here.")) } }
     }
 }
 /// Turn the crown to change photo.

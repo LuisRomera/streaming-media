@@ -292,7 +292,7 @@ struct EpisodeRow: View {
             .multilineTextAlignment(.leading).contentShape(.rect)
         }
         #if !os(tvOS)
-        .buttonStyle(.plain)
+        .buttonStyle(.touch)
         #endif
         .disabled(file == nil || (app.isOffline && download?.state != .finished))
         .contextMenu {

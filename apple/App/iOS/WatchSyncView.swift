@@ -70,10 +70,10 @@ struct WatchSyncView: View {
                     .onDelete { at in let list = watch.synced; watch.remove(at.map { list[$0].id }) }
                 }
             }
-            if watch.items.isEmpty { ContentUnavailableView("Nothing Synced", systemImage: "applewatch", description: Text("Use “Send to Apple Watch” in the menu of songs, albums, playlists and photos.")).plainRow() }
+            if watch.items.isEmpty { ContentUnavailableView("Nothing Synced", systemImage: "applewatch", description: Text("Only needed to have something without a connection: use “Send to Apple Watch” in the menu of songs, albums, playlists and photos.")).plainRow() }
             Section {
-                Toggle("Download Directly over Wi-Fi", isOn: $watch.allowsDirect)
-            } footer: { Text("Your watch may fetch songs from the server by itself. It receives the address and your session, which it keeps in its Keychain. If that fails, the iPhone sends them.") }
+                Toggle("Use the Server from the Watch", isOn: $watch.allowsDirect)
+            } footer: { Text("Shows all your music, videos and photos on the watch, without sending them. It receives the address and your session, which it keeps in its Keychain.") }
         }
         .navigationTitle("Watch Sync")
     }

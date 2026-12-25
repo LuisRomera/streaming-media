@@ -81,17 +81,34 @@ public struct Scrubber: View {
     }
 }
 
-/// Feedback of tapping a cover.
+/// Shrinks under the finger and springs back. Without motion it only fades.
+private struct Press: ViewModifier {
+    let isPressed: Bool
+    let scale: CGFloat
+    let opacity: Double
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    func body(content: Content) -> some View {
+        content.scaleEffect(isPressed && !reduceMotion ? scale : 1).opacity(isPressed ? opacity : 1)
+            // Down at once, so that a quick tap is seen too.
+            .animation(isPressed ? .easeOut(duration: 0.08) : .spring(response: 0.34, dampingFraction: 0.55), value: isPressed)
+    }
+}
+
+/// Feedback of tapping a cover, a row or a text.
 public struct PressableStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
     public init() {}
     public func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .scaleEffect(configuration.isPressed ? 0.96 : 1)
-            .opacity(configuration.isPressed ? 0.85 : 1)
-            .animation(Theme.quick, value: configuration.isPressed)
+        configuration.label.opacity(isEnabled ? 1 : 0.5).modifier(Press(isPressed: configuration.isPressed, scale: 0.95, opacity: 0.75))
     }
 }
 public extension ButtonStyle where Self == PressableStyle { static var pressable: PressableStyle { .init() } }
+#if os(tvOS)
+/// The system shows there which one has the focus.
+public extension PrimitiveButtonStyle where Self == PlainButtonStyle { static var touch: PlainButtonStyle { .init() } }
+#else
+public extension ButtonStyle where Self == PressableStyle { static var touch: PressableStyle { .init() } }
+#endif
 
 /// Wide "Play" and "Shuffle" buttons.
 public struct PillStyle: ButtonStyle {
@@ -116,9 +133,9 @@ public struct PillStyle: ButtonStyle {
             .foregroundStyle(prominent ? AnyShapeStyle(Theme.background) : AnyShapeStyle(.primary))
             .background(prominent ? AnyShapeStyle(.primary) : AnyShapeStyle(.primary.opacity(0.12)), in: .capsule)
             #endif
-            .scaleEffect(configuration.isPressed ? 0.97 : focused ? 1.06 : 1)
+            .scaleEffect(focused ? 1.06 : 1)
             .opacity(enabled ? 1 : 0.45)
-            .animation(Theme.quick, value: configuration.isPressed)
+            .modifier(Press(isPressed: configuration.isPressed, scale: 0.94, opacity: 0.85))
             .animation(Theme.quick, value: focused)
     }
 }
@@ -211,7 +228,7 @@ public struct IconButtonStyle: ButtonStyle {
     public func makeBody(configuration: Configuration) -> some View {
         configuration.label.labelStyle(.iconOnly)
             .frame(minWidth: width, minHeight: height).contentShape(.rect)
-            .opacity(configuration.isPressed ? 0.5 : isEnabled ? 1 : 0.4)
+            .opacity(isEnabled ? 1 : 0.4).modifier(Press(isPressed: configuration.isPressed, scale: 0.8, opacity: 0.6))
     }
 }
 public extension ButtonStyle where Self == IconButtonStyle {
@@ -225,6 +242,6 @@ public struct IconRowStyle: ButtonStyle {
     public init() {}
     public func makeBody(configuration: Configuration) -> some View {
         configuration.label.labelStyle(.iconOnly).frame(maxWidth: .infinity, minHeight: 36).contentShape(.rect)
-            .opacity(configuration.isPressed ? 0.5 : 1)
+            .modifier(Press(isPressed: configuration.isPressed, scale: 0.85, opacity: 0.6))
     }
 }

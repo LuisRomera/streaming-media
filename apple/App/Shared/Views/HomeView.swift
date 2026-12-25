@@ -67,7 +67,7 @@ struct HomeView: View {
                 ForEach(items) { t in
                     NavigationLink(value: Route.title(t.id)) { PosterCard(card: t) }.cardButton().frame(width: Theme.tile * 0.86)
                 }
-            } more: { NavigationLink(value: all) { ShelfLink(name) }.buttonStyle(.plain) }
+            } more: { NavigationLink(value: all) { ShelfLink(name) }.buttonStyle(.touch) }
         }
     }
 }
