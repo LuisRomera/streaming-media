@@ -30,9 +30,18 @@ public struct Photo: Codable, Sendable, Hashable, Identifiable {
         self.favorite = favorite
         self.rotation = rotation
     }
+    /// Identifies the picture: another one when the file was replaced. The tiny preview is made from it.
+    public var version: String? { keptVersion ?? placeholder.map(Self.fingerprint) }
+    private var keptVersion: String?
+    /// FNV-1a. The one of Swift changes each time the app opens.
+    private static func fingerprint(_ text: String) -> String {
+        String(text.utf8.reduce(0xcbf2_9ce4_8422_2325 as UInt64) { ($0 ^ UInt64($1)) &* 0x100_0000_01b3 }, radix: 36)
+    }
+
     /// The same photo with another rotation. The tiny preview is dropped: it has the old one.
     public func turned(to degrees: Int) -> Photo {
         var p = self
+        p.keptVersion = version
         if (degrees - (rotation ?? 0)) % 180 != 0 { (p.width, p.height) = (height, width) }
         p.rotation = degrees
         p.placeholder = nil

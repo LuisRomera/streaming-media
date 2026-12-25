@@ -6,7 +6,7 @@ import SwiftUI
 struct PhotoBackupView: View {
     @Environment(AppModel.self) private var app
     @State private var libraries = Loader<[Library]>()
-    @State private var subfolder = ""
+    @State private var isChoosing = false
     @State private var asksToForget = false
     @Environment(\.openURL) private var openURL
 
@@ -17,26 +17,32 @@ struct PhotoBackupView: View {
         List {
             Section {
                 Toggle("Back Up Photos", isOn: Binding { backup.settings.isOn } set: { turn($0) })
-                    .disabled(!backup.settings.isOn && folders.isEmpty)
             } footer: {
-                if libraries.value != nil, folders.isEmpty { Text("Add a photo library to the server first, in Libraries.") } else {
-                    Text("Copies the photos and videos of this \(UIDevice.current.model) to your server. Deleting them here doesn't delete them there, or the other way around.")
-                }
+                Text("Copies the photos and videos of this \(UIDevice.current.model) to your server. Deleting them here doesn't delete them there, or the other way around.")
             }
             if backup.settings.isOn {
                 if !backup.hasAccess || backup.access == .limited { access(backup) }
                 if backup.hasAccess { status(backup) }
                 Section {
-                    Picker("Save In", selection: $backup.settings.folder) {
-                        if backup.settings.folder == nil { Text("Choose").tag(String?.none) }
-                        ForEach(options(backup), id: \.self) { Text($0).tag(Optional($0)) }
+                    Button { isChoosing = true } label: {
+                        LabeledContent {
+                            Text(backup.settings.path ?? "Choose").lineLimit(1).truncationMode(.head)
+                            Image(systemName: "folder")
+                        } label: { Text("Folder").foregroundStyle(Color.primary) }
                     }
-                    LabeledContent("Folder") {
-                        TextField("Folder", text: $subfolder).multilineTextAlignment(.trailing).autocorrectionDisabled().submitLabel(.done).onSubmit(commit)
-                    }
+                    Toggle("Year and Month Folders", isOn: $backup.settings.byMonth)
+                } header: { Text("Save In") } footer: { Text(place(backup)) }
+                Section {
+                    Toggle("Replace Existing Photos", isOn: $backup.settings.replaces)
+                } footer: {
+                    Text(backup.settings.replaces
+                        ? "A photo in that folder with the same name is replaced, even if another device put it there. Photos you edit here are sent again. Two different photos of this \(UIDevice.current.model) with the same name are both kept."
+                        : "Nothing is replaced: if the name is in use, the new photo gets a number. Later edits aren't sent.")
+                }
+                Section {
                     Toggle("Include Videos", isOn: $backup.settings.videos)
                     Toggle("Wi-Fi Only", isOn: $backup.settings.wifiOnly)
-                } footer: { Text("Sorted in folders by year and month. If you change the place, photos already copied stay where they are.") }
+                }
                 if !backup.failures.isEmpty {
                     Section("Could Not Be Copied") {
                         ForEach(backup.failures.prefix(50)) { f in
@@ -51,16 +57,25 @@ struct PhotoBackupView: View {
         }
         .navigationTitle("Photo Backup")
         .task(id: app.revision) { await libraries.load(.libraries, app) }
-        .onAppear { subfolder = backup.settings.subfolder }
-        .onDisappear(perform: commit)
+        .sheet(isPresented: $isChoosing) {
+            FolderPicker(title: "Photo Backup", action: "Save") { folder in
+                var s = backup.settings
+                (s.folder, s.subfolder) = (folder, "")
+                backup.settings = s
+            }
+        }
         .confirmationDialog("Check all photos again?", isPresented: $asksToForget, titleVisibility: .visible) {
             Button("Check Again") { backup.forget() }
         } message: { Text("Photos you deleted from the server on purpose will be copied again.") }
     }
 
-    private func options(_ backup: PhotoBackupModel) -> [String] {
-        // The chosen one stays visible while the list loads or if it was removed.
-        folders + (backup.settings.folder.map { folders.contains($0) ? [] : [$0] } ?? [])
+    private func place(_ backup: PhotoBackupModel) -> String {
+        guard let path = backup.settings.path else { return "Choose the folder of the server for your photos." }
+        var text = backup.settings.byMonth ? "Photos go to folders like \(path.split(separator: "/").last ?? "")/2026/12." : "All photos go to the same folder."
+        if libraries.value != nil, !folders.contains(where: { path == $0 || path.hasPrefix($0 + "/") }) {
+            text += " This folder isn't in a photo library, so they won't appear in Photos."
+        }
+        return text + " Photos already copied stay where they are."
     }
     private func turn(_ on: Bool) {
         var s = app.backup.settings
@@ -69,11 +84,6 @@ struct PhotoBackupView: View {
         app.backup.settings = s
         if on, app.backup.access == .notDetermined { Task { await app.backup.requestAccess() } }
     }
-    private func commit() {
-        let name = subfolder.trimmingCharacters(in: .whitespaces)
-        if name != app.backup.settings.subfolder { app.backup.settings.subfolder = name }
-    }
-
     @ViewBuilder private func access(_ backup: PhotoBackupModel) -> some View {
         Section {
             if backup.access == .notDetermined { Button("Allow Access to Photos") { Task { await backup.requestAccess() } } } else {

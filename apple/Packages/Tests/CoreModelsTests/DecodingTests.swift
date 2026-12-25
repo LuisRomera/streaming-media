@@ -103,6 +103,9 @@ struct DecodingTests {
         #expect(try ServerJSON.decode([PhotoReference].self, from: ServerJSON.encode(saved)) == saved)
         let photo = Photo(id: 1, taken: nil, width: 400, height: 300, isVideo: false, rotation: 90)
         #expect([photo.turned(to: 180), photo.turned(to: 270)].map { [$0.width, $0.height, $0.rotation] } == [[300, 400, 180], [400, 300, 270]])
+        // Another picture, another version. Turning it doesn't change which picture it is.
+        let old = Photo(id: 1, taken: nil, placeholder: "a"), new = Photo(id: 1, taken: nil, placeholder: "b")
+        #expect(old.version != nil && old.version != new.version && old.turned(to: 90).turned(to: 180).version == old.version && photo.version == nil)
     }
 
     @Test func dates() throws {

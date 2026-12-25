@@ -231,18 +231,10 @@ struct FolderPicker: View {
             .navigationTitle(title).inlineTitle()
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
             .navigationDestination(for: String.self) { folder in
-                ResourceView(.files(folder)) { listing, _ in
-                    let folders = listing.entries.filter { $0.isDir && !$0.isSystem }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-                    List(folders) { f in NavigationLink(value: f.path) { Label(f.name, systemImage: "folder.fill") } }
-                        .overlay { if folders.isEmpty { ContentUnavailableView("No Subfolders", systemImage: "folder") } }
-                }
-                .navigationTitle(folder.split(separator: "/").last.map(String.init) ?? folder).inlineTitle()
-                .toolbar {
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("\(action) Here") {
-                            onPick(folder)
-                            dismiss()
-                        }
+                PickerFolder(folder: folder) {
+                    Button("\(action) Here") {
+                        onPick(folder)
+                        dismiss()
                     }
                 }
             }
@@ -250,6 +242,32 @@ struct FolderPicker: View {
         #if os(macOS)
         .frame(width: 440, height: 480)
         #endif
+    }
+}
+
+/// One level of the picker.
+private struct PickerFolder<Confirm: View>: View {
+    let folder: String
+    @ViewBuilder let confirm: Confirm
+    @Environment(AppModel.self) private var app
+    @State private var isNaming = false
+    @State private var name = ""
+    var body: some View {
+        ResourceView(.files(folder)) { listing, _ in
+            let folders = listing.entries.filter { $0.isDir && !$0.isSystem }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+            List(folders) { f in NavigationLink(value: f.path) { Label(f.name, systemImage: "folder.fill") } }
+                .overlay { if folders.isEmpty { ContentUnavailableView("No Subfolders", systemImage: "folder") } }
+        }
+        .navigationTitle(folder.split(separator: "/").last.map(String.init) ?? folder).inlineTitle()
+        .toolbar {
+            ToolbarItem { Button("New Folder", systemImage: "folder.badge.plus") { name = ""; isNaming = true } }
+            ToolbarItem(placement: .confirmationAction) { confirm }
+        }
+        .alert("New Folder", isPresented: $isNaming) {
+            TextField("Name", text: $name)
+            Button("Cancel", role: .cancel) {}
+            Button("Create") { Task { if await app.attempt(nil, { try await $0.makeFolder(in: folder, named: name) }) { app.contentsChanged() } } }
+        }
     }
 }
 #endif

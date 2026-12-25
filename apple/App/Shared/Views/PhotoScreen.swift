@@ -241,7 +241,7 @@ private struct PhotoPage: View {
                     // The thumbnail of the grid is usually ready while the large one loads.
                     Artwork(Art.thumb(photo), points: CGSize(width: 150, height: 150), symbol: "", preview: photo.placeholder)
                     LoadedImage(key: Art.thumb(photo, .large), size: size)
-                    if zoom > 1.8 { LoadedImage(key: Art.original(photo.id), size: CGSize(width: size.width * 2.5, height: size.height * 2.5), rotation: photo.rotation ?? 0) }
+                    if zoom > 1.8 { LoadedImage(key: Art.original(photo), size: CGSize(width: size.width * 2.5, height: size.height * 2.5), rotation: photo.rotation ?? 0) }
                 }
                 .frame(width: fitted.width, height: fitted.height).rotationEffect(.degrees(Double(turn))).frame(width: size.width, height: size.height)
                 .accessibilityElement().accessibilityLabel("Photo").accessibilityAddTraits(.isImage)

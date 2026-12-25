@@ -14,9 +14,26 @@ final class PhotoBackupModel: NSObject {
     struct Settings: Codable, Equatable {
         var isOn = false
         var folder: String?
+        /// Only of the place proposed at first. A folder chosen by hand is used as it is.
         var subfolder = UIDevice.current.model
         var videos = true
         var wifiOnly = true
+        var byMonth = true
+        var replaces = true
+
+        init() {}
+        /// Options added later are missing in what earlier versions saved.
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            isOn = try c.decodeIfPresent(Bool.self, forKey: .isOn) ?? isOn
+            folder = try c.decodeIfPresent(String.self, forKey: .folder)
+            subfolder = try c.decodeIfPresent(String.self, forKey: .subfolder) ?? subfolder
+            videos = try c.decodeIfPresent(Bool.self, forKey: .videos) ?? videos
+            wifiOnly = try c.decodeIfPresent(Bool.self, forKey: .wifiOnly) ?? wifiOnly
+            byMonth = try c.decodeIfPresent(Bool.self, forKey: .byMonth) ?? byMonth
+            replaces = try c.decodeIfPresent(Bool.self, forKey: .replaces) ?? replaces
+        }
+        var path: String? { folder.map { subfolder.isEmpty ? $0 : "\($0)/\(subfolder)" } }
     }
     enum State: Equatable {
         case idle, checking, sending
@@ -123,12 +140,8 @@ final class PhotoBackupModel: NSObject {
         }
         guard worker == nil else { return again = true }
         guard let client = app.client else { return }
-        let backup = PhotoBackup(
-            BackupDestination(folder: folder, subfolder: settings.subfolder), log: logFile,
-            list: { try await client.get("/fs/list", [URLQueryItem(name: "path", value: $0)], as: FileListing.self).entries },
-            upload: { [weak self] file, folder, name, date in
-                try await client.upload(file, to: folder, name: name, modified: date) { value in Task { @MainActor in self?.current?.progress = value } }
-            })
+        let destination = BackupDestination(folder: folder, subfolder: settings.subfolder, byMonth: settings.byMonth, replaces: settings.replaces)
+        let backup = PhotoBackup(destination, log: logFile, server: BackupServer(client) { [weak self] value in Task { @MainActor in self?.current?.progress = value } })
         runID += 1
         let id = runID
         worker = Task { [previous, logFile] in
@@ -170,9 +183,9 @@ final class PhotoBackupModel: NSObject {
         state = .checking
         failures = []
         try? FileManager.default.removeItem(at: PhotoLibrary.temporary)
-        let ids = await PhotoLibrary.ids(videos: settings.videos)
+        let ids = await PhotoLibrary.ids(videos: settings.videos), replaces = settings.replaces
         let log = await backup.log
-        let pending = ids.filter { !log.contains($0) }
+        let pending = ids.filter { log.needs($0.id, changed: $0.changed, replaces: replaces) }.map(\.id)
         guard !Task.isCancelled else { return }
         (total, saved) = (ids.count, ids.count - pending.count)
         var sent = 0, inARow = 0
@@ -187,7 +200,7 @@ final class PhotoBackupModel: NSObject {
             }
             current = (item.name, 0)
             do {
-                if try await backup.send(item, export: { try await PhotoLibrary.export(id) }) == .sent { sent += 1 }
+                if try await backup.send(item, export: { try await PhotoLibrary.export(id) }) != .alreadyThere { sent += 1 }
                 guard !Task.isCancelled else { return }
                 saved += 1
                 inARow = 0
@@ -262,15 +275,15 @@ nonisolated enum PhotoLibrary {
     static let temporary = FileManager.default.temporaryDirectory.appending(path: "PhotoBackup")
 
     /// Newest first.
-    @concurrent static func ids(videos: Bool) async -> [String] {
+    @concurrent static func ids(videos: Bool) async -> [(id: String, changed: Date?)] {
         let options = PHFetchOptions()
         options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
         // Not the shared albums of other people.
         options.includeAssetSourceTypes = .typeUserLibrary
         let kinds = [PHAssetMediaType.image] + (videos ? [.video] : [])
         options.predicate = NSPredicate(format: "mediaType IN %@", kinds.map(\.rawValue))
-        var ids: [String] = []
-        PHAsset.fetchAssets(with: options).enumerateObjects { asset, _, _ in ids.append(asset.localIdentifier) }
+        var ids: [(id: String, changed: Date?)] = []
+        PHAsset.fetchAssets(with: options).enumerateObjects { asset, _, _ in ids.append((asset.localIdentifier, asset.modificationDate)) }
         return ids
     }
 
@@ -289,7 +302,7 @@ nonisolated enum PhotoLibrary {
         let ext = (version.originalFilename as NSString).pathExtension
         return BackupItem(id: id, original: original.originalFilename,
                           ext: ext.isEmpty ? UTType(version.uniformTypeIdentifier)?.preferredFilenameExtension ?? "" : ext,
-                          date: asset.creationDate ?? asset.modificationDate ?? .now)
+                          date: asset.creationDate ?? asset.modificationDate ?? .now, changed: asset.modificationDate)
     }
 
     /// Downloads it first if it is only in iCloud.
