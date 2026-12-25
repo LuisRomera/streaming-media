@@ -194,7 +194,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
         }
 
         let list = CPListTemplate(title: detail.name, sections: sections)
-        try? await interfaceController?.pushTemplate(list, animated: true)
+        _ = try? await interfaceController?.pushTemplate(list, animated: true)
     }
 
     private func openNowPlaying() {

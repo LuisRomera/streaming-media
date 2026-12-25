@@ -115,9 +115,11 @@ On iPhone, iPad and Mac. Everything goes to the trash of the server for 30 days,
 
 For the Home Screen of the iPhone and iPad. Hold the Home Screen, then *Edit* › *Add Widget* › *Streaming Media*.
 
-- **Retro Player:** a player from the nineties. Its buttons work, a tap on the bar moves the song, and the large size has the playlist, where a tap plays a song.
+- **Retro Player:** a player from the nineties. Its buttons work, a tap on the bar moves the song, and the larger sizes have the playlist, where a tap plays a song.
 - **Now Playing**, also for the Lock Screen. With the app closed, both players go on with the last song where it was.
-- **Continue Watching**, also for the Lock Screen, **On This Day** and **Recently Added**.
+- **Continue Watching**, also for the Lock Screen, **On This Day**, **Rotating Photos** and **Recently Added**.
+
+With iOS 27 or later, all of them also have an extra large portrait size, which takes most of a page of the iPhone.
 
 The app leaves what they show in an App Group, `group.` and the bundle identifier, without the session of the server. So they change when the app is opened or plays music, and signing out empties them. The memories of the next seven days are left in advance. The bars of the Retro Player are drawn at random: iOS doesn't let widgets listen to the sound or move all the time, so they change every few seconds.
 

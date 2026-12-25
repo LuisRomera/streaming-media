@@ -217,6 +217,7 @@ struct RetroPlayerView: View {
                 }
             }
             .contentShape(.rect)
+            #if !os(tvOS)
             .gesture(
                 DragGesture(minimumDistance: 0)
                     .onChanged { value in
@@ -231,6 +232,7 @@ struct RetroPlayerView: View {
                         app.audio.seek(to: duration * f)
                     }
             )
+            #endif
         }
         .frame(height: 16)
         .accessibilityLabel("Seek")
