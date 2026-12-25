@@ -6,6 +6,7 @@ use crate::{
     scanner,
     state::AppState,
 };
+use chrono::{TimeDelta, Utc};
 use serde_json::Value;
 use std::{
     ffi::OsStr,
@@ -13,40 +14,48 @@ use std::{
     path::{Path, PathBuf},
     sync::atomic::AtomicBool,
 };
-use uuid::Uuid;
+use uuid::{fmt::Hyphenated, Uuid};
 
-pub const DAYS: i32 = 30;
+pub const DAYS: i64 = 30;
 
 /// What the user has done with each file, by its path below `$1`.
-const KEPT: &str = "SELECT COALESCE(jsonb_agg(jsonb_build_object(
+const KEPT: &str = "SELECT json_group_array(json_object(
         'path', substr(f.path, length($1) + 1), 'library', f.library_id, 'rotation', f.rotation, 'added_at', f.added_at,
         'favorite', p.favorite, 'corrected_at', p.corrected_at,
-        'albums', (SELECT jsonb_agg(jsonb_build_object('id', album_id, 'at', added_at)) FROM photo_album_items WHERE file_id = f.id),
-        'playlists', (SELECT jsonb_agg(jsonb_build_object('id', playlist_id, 'position', position)) FROM playlist_items WHERE file_id = f.id),
-        'plays', (SELECT jsonb_agg(played_at) FROM plays WHERE file_id = f.id),
-        'progress', (SELECT jsonb_build_object('position', position_ms, 'watched', watched, 'at', updated_at)
-            FROM playback_progress WHERE file_id = f.id),
+        'albums', json((SELECT json_group_array(json_object('id', album_id, 'at', added_at)) FROM photo_album_items WHERE file_id = f.id)),
+        'playlists', json((SELECT json_group_array(json_object('id', playlist_id, 'position', position)) FROM playlist_items WHERE file_id = f.id)),
+        'plays', json((SELECT json_group_array(played_at) FROM plays WHERE file_id = f.id)),
+        'progress', json((SELECT json_object('position', position_ms, 'watched', watched, 'at', updated_at)
+            FROM playback_progress WHERE file_id = f.id)),
         'watchlist_at', (SELECT max(t.watchlist_at) FROM title_files x JOIN titles t ON t.id = x.title_id WHERE x.file_id = f.id)
-     )), '[]') FROM files f LEFT JOIN photos p ON p.file_id = f.id WHERE f.path = $1 OR f.path LIKE $2";
+     )) FROM files f LEFT JOIN photos p ON p.file_id = f.id WHERE f.path = $1 OR f.path >= $1 || '/' AND f.path < $1 || '0'";
 
-/// Puts it back on the files that were indexed again below `$2`.
+/// The files that were indexed again below `$2`, with what was kept of each.
+const K: &str = "WITH k AS MATERIALIZED (SELECT f.id, x.value ->> 'rotation' AS rotation, x.value ->> 'added_at' AS added_at,
+        x.value ->> 'favorite' AS favorite, x.value ->> 'corrected_at' AS corrected_at, x.value ->> 'albums' AS albums,
+        x.value ->> 'playlists' AS playlists, x.value ->> 'plays' AS plays, x.value ->> 'progress' AS progress,
+        x.value ->> 'watchlist_at' AS watchlist_at
+    FROM trash t JOIN json_each(t.kept) x
+    JOIN files f ON f.path = $2 || (x.value ->> 'path') AND f.library_id = x.value ->> 'library' WHERE t.id = $1)";
+
+/// Puts it back on them.
 const RESTORE: [&str; 7] = [
-    "UPDATE files f SET added_at = k.added_at FROM k WHERE f.id = k.id",
-    "UPDATE photos p SET favorite = k.favorite, corrected_at = COALESCE(k.corrected_at, p.corrected_at)
+    "UPDATE files AS f SET added_at = k.added_at FROM k WHERE f.id = k.id",
+    "UPDATE photos AS p SET favorite = k.favorite, corrected_at = COALESCE(k.corrected_at, p.corrected_at)
      FROM k WHERE p.file_id = k.id AND k.favorite IS NOT NULL",
     "INSERT INTO photo_album_items (album_id, file_id, added_at)
-     SELECT a.id, p.file_id, x.at FROM k CROSS JOIN jsonb_to_recordset(k.albums) AS x(id bigint, at timestamptz)
-     JOIN photo_albums a ON a.id = x.id JOIN photos p ON p.file_id = k.id ON CONFLICT DO NOTHING",
+     SELECT a.id, p.file_id, x.value ->> 'at' FROM k JOIN json_each(k.albums) x
+     JOIN photo_albums a ON a.id = x.value ->> 'id' JOIN photos p ON p.file_id = k.id WHERE true ON CONFLICT DO NOTHING",
     "INSERT INTO playlist_items (playlist_id, file_id, position)
-     SELECT l.id, t.file_id, x.position FROM k CROSS JOIN jsonb_to_recordset(k.playlists) AS x(id bigint, position int)
-     JOIN playlists l ON l.id = x.id JOIN tracks t ON t.file_id = k.id",
+     SELECT l.id, t.file_id, x.value ->> 'position' FROM k JOIN json_each(k.playlists) x
+     JOIN playlists l ON l.id = x.value ->> 'id' JOIN tracks t ON t.file_id = k.id",
     "INSERT INTO plays (file_id, played_at)
-     SELECT t.file_id, x.at::timestamptz FROM k CROSS JOIN jsonb_array_elements_text(k.plays) AS x(at)
-     JOIN tracks t ON t.file_id = k.id ON CONFLICT DO NOTHING",
+     SELECT t.file_id, x.value FROM k JOIN json_each(k.plays) x
+     JOIN tracks t ON t.file_id = k.id WHERE true ON CONFLICT DO NOTHING",
     "INSERT INTO playback_progress (file_id, position_ms, watched, updated_at)
-     SELECT k.id, (k.progress->>'position')::bigint, (k.progress->>'watched')::boolean, (k.progress->>'at')::timestamptz
+     SELECT k.id, k.progress ->> 'position', k.progress ->> 'watched', k.progress ->> 'at'
      FROM k WHERE k.progress IS NOT NULL ON CONFLICT DO NOTHING",
-    "UPDATE titles t SET watchlist_at = COALESCE(t.watchlist_at, k.watchlist_at)
+    "UPDATE titles AS t SET watchlist_at = COALESCE(t.watchlist_at, k.watchlist_at)
      FROM k JOIN title_files x ON x.file_id = k.id WHERE t.id = x.title_id AND k.watchlist_at IS NOT NULL",
 ];
 
@@ -122,14 +131,13 @@ pub async fn discard(app: &AppState, path: &Path) -> io::Result<()> {
         // Read before the file goes away: the watcher removes it from the index at once.
         let kept: Value = sqlx::query_scalar(KEPT)
             .bind(&text)
-            .bind(format!("{}/%", db::like_escape(&text)))
             .fetch_one(&app.db)
             .await?;
         // Written first, so that nothing can end up in the folder without being known.
         sqlx::query(
             "INSERT INTO trash (id, path, stored, is_dir, size, files, kept) VALUES ($1,$2,$3,$4,$5,$6,$7)",
         )
-        .bind(id)
+        .bind(id.hyphenated())
         .bind(&text)
         .bind(stored.to_str())
         .bind(is_dir)
@@ -158,7 +166,7 @@ pub async fn discard(app: &AppState, path: &Path) -> io::Result<()> {
     if let Err(e) = moved {
         let _ = fs::remove_dir(&own);
         let _ = sqlx::query("DELETE FROM trash WHERE id = $1")
-            .bind(id)
+            .bind(id.hyphenated())
             .execute(&app.db)
             .await;
         if is_dir {
@@ -202,7 +210,7 @@ fn free_name(path: &Path) -> PathBuf {
 pub async fn restore(app: &AppState, id: Uuid) -> ApiResult<(Uuid, PathBuf)> {
     let (path, raw): (String, String) =
         sqlx::query_as("SELECT path, stored FROM trash WHERE id = $1")
-            .bind(id)
+            .bind(id.hyphenated())
             .fetch_one(&app.db)
             .await?;
     let state = app.clone();
@@ -243,14 +251,10 @@ pub async fn reindex(app: &AppState, restored: Vec<(Uuid, PathBuf)>) -> ApiResul
     scanner::refresh_paths(app, restored.iter().map(|r| r.1.clone()).collect()).await?;
     for (id, path) in restored {
         let base = path.to_string_lossy();
-        const K: &str = "WITH k AS (SELECT f.id, x.* FROM trash t
-            CROSS JOIN jsonb_to_recordset(t.kept) AS x(path text, library bigint, rotation smallint, added_at timestamptz,
-                favorite boolean, corrected_at timestamp, albums jsonb, playlists jsonb, plays jsonb, progress jsonb, watchlist_at timestamptz)
-            JOIN files f ON f.path = $2 || x.path AND f.library_id = x.library WHERE t.id = $1)";
         let turned: Vec<(i64, i16)> = sqlx::query_as(&format!(
             "{K} SELECT id, rotation FROM k WHERE rotation <> 0"
         ))
-        .bind(id)
+        .bind(id.hyphenated())
         .bind(&*base)
         .fetch_all(&app.db)
         .await?;
@@ -260,13 +264,13 @@ pub async fn reindex(app: &AppState, restored: Vec<(Uuid, PathBuf)>) -> ApiResul
         let mut tx = app.db.begin().await?;
         for sql in RESTORE {
             sqlx::query(&format!("{K} {sql}"))
-                .bind(id)
+                .bind(id.hyphenated())
                 .bind(&*base)
                 .execute(&mut *tx)
                 .await?;
         }
         sqlx::query("DELETE FROM trash WHERE id = $1")
-            .bind(id)
+            .bind(id.hyphenated())
             .execute(&mut *tx)
             .await?;
         tx.commit().await?;
@@ -280,7 +284,7 @@ pub async fn reindex(app: &AppState, restored: Vec<(Uuid, PathBuf)>) -> ApiResul
 /// Deletes one item for good.
 pub async fn erase(app: &AppState, id: Uuid) -> ApiResult<()> {
     let raw: String = sqlx::query_scalar("SELECT stored FROM trash WHERE id = $1")
-        .bind(id)
+        .bind(id.hyphenated())
         .fetch_one(&app.db)
         .await?;
     let state = app.clone();
@@ -296,7 +300,7 @@ pub async fn erase(app: &AppState, id: Uuid) -> ApiResult<()> {
     })
     .await??;
     sqlx::query("DELETE FROM trash WHERE id = $1")
-        .bind(id)
+        .bind(id.hyphenated())
         .execute(&app.db)
         .await?;
     Ok(())
@@ -304,14 +308,12 @@ pub async fn erase(app: &AppState, id: Uuid) -> ApiResult<()> {
 
 /// Deletes for good what has been in the trash for too long.
 pub async fn purge(app: &AppState) -> sqlx::Result<()> {
-    let old: Vec<Uuid> = sqlx::query_scalar(
-        "SELECT id FROM trash WHERE deleted_at < now() - make_interval(days => $1)",
-    )
-    .bind(DAYS)
-    .fetch_all(&app.db)
-    .await?;
+    let old: Vec<Hyphenated> = sqlx::query_scalar("SELECT id FROM trash WHERE deleted_at < $1")
+        .bind(db::utc(Utc::now() - TimeDelta::days(DAYS)))
+        .fetch_all(&app.db)
+        .await?;
     for id in old {
-        if let Err(e) = erase(app, id).await {
+        if let Err(e) = erase(app, id.into_uuid()).await {
             tracing::warn!("emptying the trash: {}", e.message());
         }
     }

@@ -2,11 +2,12 @@
 //!
 //! Whoever has the link only reaches the pictures of that album: thumbnails, which carry no
 //! metadata, and the video files.
-use super::{as_json, ok, photos, JsonResult};
+use super::{ok, photos, JsonResult};
 use crate::{
+    db,
     error::{ApiResult, AppError},
     media_processing::images::Size,
-    scanner,
+    now, scanner,
     state::AppState,
     streaming,
 };
@@ -15,6 +16,7 @@ use axum::{
     response::Response,
     Json,
 };
+use chrono::{DateTime, TimeDelta, Utc};
 use rand::RngCore;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -25,10 +27,12 @@ const CACHE: &str = "private, max-age=3600";
 const SHARE: &str = "SELECT id, token, album_id, created_at, expires_at FROM shares";
 
 pub async fn list(State(app): State<AppState>, Path(album): Path<i64>) -> JsonResult {
-    let rows: Vec<Value> = sqlx::query_scalar(&as_json(&format!(
-        "{SHARE} WHERE album_id = $1 AND expires_at > now() ORDER BY expires_at DESC, id DESC"
-    )))
+    let rows: Vec<Value> = sqlx::query(&format!(
+        "{SHARE} WHERE album_id = $1 AND expires_at > {} ORDER BY expires_at DESC, id DESC",
+        now!()
+    ))
     .bind(album)
+    .try_map(db::object)
     .fetch_all(&app.db)
     .await?;
     Ok(Json(json!(rows)))
@@ -55,22 +59,22 @@ pub async fn create(
     if !exists {
         return Err(AppError::NotFound);
     }
-    sqlx::query("DELETE FROM shares WHERE expires_at <= now()")
+    sqlx::query(concat!("DELETE FROM shares WHERE expires_at <= ", now!()))
         .execute(&app.db)
         .await?;
     let mut raw = [0u8; 24];
     rand::rngs::OsRng.fill_bytes(&mut raw);
     let id: i64 = sqlx::query_scalar(
-        "INSERT INTO shares (token, album_id, expires_at)
-         VALUES ($1, $2, now() + make_interval(days => $3)) RETURNING id",
+        "INSERT INTO shares (token, album_id, expires_at) VALUES ($1, $2, $3) RETURNING id",
     )
     .bind(hex::encode(raw))
     .bind(album)
-    .bind(b.days)
+    .bind(db::utc(Utc::now() + TimeDelta::days(b.days.into())))
     .fetch_one(&app.db)
     .await?;
-    let row: Value = sqlx::query_scalar(&as_json(&format!("{SHARE} WHERE id = $1")))
+    let row: Value = sqlx::query(&format!("{SHARE} WHERE id = $1"))
         .bind(id)
+        .try_map(db::object)
         .fetch_one(&app.db)
         .await?;
     Ok(Json(row))
@@ -87,21 +91,27 @@ pub async fn remove(State(app): State<AppState>, Path(id): Path<i64>) -> JsonRes
 // Without an account ---------------------------------------------------------
 
 pub async fn open(State(app): State<AppState>, Path(token): Path<String>) -> JsonResult {
-    let (album, name, expires): (i64, String, chrono::DateTime<chrono::Utc>) = sqlx::query_as(
+    let (album, name, expires): (i64, String, DateTime<Utc>) = sqlx::query_as(concat!(
         "SELECT a.id, a.name, s.expires_at FROM shares s JOIN photo_albums a ON a.id = s.album_id
-         WHERE s.token = $1 AND s.expires_at > now()",
-    )
+         WHERE s.token = $1 AND s.expires_at > ",
+        now!()
+    ))
     .bind(&token)
     .fetch_one(&app.db)
     .await?;
-    let items: Vec<Value> = sqlx::query_scalar(&format!(
-        "SELECT to_jsonb(x) - 'f' - 'l' FROM (SELECT {} JOIN photo_album_items i ON i.file_id = p.file_id
-         WHERE i.album_id = $1 ORDER BY p.sort_at DESC, p.file_id DESC LIMIT 20000) x",
+    let mut items: Vec<Value> = sqlx::query(&format!(
+        "SELECT {} JOIN photo_album_items i ON i.file_id = p.file_id
+         WHERE i.album_id = $1 ORDER BY p.sort_at DESC, p.file_id DESC LIMIT 20000",
         photos::ITEM
     ))
     .bind(album)
+    .try_map(db::object)
     .fetch_all(&app.db)
     .await?;
+    for item in items.iter_mut().filter_map(Value::as_object_mut) {
+        item.remove("f");
+        item.remove("l");
+    }
     Ok(Json(
         json!({ "name": name, "expires_at": expires, "items": items }),
     ))
@@ -109,10 +119,12 @@ pub async fn open(State(app): State<AppState>, Path(token): Path<String>) -> Jso
 
 /// Only files that are in the album right now.
 async fn check(app: &AppState, token: &str, file: i64) -> ApiResult<()> {
-    let allowed: bool = sqlx::query_scalar(
+    let allowed: bool = sqlx::query_scalar(concat!(
         "SELECT EXISTS (SELECT 1 FROM shares s JOIN photo_album_items i ON i.album_id = s.album_id
-         WHERE s.token = $1 AND s.expires_at > now() AND i.file_id = $2)",
-    )
+         WHERE s.token = $1 AND s.expires_at > ",
+        now!(),
+        " AND i.file_id = $2)"
+    ))
     .bind(token)
     .bind(file)
     .fetch_one(&app.db)

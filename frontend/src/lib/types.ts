@@ -258,6 +258,8 @@ export interface Radio {
   name: string;
   url: string;
   genre: string | null;
+  /** Picture in the server. Without one, a sign with the name is drawn. */
+  image: string | null;
 }
 
 export interface Playlist {

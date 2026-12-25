@@ -1,12 +1,14 @@
 //! Deleted files: list, recover and delete for good.
-use super::{as_json, JsonResult};
+use super::JsonResult;
 use crate::{
+    db,
     error::{ApiResult, AppError},
     scanner,
     state::AppState,
     trash::{self, DAYS},
 };
 use axum::{extract::State, Json};
+use chrono::{DateTime, TimeDelta, Utc};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
@@ -17,12 +19,10 @@ use std::{
 use uuid::Uuid;
 
 pub async fn list(State(app): State<AppState>) -> JsonResult {
-    let items: Vec<Value> = sqlx::query_scalar(&as_json(
-        "SELECT id, path, regexp_replace(path, '^.*/', '') AS name, regexp_replace(path, '/[^/]*$', '') AS dir,
-            is_dir, size, files, deleted_at, deleted_at + make_interval(days => $1) AS expires_at, stored
-         FROM trash ORDER BY deleted_at DESC, path LIMIT 5000",
-    ))
-    .bind(DAYS)
+    let items: Vec<Value> = sqlx::query(
+        "SELECT id, path, is_dir, size, files, deleted_at, stored FROM trash ORDER BY deleted_at DESC, path LIMIT 5000",
+    )
+    .try_map(db::object)
     .fetch_all(&app.db)
     .await?;
     let items = tokio::task::spawn_blocking(move || {
@@ -32,7 +32,12 @@ pub async fn list(State(app): State<AppState>) -> JsonResult {
                 let stored = item.as_object_mut()?.remove("stored")?;
                 // Being restored right now, or on a disk that isn't there.
                 std::fs::symlink_metadata(stored.as_str()?).ok()?;
-                let name = item["name"].as_str().unwrap_or_default();
+                let deleted: DateTime<Utc> = item["deleted_at"].as_str()?.parse().ok()?;
+                item["expires_at"] = db::utc(deleted + TimeDelta::days(DAYS)).into();
+                let path = item["path"].as_str()?.to_string();
+                let (dir, name) = path.rsplit_once('/')?;
+                item["dir"] = dir.into();
+                item["name"] = name.into();
                 let kind = if item["is_dir"] == true {
                     "folder"
                 } else {
@@ -111,15 +116,15 @@ pub async fn delete_files(State(app): State<AppState>, Json(b): Json<Files>) -> 
         return Err(AppError::bad("Too many files in one request"));
     }
     let known: HashMap<i64, (String, Vec<String>)> =
-        sqlx::query_as::<_, (i64, String, Vec<String>)>(
-            "SELECT f.id, f.path, ARRAY(SELECT c.path FROM photos m JOIN files c ON c.id = m.file_id WHERE m.still_id = f.id)
-             FROM files f WHERE f.id = ANY($1)",
+        sqlx::query_as::<_, (i64, String, sqlx::types::Json<Vec<String>>)>(
+            "SELECT f.id, f.path, (SELECT json_group_array(c.path) FROM photos m JOIN files c ON c.id = m.file_id WHERE m.still_id = f.id)
+             FROM files f WHERE f.id IN (SELECT value FROM json_each($1))",
         )
-        .bind(&b.ids)
+        .bind(db::list(&b.ids))
         .fetch_all(&app.db)
         .await?
         .into_iter()
-        .map(|(id, path, clips)| (id, (path, clips)))
+        .map(|(id, path, clips)| (id, (path, clips.0)))
         .collect();
     // A file that belongs to two libraries is still one file.
     let mut results: HashMap<&str, Result<(), String>> = HashMap::new();

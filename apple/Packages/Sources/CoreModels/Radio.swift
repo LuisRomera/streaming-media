@@ -6,18 +6,21 @@ public struct Radio: Codable, Sendable, Hashable, Identifiable {
     public var name: String
     public var url: String
     public var genre: String?
-    public init(id: MediaID, name: String, url: String, genre: String? = nil) {
+    /// Picture in the server. Older servers don't have them.
+    public var image: String?
+    public init(id: MediaID, name: String, url: String, genre: String? = nil, image: String? = nil) {
         self.id = id
         self.name = name
         self.url = url
         self.genre = genre
+        self.image = image
     }
 
-    /// Start of the name of the sign that is drawn for a station, in the place of a cover.
+    /// Start of the name of the sign that is drawn for a station without a picture.
     public static let sign = "station:"
     /// Used as a song so that it shares the player. The identifier can't be the one of a file.
     public var track: Track {
-        Track(id: -id, title: name, artist: genre ?? "Radio", album: "Radio", cover: Self.sign + name, durationMs: 0, ext: nil, stream: url)
+        Track(id: -id, title: name, artist: genre ?? "Radio", album: "Radio", cover: image ?? Self.sign + name, durationMs: 0, ext: nil, stream: url)
     }
 
     /// Colour of a station in degrees, always the same for its name. The web uses the same one.

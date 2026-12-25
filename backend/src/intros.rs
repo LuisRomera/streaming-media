@@ -1,6 +1,6 @@
 //! Finds the opening of the episodes: the stretch of sound that repeats in others of the
 //! same season. Works in the background, one season at a time.
-use crate::state::AppState;
+use crate::{now, state::AppState};
 use anyhow::{Context, Result};
 use std::{collections::HashMap, path::Path, time::Duration};
 
@@ -198,7 +198,7 @@ pub async fn pending(app: &AppState) -> Result<()> {
     let seasons: Vec<(i64, i32)> = sqlx::query_as(
         "SELECT e.title_id, e.season FROM episodes e JOIN title_files x ON x.episode_id = e.id JOIN files f ON f.id = x.file_id
          WHERE f.scan_status = 'ok' AND f.duration_ms >= 60000 GROUP BY 1, 2
-         HAVING count(DISTINCT e.number) > 1 AND bool_or(f.intro_at IS NULL) ORDER BY max(f.added_at) DESC",
+         HAVING count(DISTINCT e.number) > 1 AND max(f.intro_at IS NULL) ORDER BY max(f.added_at) DESC",
     )
     .fetch_all(&app.db)
     .await?;
@@ -210,11 +210,11 @@ pub async fn pending(app: &AppState) -> Result<()> {
 
 async fn season(app: &AppState, title: i64, season: i32) -> Result<()> {
     let mut episodes: Vec<Episode> = sqlx::query_as(
-        "SELECT * FROM (SELECT DISTINCT ON (f.id) f.id, f.path, f.duration_ms, e.number, f.intro_at IS NOT NULL AS done,
+        "SELECT f.id, f.path, f.duration_ms, min(e.number) AS number, f.intro_at IS NOT NULL AS done,
             f.intro_end IS NOT NULL AS found
          FROM episodes e JOIN title_files x ON x.episode_id = e.id JOIN files f ON f.id = x.file_id
          WHERE e.title_id = $1 AND e.season = $2 AND f.scan_status = 'ok' AND f.duration_ms >= 60000
-         ORDER BY f.id, e.number) x ORDER BY number, id",
+         GROUP BY f.id ORDER BY 4, f.id",
     )
     .bind(title)
     .bind(season)
@@ -287,9 +287,11 @@ async fn season(app: &AppState, title: i64, season: i32) -> Result<()> {
 }
 
 async fn save(app: &AppState, id: i64, intro: Option<(i64, i64)>) -> sqlx::Result<()> {
-    sqlx::query(
-        "UPDATE files SET intro_at = now(), intro_start = $2, intro_end = $3 WHERE id = $1",
-    )
+    sqlx::query(concat!(
+        "UPDATE files SET intro_at = ",
+        now!(),
+        ", intro_start = $2, intro_end = $3 WHERE id = $1"
+    ))
     .bind(id)
     .bind(intro.map(|i| i.0 as i32))
     .bind(intro.map(|i| i.1 as i32))

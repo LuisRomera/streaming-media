@@ -110,7 +110,7 @@ The heart in every player, the Apple Watch and CarPlay included, adds the song t
 
 ## Radio
 
-*Radio*, in Music, has live stations from the internet, on every platform and in CarPlay. The Apple Watch only shows the one that plays on the iPhone.
+*Radio*, in Music, has live stations from the internet, on every platform and in CarPlay. When you add or edit one you can choose its image, from Photos or from Files; without one, its name is drawn. The Apple Watch only shows the one that plays on the iPhone.
 
 - They sound directly from the station, so they work without your server too. Pausing leaves the station, and playing joins it where it is by then.
 - The song on air is shown if the station tells it. After losing the connection, as in a tunnel, the app tries again for about a minute.

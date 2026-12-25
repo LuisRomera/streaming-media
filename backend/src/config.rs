@@ -4,7 +4,8 @@ use std::{net::SocketAddr, path::PathBuf, str::FromStr};
 
 #[derive(Debug, Clone)]
 pub struct Config {
-    pub database_url: String,
+    /// PostgreSQL database of earlier versions, to copy it the first time.
+    pub database_url: Option<String>,
     pub db_max_connections: u32,
     pub bind_addr: SocketAddr,
     pub media_roots: Vec<PathBuf>,
@@ -72,8 +73,8 @@ impl Config {
             bail!("MEDIA_ROOTS entries must be absolute paths: {bad:?}");
         }
         Ok(Self {
-            database_url: var("DATABASE_URL").context("DATABASE_URL is not set")?,
-            db_max_connections: parsed("DB_MAX_CONNECTIONS", 16)?,
+            database_url: var("DATABASE_URL"),
+            db_max_connections: parsed("DB_MAX_CONNECTIONS", 8)?,
             bind_addr: parsed("BIND_ADDR", SocketAddr::from(([0, 0, 0, 0], 8096)))?,
             media_roots,
             data_dir: var("DATA_DIR").unwrap_or_else(|| "./data".into()).into(),

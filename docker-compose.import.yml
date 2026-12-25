@@ -1,0 +1,43 @@
+# Used once, to update from a version that kept its data in PostgreSQL. The server copies them to
+# its own file and PostgreSQL isn't modified, so it is possible to go back.
+#
+#   docker compose -f docker-compose.yml -f docker-compose.import.yml --profile with-db up -d --build
+#
+# Without the profile if PostgreSQL is in a container of your own. From then on this file isn't
+# needed: `docker compose up -d --build`.
+services:
+  app:
+    networks:
+      - default
+      - db
+    depends_on:
+      postgres:
+        condition: service_healthy
+        required: false
+
+  postgres:
+    image: postgres:16-alpine
+    profiles: ["with-db"]
+    environment:
+      POSTGRES_USER: media
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
+      POSTGRES_DB: media
+    volumes:
+      - postgres:/var/lib/postgresql/data
+    networks:
+      db:
+        aliases: [media-postgres]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U media -d media"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+networks:
+  # Docker network of the PostgreSQL container.
+  db:
+    external: true
+    name: ${DB_NETWORK:-media-db}
+
+volumes:
+  postgres:

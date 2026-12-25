@@ -29,6 +29,13 @@ pub async fn fetch(app: &AppState, url: &str, name: String, max: u32) -> Result<
     if tokio::fs::try_exists(&dest).await? {
         return Ok(name);
     }
+    let data = download(app, url).await?;
+    tokio::task::spawn_blocking(move || images::save_artwork(&data, max, &dest)).await??;
+    Ok(name)
+}
+
+/// The bytes of an image, if it isn't too large.
+pub async fn download(app: &AppState, url: &str) -> Result<Vec<u8>> {
     let res = app
         .http
         .get(url)
@@ -44,8 +51,7 @@ pub async fn fetch(app: &AppState, url: &str, name: String, max: u32) -> Result<
             bail!("artwork is too large");
         }
     }
-    tokio::task::spawn_blocking(move || images::save_artwork(&data, max, &dest)).await??;
-    Ok(name)
+    Ok(data)
 }
 
 #[cfg(test)]

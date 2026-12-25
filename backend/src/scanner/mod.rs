@@ -3,17 +3,16 @@ pub mod parser;
 pub mod watcher;
 
 use crate::{
-    db::{self, Library},
+    db::{self, Db, Library},
     error::{ApiResult, AppError},
     events::{Event, JobState},
     media_processing::{audio, exif, ffmpeg, images, raw},
-    metadata,
+    metadata, now,
     state::AppState,
 };
 use anyhow::{Context, Result};
 use chrono::{DateTime, Local, Utc};
 use serde::Deserialize;
-use sqlx::PgPool;
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
@@ -367,10 +366,10 @@ async fn run(
         let complete = walker.await?;
         // An unreadable tree or an empty mount point must not wipe the library.
         let known: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM files WHERE library_id = $1 AND starts_with(path, $2)",
+            "SELECT count(*) FROM files WHERE library_id = $1 AND path >= $2 || '/' AND path < $2 || '0'",
         )
         .bind(lib.id)
-        .bind(format!("{}/", root.display()))
+        .bind(root.to_str())
         .fetch_one(&app.db)
         .await?;
         if !complete || (found == 0 && known > 0) {
@@ -378,11 +377,11 @@ async fn run(
             continue;
         }
         let gone: Vec<i64> = sqlx::query_scalar(
-            "DELETE FROM files WHERE library_id = $1 AND scan_gen < $2 AND starts_with(path, $3) RETURNING id",
+            "DELETE FROM files WHERE library_id = $1 AND scan_gen < $2 AND path >= $3 || '/' AND path < $3 || '0' RETURNING id",
         )
         .bind(lib.id)
         .bind(generation)
-        .bind(format!("{}/", root.display()))
+        .bind(root.to_str())
         .fetch_all(&app.db)
         .await?;
         forget_files(app, gone).await;
@@ -391,10 +390,14 @@ async fn run(
     if lib.kind == "photos" {
         db::pair_live_photos(&app.db, lib.id).await?;
     }
-    sqlx::query("UPDATE libraries SET last_scan_at = now() WHERE id = $1")
-        .bind(lib.id)
-        .execute(&app.db)
-        .await?;
+    sqlx::query(concat!(
+        "UPDATE libraries SET last_scan_at = ",
+        now!(),
+        " WHERE id = $1"
+    ))
+    .bind(lib.id)
+    .execute(&app.db)
+    .await?;
     app.invalidate();
     app.events
         .send(Event::LibraryChanged { library_id: lib.id });
@@ -543,10 +546,10 @@ async fn index(
 ) -> Result<()> {
     let paths: Vec<&str> = batch.iter().filter_map(|f| f.path.to_str()).collect();
     let known: HashMap<String, (i64, i64, DateTime<Utc>, String)> = sqlx::query_as::<_, (String, i64, i64, DateTime<Utc>, String)>(
-        "SELECT path, id, size, mtime, scan_status FROM files WHERE library_id = $1 AND path = ANY($2)",
+        "SELECT path, id, size, mtime, scan_status FROM files WHERE library_id = $1 AND path IN (SELECT value FROM json_each($2))",
     )
     .bind(lib.id)
-    .bind(&paths)
+    .bind(db::list(&paths))
     .fetch_all(&app.db)
     .await?
     .into_iter()
@@ -571,9 +574,9 @@ async fn index(
     }
     // A full scan deletes what has an older generation than its own, so an update that began
     // before it must never lower the generation of a file.
-    sqlx::query("UPDATE files SET scan_gen = GREATEST(scan_gen, $1) WHERE id = ANY($2)")
+    sqlx::query("UPDATE files SET scan_gen = max(scan_gen, $1) WHERE id IN (SELECT value FROM json_each($2))")
         .bind(generation)
-        .bind(&unchanged)
+        .bind(db::list(&unchanged))
         .execute(&app.db)
         .await?;
     progress.state.done += unchanged.len() as u64;
@@ -630,11 +633,11 @@ async fn process(app: &AppState, lib: &Library, f: &Found, generation: i64) -> R
     // added_at uses the file's own date so that a first scan of an existing collection
     // doesn't present everything as added at the same moment.
     let id: i64 = sqlx::query_scalar(
-        "INSERT INTO files (library_id, path, dir, name, kind, size, mtime, scan_gen, added_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8, LEAST($7, now()))
+        concat!("INSERT INTO files (library_id, path, dir, name, kind, size, mtime, scan_gen, added_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8, min($7, ", now!(), "))
          ON CONFLICT (library_id, path) DO UPDATE SET size = EXCLUDED.size, mtime = EXCLUDED.mtime,
-             scan_gen = GREATEST(files.scan_gen, EXCLUDED.scan_gen), scan_status = 'pending', scan_error = NULL
-         RETURNING id",
+             scan_gen = max(files.scan_gen, EXCLUDED.scan_gen), scan_status = 'pending', scan_error = NULL
+         RETURNING id"),
     )
     .bind(lib.id)
     .bind(path)
@@ -642,7 +645,7 @@ async fn process(app: &AppState, lib: &Library, f: &Found, generation: i64) -> R
     .bind(name)
     .bind(f.kind.as_str())
     .bind(f.size)
-    .bind(f.mtime)
+    .bind(db::utc(f.mtime))
     .bind(generation)
     .fetch_one(&app.db)
     .await?;
@@ -668,7 +671,7 @@ async fn process(app: &AppState, lib: &Library, f: &Found, generation: i64) -> R
 }
 
 /// Turn chosen by the user, in degrees.
-async fn rotation(db: &PgPool, id: i64) -> sqlx::Result<i16> {
+async fn rotation(db: &Db, id: i64) -> sqlx::Result<i16> {
     sqlx::query_scalar("SELECT rotation FROM files WHERE id = $1")
         .bind(id)
         .fetch_one(db)
@@ -793,7 +796,7 @@ async fn index_photo(app: &AppState, lib: &Library, id: i64, f: &Found) -> Resul
 
 #[allow(clippy::too_many_arguments)]
 async fn save_photo(
-    db: &PgPool,
+    db: &Db,
     id: i64,
     library_id: i64,
     taken: chrono::NaiveDateTime,
@@ -814,7 +817,7 @@ async fn save_photo(
     )
     .bind(id)
     .bind(library_id)
-    .bind(taken)
+    .bind(db::local(taken))
     .bind(is_video)
     .bind(width)
     .bind(height)
@@ -833,7 +836,7 @@ async fn save_photo(
     Ok(())
 }
 
-async fn save_probe(db: &PgPool, id: i64, p: &ffmpeg::Probe) -> Result<()> {
+async fn save_probe(db: &Db, id: i64, p: &ffmpeg::Probe) -> Result<()> {
     sqlx::query("UPDATE files SET container = $2, duration_ms = $3, streams = $4 WHERE id = $1")
         .bind(id)
         .bind(&p.container)
@@ -1080,7 +1083,7 @@ fn quality_label((w, h): (i32, i32)) -> Option<String> {
 /// Creates or finds the title (and episodes) for a parsed file, links them and returns
 /// the title id.
 pub async fn link_video(
-    db: &PgPool,
+    db: &Db,
     library_id: i64,
     category: &str,
     file_id: i64,
@@ -1095,14 +1098,16 @@ pub async fn link_video(
         p.year.map(|y| y.to_string()).unwrap_or_default()
     );
     let mut tx = db.begin().await?;
-    let title_id: i64 = sqlx::query_scalar(
+    let title_id: i64 = sqlx::query_scalar(concat!(
         "INSERT INTO titles (library_id, category, kind, match_key, parsed_title, parsed_year,
                              title, sort_title, year, tmdb_id, added_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$5,$7,COALESCE($6,0),$8,LEAST($9, now()))
+         VALUES ($1,$2,$3,$4,$5,$6,$5,$7,COALESCE($6,0),$8,min($9, ",
+        now!(),
+        "))
          ON CONFLICT (library_id, kind, match_key) DO UPDATE
-             SET added_at = GREATEST(titles.added_at, EXCLUDED.added_at)
-         RETURNING id",
-    )
+             SET added_at = max(titles.added_at, EXCLUDED.added_at)
+         RETURNING id"
+    ))
     .bind(library_id)
     .bind(category)
     .bind(if is_show { "show" } else { "movie" })
@@ -1111,7 +1116,7 @@ pub async fn link_video(
     .bind(p.year)
     .bind(parser::sort_key(&p.title))
     .bind(p.tmdb_id)
-    .bind(added)
+    .bind(db::utc(added))
     .fetch_one(&mut *tx)
     .await?;
 
@@ -1135,8 +1140,7 @@ pub async fn link_video(
             ));
         }
         if p.episodes.is_empty() {
-            // No recognisable number: keep it as a special identified by its name. The
-            // title row locked by the upsert above serialises the numbering.
+            // No recognisable number: keep it as a special identified by its name.
             let name = named.unwrap_or(&p.title);
             let existing: Option<i64> = sqlx::query_scalar(
                 "SELECT id FROM episodes WHERE title_id = $1 AND season = $2 AND name = $3",
@@ -1254,7 +1258,7 @@ fn folder_cover(dir: &Path) -> Option<Vec<u8>> {
     std::fs::read(named.or(only)?).ok()
 }
 
-async fn upsert_artist(tx: &mut sqlx::PgConnection, name: &str) -> sqlx::Result<i64> {
+async fn upsert_artist(tx: &mut sqlx::SqliteConnection, name: &str) -> sqlx::Result<i64> {
     sqlx::query_scalar(
         "INSERT INTO artists (name, name_key, sort_name) VALUES ($1,$2,$3)
          ON CONFLICT (name_key) DO UPDATE SET name_key = EXCLUDED.name_key RETURNING id",
@@ -1268,36 +1272,36 @@ async fn upsert_artist(tx: &mut sqlx::PgConnection, name: &str) -> sqlx::Result<
 
 /// Stores a track with its artist and album; returns the album id.
 pub async fn link_track(
-    db: &PgPool,
+    db: &Db,
     file_id: i64,
     added: DateTime<Utc>,
     t: &audio::AudioTags,
 ) -> Result<i64> {
-    // Artists are committed on their own (always complete rows) so that concurrent
-    // transactions touching the same two artists in opposite order can't deadlock.
-    let mut conn = db.acquire().await?;
-    let album_artist = upsert_artist(&mut conn, &t.album_artist).await?;
+    let mut tx = db.begin().await?;
+    let album_artist = upsert_artist(&mut tx, &t.album_artist).await?;
     let artist = if t.artist == t.album_artist {
         album_artist
     } else {
-        upsert_artist(&mut conn, &t.artist).await?
+        upsert_artist(&mut tx, &t.artist).await?
     };
-    let album_id: i64 = sqlx::query_scalar(
+    let album_id: i64 = sqlx::query_scalar(concat!(
         "INSERT INTO albums (artist_id, match_key, title, sort_title, year, genre, added_at)
-         VALUES ($1,$2,$3,$4,$5,$6,LEAST($7, now()))
+         VALUES ($1,$2,$3,$4,$5,$6,min($7, ",
+        now!(),
+        "))
          ON CONFLICT (artist_id, match_key) DO UPDATE SET
              year = CASE WHEN albums.year = 0 THEN EXCLUDED.year ELSE albums.year END,
              genre = COALESCE(albums.genre, EXCLUDED.genre)
-         RETURNING id",
-    )
+         RETURNING id"
+    ))
     .bind(album_artist)
     .bind(parser::match_key(&t.album))
     .bind(&t.album)
     .bind(parser::sort_key(&t.album))
     .bind(t.year)
     .bind(&t.genre)
-    .bind(added)
-    .fetch_one(&mut *conn)
+    .bind(db::utc(added))
+    .fetch_one(&mut *tx)
     .await?;
     sqlx::query(
         "INSERT INTO tracks (file_id, album_id, artist_id, title, sort_title, track_no, disc_no, year, genre)
@@ -1315,13 +1319,14 @@ pub async fn link_track(
     .bind(t.disc_no)
     .bind(t.year)
     .bind(&t.genre)
-    .execute(&mut *conn)
+    .execute(&mut *tx)
     .await?;
     sqlx::query("UPDATE files SET duration_ms = $2 WHERE id = $1")
         .bind(file_id)
         .bind(t.duration_ms)
-        .execute(&mut *conn)
+        .execute(&mut *tx)
         .await?;
+    tx.commit().await?;
     Ok(album_id)
 }
 

@@ -1,5 +1,4 @@
-//! Each test gets its own database on the server given by `TEST_DATABASE_URL`, plus
-//! temporary media and data folders. Without that variable the tests are skipped.
+//! Each test gets its own database, media and data folders, all of them temporary.
 #![allow(dead_code)]
 use axum::{
     body::Body,
@@ -7,56 +6,29 @@ use axum::{
     Router,
 };
 use serde_json::Value;
-use sqlx::{Connection, PgConnection, PgPool};
 use std::{path::PathBuf, time::Duration};
-use streaming_media::{api, config::Config, db, scanner::watcher, state::App, state::AppState};
+use streaming_media::{
+    api,
+    config::Config,
+    db::{self, Db},
+    scanner::watcher,
+    state::App,
+    state::AppState,
+};
 use tower::ServiceExt;
 
-pub struct TestDb {
-    pub pool: PgPool,
-    pub url: String,
-    admin: String,
-    name: String,
-}
-
-pub async fn database() -> Option<TestDb> {
-    let Ok(admin) = std::env::var("TEST_DATABASE_URL") else {
-        eprintln!("SKIPPED: set TEST_DATABASE_URL to run the PostgreSQL tests");
-        return None;
-    };
-    let name = format!("sm_test_{}", uuid::Uuid::new_v4().simple());
-    let mut c = PgConnection::connect(&admin).await.unwrap();
-    sqlx::query(&format!("CREATE DATABASE {name}"))
-        .execute(&mut c)
-        .await
-        .unwrap();
-    let (base, _) = admin.rsplit_once('/').unwrap();
-    let url = format!("{base}/{name}");
-    let pool = db::connect(&url, 5).await.unwrap();
-    Some(TestDb {
-        pool,
-        url,
-        admin,
-        name,
-    })
-}
-
-impl TestDb {
-    pub async fn drop(self) {
-        self.pool.close().await;
-        let mut c = PgConnection::connect(&self.admin).await.unwrap();
-        sqlx::query(&format!("DROP DATABASE {} WITH (FORCE)", self.name))
-            .execute(&mut c)
-            .await
-            .unwrap();
-    }
+/// An empty database, and the folder it is in, which is deleted with it.
+pub async fn database() -> (Db, tempfile::TempDir) {
+    let tmp = tempfile::tempdir().unwrap();
+    let db = Db::open(&tmp.path().join(db::FILE), 5).await.unwrap();
+    (db, tmp)
 }
 
 pub struct Server {
     pub app: AppState,
     pub router: Router,
     pub media: PathBuf,
-    pub db: TestDb,
+    pub db: Db,
     _tmp: tempfile::TempDir,
 }
 
@@ -182,8 +154,7 @@ async fn fake_opensubtitles() -> String {
     url
 }
 
-pub async fn server(auth: bool) -> Option<Server> {
-    let db = database().await?;
+pub async fn server(auth: bool) -> Server {
     let tmp = tempfile::tempdir().unwrap();
     let base = tmp.path().canonicalize().unwrap();
     let media = base.join("media");
@@ -199,7 +170,7 @@ pub async fn server(auth: bool) -> Option<Server> {
     }
     std::fs::write(base.join("dist/index.html"), "<html>app</html>").unwrap();
     let cfg = Config {
-        database_url: db.url.clone(),
+        database_url: None,
         db_max_connections: 5,
         bind_addr: "127.0.0.1:0".parse().unwrap(),
         media_roots: vec![media.clone()],
@@ -225,17 +196,20 @@ pub async fn server(auth: bool) -> Option<Server> {
         ffmpeg: "ffmpeg".into(),
         ffprobe: "ffprobe".into(),
     };
-    let password = api::load_password(&cfg, &db.pool).await.unwrap();
-    let app = App::new(cfg, db.pool.clone(), password).await.unwrap();
+    let db = Db::open(&base.join("data").join(db::FILE), 5)
+        .await
+        .unwrap();
+    let password = api::load_password(&cfg, &db).await.unwrap();
+    let app = App::new(cfg, db.clone(), password).await.unwrap();
     watcher::spawn(&app);
     let router = api::router(app.clone());
-    Some(Server {
+    Server {
         app,
         router,
         media,
         db,
         _tmp: tmp,
-    })
+    }
 }
 
 pub struct Reply {

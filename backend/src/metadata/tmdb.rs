@@ -305,7 +305,7 @@ pub async fn apply(app: &AppState, title_id: i64, tmdb_id: i64) -> ApiResult<()>
     .bind(d["vote_average"].as_f64().unwrap_or(0.0) as f32)
     .bind(certification(&d, country))
     .bind(released)
-    .bind(&genres)
+    .bind(crate::db::list(&genres))
     .bind(Value::Array(cast))
     .bind(poster)
     .bind(backdrop)
@@ -416,11 +416,11 @@ async fn apply_seasons(app: &AppState, title_id: i64, tmdb_id: i64) -> ApiResult
 async fn looked_up(app: &AppState, title_id: i64, season: i32, numbers: &[i32]) -> ApiResult<()> {
     sqlx::query(
         "UPDATE episodes SET looked_up = true
-         WHERE title_id = $1 AND season = $2 AND number = ANY($3)",
+         WHERE title_id = $1 AND season = $2 AND number IN (SELECT value FROM json_each($3))",
     )
     .bind(title_id)
     .bind(season)
-    .bind(numbers)
+    .bind(crate::db::list(numbers))
     .execute(&app.db)
     .await?;
     Ok(())

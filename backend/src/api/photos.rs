@@ -1,14 +1,23 @@
 //! Photo timeline, albums, folders and favourites.
-use super::{as_json, hot, music, ok, JsonResult, Query};
-use crate::{db, error::AppError, media_processing::dates, state::AppState};
+use super::{hot, music, ok, JsonResult, Query};
+use crate::{
+    db,
+    error::{ApiResult, AppError},
+    media_processing::dates,
+    now,
+    state::AppState,
+};
 use axum::{
     extract::{Path, State},
+    http::header,
+    response::{IntoResponse, Response},
     Json,
 };
 use chrono::{Datelike, NaiveDate, NaiveDateTime, NaiveTime, Timelike};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use sqlx::{Postgres, QueryBuilder};
+use sqlx::{QueryBuilder, Sqlite};
+use std::{collections::HashMap, fmt::Write};
 
 /// Leaves out the clips of Live Photos, which are part of their photo.
 pub const SHOWN: &str = "p.still_id IS NULL";
@@ -17,7 +26,7 @@ pub const SHOWN: &str = "p.still_id IS NULL";
 /// (see `photo_undated_rules`) have no `t` and sort as day 0001-01-01. `l` is the clip of a Live Photo.
 pub const ITEM: &str =
     "p.file_id AS id, CASE WHEN p.sort_at >= '0002-01-01' THEN p.sort_at END AS t, p.width AS w, p.height AS h, p.placeholder AS p,
-    p.is_video AS v, f.duration_ms AS d, p.favorite AS f, f.rotation AS r,
+    p.is_video AS \"v:bool\", f.duration_ms AS d, p.favorite AS \"f:bool\", f.rotation AS r,
     (SELECT m.file_id FROM photos m WHERE m.still_id = p.file_id LIMIT 1) AS l
     FROM photos p JOIN files f ON f.id = p.file_id";
 
@@ -73,7 +82,7 @@ impl From<Area> for String {
 }
 
 impl Area {
-    fn push(&self, b: &mut QueryBuilder<Postgres>) {
+    fn push(&self, b: &mut QueryBuilder<Sqlite>) {
         b.push(" AND p.latitude BETWEEN ")
             .push_bind(self.south)
             .push(" AND ")
@@ -89,18 +98,18 @@ impl Area {
     }
 }
 
-/// Months and days that are remembered on a date, as 1231 for December 31. The 29th of
-/// February has its turn every year.
-fn remembered(day: NaiveDate) -> Vec<i32> {
-    let mut days = vec![(day.month() * 100 + day.day()) as i32];
-    if days[0] == 228 && !day.leap_year() {
-        days.push(229);
+/// Months and days that are remembered on a date, such as 12-31. The 29th of February has its
+/// turn every year.
+fn remembered(day: NaiveDate) -> Vec<String> {
+    let mut days = vec![day.format("%m-%d").to_string()];
+    if days[0] == "02-28" && !day.leap_year() {
+        days.push("02-29".into());
     }
     days
 }
 
 impl Filter {
-    fn push(&self, b: &mut QueryBuilder<Postgres>) {
+    fn push(&self, b: &mut QueryBuilder<Sqlite>) {
         b.push(format!(" WHERE {SHOWN}"));
         if let Some(a) = self.album {
             b.push(" AND p.file_id IN (SELECT file_id FROM photo_album_items WHERE album_id = ")
@@ -120,17 +129,22 @@ impl Filter {
             let d = d.trim_end_matches('/').to_string();
             b.push(" AND (f.dir = ").push_bind(d.clone());
             if self.recursive == Some(true) {
-                b.push(" OR f.dir LIKE ")
-                    .push_bind(format!("{}/%", db::like_escape(&d)));
+                b.push(" OR f.dir >= ")
+                    .push_bind(format!("{d}/"))
+                    .push(" AND f.dir < ")
+                    .push_bind(format!("{d}0"));
             }
             b.push(")");
         }
         if let Some(day) = self.memories {
-            b.push(" AND p.sort_at >= '0002-01-01' AND p.sort_at < make_date(")
-                .push_bind(day.year())
-                .push(", 1, 1) AND EXTRACT(MONTH FROM p.sort_day) * 100 + EXTRACT(DAY FROM p.sort_day) = ANY(")
-                .push_bind(remembered(day))
-                .push(")");
+            b.push(" AND p.sort_at >= '0002-01-01' AND p.sort_at < ")
+                .push_bind(format!("{:04}-01-01", day.year()))
+                .push(" AND substr(p.sort_day, 6) IN (");
+            let mut days = b.separated(", ");
+            for d in remembered(day) {
+                days.push_bind(d);
+            }
+            b.push(")");
         }
         if let Some(a) = &self.area {
             a.push(b);
@@ -148,6 +162,14 @@ impl Filter {
             );
         }
     }
+    /// Tables that the conditions need.
+    fn tables(&self) -> &'static str {
+        if self.dir.is_some() {
+            "photos p JOIN files f ON f.id = p.file_id"
+        } else {
+            "photos p"
+        }
+    }
     fn key(&self, prefix: &str) -> String {
         format!(
             "{prefix}:{}",
@@ -160,17 +182,10 @@ impl Filter {
 /// timeline from this, so any date can be reached without loading what's in between.
 pub async fn buckets(State(app): State<AppState>, Query(f): Query<Filter>) -> JsonResult {
     hot(&app, f.key("buckets"), async {
-        let from = if f.dir.is_some() {
-            "photos p JOIN files f ON f.id = p.file_id"
-        } else {
-            "photos p"
-        };
-        let mut b = QueryBuilder::new(format!(
-            "SELECT to_jsonb(ARRAY[to_jsonb(p.sort_day), to_jsonb(count(*))]) FROM {from}"
-        ));
+        let mut b = QueryBuilder::new(format!("SELECT p.sort_day, count(*) FROM {}", f.tables()));
         f.push(&mut b);
         b.push(" GROUP BY p.sort_day ORDER BY p.sort_day DESC");
-        let rows: Vec<Value> = b.build_query_scalar().fetch_all(&app.db).await?;
+        let rows: Vec<(String, i64)> = b.build_query_as().fetch_all(&app.db).await?;
         Ok(json!(rows))
     })
     .await
@@ -192,30 +207,67 @@ pub async fn items(
     Query(f): Query<Filter>,
     Query(r): Query<Range>,
 ) -> JsonResult {
-    let mut b = QueryBuilder::new(format!("SELECT to_jsonb(x) FROM (SELECT {ITEM}"));
+    // Dates are compared as text, so they need a year of four digits.
+    let day = |d: NaiveDate| match d.year() {
+        ..=0 => "0001-01-01".into(),
+        10_000.. => "9999-12-31".into(),
+        _ => d.to_string(),
+    };
+    let mut b = QueryBuilder::new(format!("SELECT {ITEM}"));
     f.push(&mut b);
+    // What comes after the day is a T and the time.
     b.push(" AND p.sort_at >= ")
-        .push_bind(r.from.and_time(Default::default()))
+        .push_bind(day(r.from))
         .push(" AND p.sort_at < ")
-        .push_bind(r.to.succ_opt().unwrap_or(r.to).and_time(Default::default()))
+        .push_bind(day(r.to) + "U")
         .push(" ORDER BY p.sort_at DESC, p.file_id DESC LIMIT ")
         .push_bind(r.limit.unwrap_or(500).clamp(1, 2000))
         .push(" OFFSET ")
-        .push_bind(r.offset.max(0))
-        .push(") x");
-    let rows: Vec<Value> = b.build_query_scalar().fetch_all(&app.db).await?;
+        .push_bind(r.offset.max(0));
+    let rows = b.build().try_map(db::object).fetch_all(&app.db).await?;
     Ok(Json(json!(rows)))
 }
 
-/// Ids of a whole selection, for slideshows and downloads.
-pub async fn ids(State(app): State<AppState>, Query(f): Query<Filter>) -> JsonResult {
-    let mut b = QueryBuilder::new(
-        "SELECT p.file_id, p.is_video, f.rotation FROM photos p JOIN files f ON f.id = p.file_id",
-    );
+/// Ids of a whole selection, for slideshows and downloads: `[[id, is it a video, rotation]]`.
+pub async fn ids(State(app): State<AppState>, Query(f): Query<Filter>) -> ApiResult<Response> {
+    // Few are rotated, so it is quicker to look at them apart.
+    let turned: HashMap<i64, i64> =
+        sqlx::query_as("SELECT id, rotation FROM files WHERE rotation <> 0")
+            .fetch_all(&app.db)
+            .await?
+            .into_iter()
+            .collect();
+    // There can be a hundred thousand: a single text is several times quicker than as many rows.
+    // The videos are the negative ones.
+    let mut b = QueryBuilder::new(format!(
+        "SELECT group_concat(CASE WHEN is_video THEN -file_id ELSE file_id END) FROM (
+            SELECT p.file_id, p.is_video FROM {}",
+        f.tables()
+    ));
     f.push(&mut b);
-    b.push(" ORDER BY p.sort_at DESC, p.file_id DESC LIMIT 100000");
-    let rows: Vec<(i64, bool, i16)> = b.build_query_as().fetch_all(&app.db).await?;
-    Ok(Json(json!(rows)))
+    b.push(" ORDER BY p.sort_at DESC, p.file_id DESC LIMIT 100000)");
+    let ids: Option<String> = b.build_query_scalar().fetch_one(&app.db).await?;
+    Ok((
+        [(header::CONTENT_TYPE, "application/json")],
+        id_list(ids.as_deref().unwrap_or_default(), &turned),
+    )
+        .into_response())
+}
+
+fn id_list(ids: &str, turned: &HashMap<i64, i64>) -> String {
+    let mut json = String::with_capacity(ids.len() * 3 + 2);
+    json.push('[');
+    for id in ids.split(',').filter_map(|id| id.parse::<i64>().ok()) {
+        if json.len() > 1 {
+            json.push(',');
+        }
+        let file = id.abs();
+        let rotation = turned.get(&file).copied().unwrap_or(0);
+        // Writing to a text doesn't fail.
+        let _ = write!(json, "[{file},{},{rotation}]", id < 0);
+    }
+    json.push(']');
+    json
 }
 
 #[derive(Deserialize)]
@@ -235,17 +287,31 @@ pub async fn memories(State(app): State<AppState>, Query(q): Query<Today>) -> Js
     };
     hot(&app, filter.key("memories"), async {
         let mut b = QueryBuilder::new(format!(
-            "SELECT jsonb_build_object('year', year, 'count', max(n), 'items', jsonb_agg(item ORDER BY pos))
-             FROM (SELECT to_jsonb(i) - 'year' AS item, year, row_number() OVER w AS pos, count(*) OVER (PARTITION BY year) AS n
-                FROM (SELECT EXTRACT(YEAR FROM i.t::date)::int AS year, i.* FROM (SELECT {ITEM}"
+            "SELECT * FROM (SELECT i.*, substr(i.t, 1, 4) AS year, row_number() OVER w AS pos,
+                count(*) OVER (PARTITION BY substr(i.t, 1, 4)) AS total FROM (SELECT {ITEM}"
         ));
         filter.push(&mut b);
         b.push(
-            ") i) i WINDOW w AS (PARTITION BY year ORDER BY f DESC, t, id)) x WHERE pos <= 12
-             GROUP BY year ORDER BY year DESC",
+            ") i WINDOW w AS (PARTITION BY substr(i.t, 1, 4) ORDER BY i.\"f:bool\" DESC, i.t, i.id))
+             WHERE pos <= 12 ORDER BY year DESC, pos",
         );
-        let rows: Vec<Value> = b.build_query_scalar().fetch_all(&app.db).await?;
-        Ok(json!(rows))
+        let rows = b.build().try_map(db::object).fetch_all(&app.db).await?;
+        let mut years: Vec<Value> = Vec::new();
+        for mut item in rows {
+            let Some(fields) = item.as_object_mut() else {
+                continue;
+            };
+            let mut take = |name| fields.remove(name).unwrap_or_default();
+            let (year, total, _) = (take("year"), take("total"), take("pos"));
+            let year: i32 = year.as_str().and_then(|y| y.parse().ok()).unwrap_or(0);
+            if years.last().is_none_or(|y| y["year"] != year) {
+                years.push(json!({ "year": year, "count": total, "items": [] }));
+            }
+            if let Some(items) = years.last_mut().and_then(|y| y["items"].as_array_mut()) {
+                items.push(item);
+            }
+        }
+        Ok(json!(years))
     })
     .await
 }
@@ -263,44 +329,65 @@ pub async fn map(State(app): State<AppState>, Query(q): Query<MapView>) -> JsonR
     }
     // At each level the world is twice as wide, starting from 256 points; a picture takes 64.
     let cell = 360.0 / 2f64.powf(q.zoom.clamp(0.0, 20.0)) / 4.0;
+    // Whole numbers of cells, also below zero.
     let mut b = QueryBuilder::new(
-        "SELECT jsonb_build_object('count', count(*), 'latitude', avg(p.latitude), 'longitude', avg(p.longitude),
-            'area', concat_ws(',', min(p.latitude), min(p.longitude), max(p.latitude), max(p.longitude)),
-            'cover', (array_agg(p.file_id ORDER BY p.sort_at DESC, p.file_id DESC))[1],
-            'rotation', (array_agg(f.rotation ORDER BY p.sort_at DESC, p.file_id DESC))[1])
-         FROM photos p JOIN files f ON f.id = p.file_id WHERE p.still_id IS NULL",
+        "SELECT x.*, f.rotation FROM (
+            SELECT count(*) AS n, avg(p.latitude), avg(p.longitude), min(p.latitude), min(p.longitude),
+                max(p.latitude), max(p.longitude), CAST(substr(max(p.sort_at || ' ' || p.file_id), instr(max(p.sort_at || ' ' || p.file_id), ' ')) AS integer) AS cover
+            FROM photos p WHERE p.still_id IS NULL",
     );
     q.area.push(&mut b);
-    b.push(" GROUP BY floor(p.latitude / ")
+    b.push(" GROUP BY CAST((p.latitude + 360) / ")
         .push_bind(cell)
-        .push("), floor(p.longitude / ")
+        .push(" AS integer), CAST((p.longitude + 360) / ")
         .push_bind(cell)
-        .push(") ORDER BY count(*) DESC LIMIT 1000");
-    let groups: Vec<Value> = b.build_query_scalar().fetch_all(&app.db).await?;
-    let all: Value = sqlx::query_scalar(
-        "SELECT jsonb_build_object('total', count(*),
-            'area', CASE WHEN count(*) > 0 THEN concat_ws(',', min(latitude), min(longitude), max(latitude), max(longitude)) END)
-         FROM photos WHERE still_id IS NULL AND latitude IS NOT NULL AND longitude IS NOT NULL AND (latitude <> 0 OR longitude <> 0)",
+        .push(
+            " AS integer) ORDER BY n DESC, max(p.sort_at) DESC LIMIT 1000) x
+             JOIN files f ON f.id = x.cover ORDER BY x.n DESC",
+        );
+    type Group = (i64, f64, f64, f64, f64, f64, f64, i64, i64);
+    let groups: Vec<Group> = b.build_query_as().fetch_all(&app.db).await?;
+    let groups: Vec<Value> = groups
+        .into_iter()
+        .map(
+            |(count, latitude, longitude, south, west, north, east, cover, rotation)| {
+                json!({ "count": count, "latitude": latitude, "longitude": longitude,
+                    "area": Area { south, west, north, east }, "cover": cover, "rotation": rotation })
+            },
+        )
+        .collect();
+    type All = (i64, Option<f64>, Option<f64>, Option<f64>, Option<f64>);
+    let (total, south, west, north, east): All = sqlx::query_as(
+        "SELECT count(*), min(latitude), min(longitude), max(latitude), max(longitude) FROM photos
+         WHERE still_id IS NULL AND latitude IS NOT NULL AND longitude IS NOT NULL AND (latitude <> 0 OR longitude <> 0)",
     )
     .fetch_one(&app.db)
     .await?;
+    let area = match (south, west, north, east) {
+        (Some(south), Some(west), Some(north), Some(east)) => Some(Area {
+            south,
+            west,
+            north,
+            east,
+        }),
+        _ => None,
+    };
     Ok(Json(
-        json!({ "total": all["total"], "area": all["area"], "groups": groups }),
+        json!({ "total": total, "area": area, "groups": groups }),
     ))
 }
 
 pub async fn detail(State(app): State<AppState>, Path(id): Path<i64>) -> JsonResult {
-    let row: Value = sqlx::query_scalar(&as_json(
+    let row: Value = sqlx::query(
         "SELECT p.file_id AS id, f.name, f.path, f.dir, f.size, f.mtime, f.duration_ms, p.taken_at, p.corrected_at,
-            p.sort_at < '0002-01-01' AS undated, p.is_video,
+            p.sort_at < '0002-01-01' AS \"undated:bool\", p.is_video,
             p.width, p.height, p.camera_make, p.camera_model, p.lens, p.iso, p.aperture, p.exposure,
             p.focal_length, p.latitude, p.longitude, p.favorite, f.rotation,
             (SELECT m.file_id FROM photos m WHERE m.still_id = p.file_id LIMIT 1) AS motion,
-            (SELECT COALESCE(jsonb_agg(jsonb_build_object('id', a.id, 'name', a.name)), '[]')
-             FROM photo_album_items i JOIN photo_albums a ON a.id = i.album_id WHERE i.file_id = p.file_id) AS albums
-         FROM photos p JOIN files f ON f.id = p.file_id WHERE p.file_id = $1",
-    ))
-    .bind(id)
+            (SELECT json_group_array(json_object('id', a.id, 'name', a.name) ORDER BY a.id)
+             FROM photo_album_items i JOIN photo_albums a ON a.id = i.album_id WHERE i.file_id = p.file_id) AS \"albums:json\"
+         FROM photos p JOIN files f ON f.id = p.file_id WHERE p.file_id = $1")
+    .bind(id).try_map(db::object)
     .fetch_one(&app.db)
     .await?;
     Ok(Json(row))
@@ -320,14 +407,15 @@ pub struct Undated {
 
 /// Date ranges whose photos count as undated, and what the timeline does with them.
 pub async fn undated(State(app): State<AppState>) -> JsonResult {
-    let row: Value = sqlx::query_scalar(
-        "SELECT jsonb_build_object(
-            'hidden', (SELECT undated_hidden FROM photo_settings),
-            'total', (SELECT count(*) FROM photos WHERE sort_at < '0002-01-01' AND still_id IS NULL),
-            'rules', (SELECT COALESCE(jsonb_agg(jsonb_build_object('from', r.from_day, 'to', r.to_day, 'photos',
-                (SELECT count(*) FROM photos p WHERE p.corrected_at IS NULL AND p.taken_at >= r.from_day AND p.taken_at < r.to_day + 1))
-                ORDER BY r.from_day DESC, r.to_day DESC), '[]') FROM photo_undated_rules r))",
+    let row = sqlx::query(
+        "SELECT undated_hidden AS hidden,
+            (SELECT count(*) FROM photos WHERE sort_at < '0002-01-01' AND still_id IS NULL) AS total,
+            (SELECT json_group_array(json_object('from', r.from_day, 'to', r.to_day, 'photos',
+                (SELECT count(*) FROM photos p WHERE p.corrected_at IS NULL AND p.taken_at >= r.from_day AND p.taken_at < r.to_day || 'U'))
+                ORDER BY r.from_day DESC, r.to_day DESC) FROM photo_undated_rules r) AS \"rules:json\"
+         FROM photo_settings",
     )
+    .try_map(db::object)
     .fetch_one(&app.db)
     .await?;
     Ok(Json(row))
@@ -343,12 +431,8 @@ pub async fn set_undated(State(app): State<AppState>, Json(b): Json<Undated>) ->
     {
         return Err(AppError::bad("Invalid date range"));
     }
-    let (from, to): (Vec<_>, Vec<_>) = b.rules.iter().map(|r| (r.from, r.to)).unzip();
+    let rules: Vec<_> = b.rules.iter().map(|r| (r.from, r.to)).collect();
     let mut tx = app.db.begin().await?;
-    // Photos indexed meanwhile wait, so that none is stored with the previous rules.
-    sqlx::query("LOCK TABLE photos IN SHARE ROW EXCLUSIVE MODE")
-        .execute(&mut *tx)
-        .await?;
     sqlx::query("UPDATE photo_settings SET undated_hidden = $1")
         .bind(b.hidden)
         .execute(&mut *tx)
@@ -358,15 +442,18 @@ pub async fn set_undated(State(app): State<AppState>, Json(b): Json<Undated>) ->
         .await?;
     sqlx::query(
         "INSERT INTO photo_undated_rules (from_day, to_day)
-         SELECT * FROM unnest($1::date[], $2::date[]) ON CONFLICT DO NOTHING",
+         SELECT value ->> 0, value ->> 1 FROM json_each($1) WHERE true ON CONFLICT DO NOTHING",
     )
-    .bind(from)
-    .bind(to)
+    .bind(db::list(&rules))
     .execute(&mut *tx)
     .await?;
     sqlx::query(
-        "UPDATE photos SET sort_at = photo_sort_at(taken_at)
-         WHERE corrected_at IS NULL AND sort_at <> photo_sort_at(taken_at)",
+        "UPDATE photos AS p SET sort_at = x.sort_at FROM (
+            SELECT file_id, CASE WHEN EXISTS (
+                SELECT 1 FROM photo_undated_rules WHERE substr(taken_at, 1, 10) BETWEEN from_day AND to_day)
+                THEN '0001-01-01' || substr(taken_at, 11) ELSE taken_at END AS sort_at
+            FROM photos WHERE corrected_at IS NULL) x
+         WHERE p.file_id = x.file_id AND p.sort_at <> x.sort_at",
     )
     .execute(&mut *tx)
     .await?;
@@ -418,9 +505,9 @@ pub async fn set_dates(State(app): State<AppState>, Json(b): Json<DateChange>) -
     if b.source == DateSource::File {
         let changed = sqlx::query(
             "UPDATE photos SET corrected_at = NULL
-             WHERE file_id = ANY($1) AND corrected_at IS NOT NULL",
+             WHERE file_id IN (SELECT value FROM json_each($1)) AND corrected_at IS NOT NULL",
         )
-        .bind(&b.ids)
+        .bind(db::list(&b.ids))
         .execute(&app.db)
         .await?
         .rows_affected();
@@ -439,9 +526,9 @@ pub async fn set_dates(State(app): State<AppState>, Json(b): Json<DateChange>) -
     };
     let rows: Vec<(i64, String, String, NaiveDateTime)> = sqlx::query_as(
         "SELECT p.file_id, f.path, f.name, COALESCE(p.corrected_at, p.taken_at)
-         FROM photos p JOIN files f ON f.id = p.file_id WHERE p.file_id = ANY($1)",
+         FROM photos p JOIN files f ON f.id = p.file_id WHERE p.file_id IN (SELECT value FROM json_each($1))",
     )
-    .bind(&b.ids)
+    .bind(db::list(&b.ids))
     .fetch_all(&app.db)
     .await?;
     let changes: Vec<(i64, String, String, NaiveDateTime)> = rows
@@ -457,13 +544,12 @@ pub async fn set_dates(State(app): State<AppState>, Json(b): Json<DateChange>) -
             Some((id, path, name, date))
         })
         .collect();
-    let (ids, stamps): (Vec<i64>, Vec<NaiveDateTime>) = changes.iter().map(|c| (c.0, c.3)).unzip();
+    let stamps: Vec<(i64, String)> = changes.iter().map(|c| (c.0, db::local(c.3))).collect();
     sqlx::query(
-        "UPDATE photos p SET corrected_at = u.at FROM unnest($1::bigint[], $2::timestamp[]) u(id, at)
-         WHERE p.file_id = u.id",
+        "UPDATE photos AS p SET corrected_at = u.value ->> 1 FROM json_each($1) u
+         WHERE p.file_id = u.value ->> 0",
     )
-    .bind(ids)
-    .bind(stamps)
+    .bind(db::list(&stamps))
     .execute(&app.db)
     .await?;
     app.invalidate();
@@ -521,24 +607,26 @@ pub struct Favorite {
 }
 
 pub async fn favorite(State(app): State<AppState>, Json(b): Json<Favorite>) -> JsonResult {
-    sqlx::query("UPDATE photos SET favorite = $2 WHERE file_id = ANY($1)")
-        .bind(&b.ids)
-        .bind(b.favorite)
-        .execute(&app.db)
-        .await?;
+    sqlx::query(
+        "UPDATE photos SET favorite = $2 WHERE file_id IN (SELECT value FROM json_each($1))",
+    )
+    .bind(db::list(&b.ids))
+    .bind(b.favorite)
+    .execute(&app.db)
+    .await?;
     app.invalidate();
     Ok(ok())
 }
 
 pub async fn albums(State(app): State<AppState>) -> JsonResult {
-    let rows: Vec<Value> = sqlx::query_scalar(&as_json(
+    let rows: Vec<Value> = sqlx::query(
         "SELECT a.id, a.name, count(i.file_id) AS count, min(p.sort_at) FILTER (WHERE p.sort_at >= '0002-01-01') AS start,
             max(p.sort_at) FILTER (WHERE p.sort_at >= '0002-01-01') AS finish,
-            (array_agg(p.file_id ORDER BY p.sort_at DESC))[1] AS cover
+            (SELECT x.file_id FROM photo_album_items x JOIN photos y ON y.file_id = x.file_id
+             WHERE x.album_id = a.id ORDER BY y.sort_at DESC, y.file_id DESC LIMIT 1) AS cover
          FROM photo_albums a LEFT JOIN photo_album_items i ON i.album_id = a.id
          LEFT JOIN photos p ON p.file_id = i.file_id
-         GROUP BY a.id ORDER BY a.updated_at DESC, a.id DESC",
-    ))
+         GROUP BY a.id ORDER BY a.updated_at DESC, a.id DESC").try_map(db::object)
     .fetch_all(&app.db)
     .await?;
     Ok(Json(json!(rows)))
@@ -553,7 +641,7 @@ pub struct NewAlbum {
 }
 
 const ADD: &str = "INSERT INTO photo_album_items (album_id, file_id)
-    SELECT $1, file_id FROM photos WHERE file_id = ANY($2) ON CONFLICT DO NOTHING";
+    SELECT $1, file_id FROM photos WHERE file_id IN (SELECT value FROM json_each($2)) ON CONFLICT DO NOTHING";
 
 pub async fn create_album(State(app): State<AppState>, Json(b): Json<NewAlbum>) -> JsonResult {
     let mut tx = app.db.begin().await?;
@@ -563,7 +651,7 @@ pub async fn create_album(State(app): State<AppState>, Json(b): Json<NewAlbum>) 
         .await?;
     sqlx::query(ADD)
         .bind(id)
-        .bind(&b.ids)
+        .bind(db::list(&b.ids))
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
@@ -601,10 +689,14 @@ pub struct Ids {
 }
 
 async fn touch(app: &AppState, id: i64) -> Result<(), AppError> {
-    let r = sqlx::query("UPDATE photo_albums SET updated_at = now() WHERE id = $1")
-        .bind(id)
-        .execute(&app.db)
-        .await?;
+    let r = sqlx::query(concat!(
+        "UPDATE photo_albums SET updated_at = ",
+        now!(),
+        " WHERE id = $1"
+    ))
+    .bind(id)
+    .execute(&app.db)
+    .await?;
     if r.rows_affected() == 0 {
         return Err(AppError::NotFound);
     }
@@ -619,7 +711,7 @@ pub async fn add_to_album(
     touch(&app, id).await?;
     let added = sqlx::query(ADD)
         .bind(id)
-        .bind(&b.ids)
+        .bind(db::list(&b.ids))
         .execute(&app.db)
         .await?
         .rows_affected();
@@ -633,11 +725,26 @@ pub async fn remove_from_album(
     Json(b): Json<Ids>,
 ) -> JsonResult {
     touch(&app, id).await?;
-    sqlx::query("DELETE FROM photo_album_items WHERE album_id = $1 AND file_id = ANY($2)")
+    sqlx::query("DELETE FROM photo_album_items WHERE album_id = $1 AND file_id IN (SELECT value FROM json_each($2))")
         .bind(id)
-        .bind(&b.ids)
+        .bind(db::list(&b.ids))
         .execute(&app.db)
         .await?;
     app.invalidate();
     Ok(ok())
+}
+
+#[cfg(test)]
+mod id_tests {
+    use super::id_list;
+
+    #[test]
+    fn lists_of_ids() {
+        let turned = [(7, 90), (9, 270)].into();
+        assert_eq!(id_list("", &turned), "[]");
+        assert_eq!(
+            id_list("12,-7,9,8", &turned),
+            "[[12,false,0],[7,true,90],[9,false,270],[8,false,0]]"
+        );
+    }
 }

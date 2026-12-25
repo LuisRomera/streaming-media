@@ -4,11 +4,11 @@ use axum::{body::Body, http::Request};
 use common::{enc, ffmpeg, jpeg, server, TMDB_KEY};
 use serde_json::{json, Value};
 use std::time::Duration;
-use streaming_media::scanner;
+use streaming_media::{now, scanner};
 
 #[tokio::test]
 async fn authentication() {
-    let Some(s) = server(true).await else { return };
+    let s = server(true).await;
     for uri in [
         "/api/home",
         "/api/fs/roots",
@@ -74,12 +74,11 @@ async fn authentication() {
         s.call("GET", "/assets/gone.js", Value::Null).await.status,
         404
     );
-    s.db.drop().await;
 }
 
 #[tokio::test]
 async fn password_change() {
-    let Some(s) = server(true).await else { return };
+    let s = server(true).await;
     let login = |password: &'static str| {
         let s = &s;
         async move {
@@ -139,20 +138,19 @@ async fn password_change() {
     // It is stored hashed, and wins over the environment after a restart.
     let stored: String =
         sqlx::query_scalar("SELECT value FROM settings WHERE key = 'password_hash'")
-            .fetch_one(&s.db.pool)
+            .fetch_one(&s.db)
             .await
             .unwrap();
     assert!(stored.starts_with("$argon2id$"));
-    let loaded = streaming_media::api::load_password(&s.app.cfg, &s.db.pool)
+    let loaded = streaming_media::api::load_password(&s.app.cfg, &s.db)
         .await
         .unwrap();
     assert!(matches!(loaded, Some(streaming_media::api::Password::Argon2(h)) if h == stored));
-    s.db.drop().await;
 }
 
 #[tokio::test]
 async fn cross_origin_writes_are_rejected() {
-    let Some(s) = server(false).await else { return };
+    let s = server(false).await;
     for (origin, status) in [("http://evil.example", 403), ("http://nas:8096", 200)] {
         let req = Request::post("/api/auth/logout")
             .header("host", "nas:8096")
@@ -162,12 +160,11 @@ async fn cross_origin_writes_are_rejected() {
             status
         );
     }
-    s.db.drop().await;
 }
 
 #[tokio::test]
 async fn file_manager_is_confined() {
-    let Some(s) = server(false).await else { return };
+    let s = server(false).await;
     let m = s.media.to_str().unwrap().to_string();
     std::fs::write(s.media.parent().unwrap().join("secret"), "x").unwrap();
     std::fs::create_dir(s.media.join("d")).unwrap();
@@ -243,12 +240,11 @@ async fn file_manager_is_confined() {
         assert_eq!(r.status, 400, "{name}");
     }
     assert!(s.media.join("d").is_dir());
-    s.db.drop().await;
 }
 
 #[tokio::test]
 async fn chunked_upload_range_download_and_operations() {
-    let Some(s) = server(false).await else { return };
+    let s = server(false).await;
     let m = s.media.to_str().unwrap().to_string();
     let create =
         json!({"dir": m, "name": "new/sub/v.bin", "size": 10, "modified": "2019-03-04T05:06:07Z"});
@@ -332,7 +328,6 @@ async fn chunked_upload_range_download_and_operations() {
     .await;
     wait(|| !s.media.join("new").exists()).await;
     assert!(copy.exists());
-    s.db.drop().await;
 }
 
 async fn wait(done: impl Fn() -> bool) {
@@ -347,7 +342,7 @@ async fn wait(done: impl Fn() -> bool) {
 
 #[tokio::test]
 async fn photo_library() {
-    let Some(s) = server(false).await else { return };
+    let s = server(false).await;
     let dir = s.media.join("photos");
     jpeg(
         &dir.join("2020/a.jpg"),
@@ -621,12 +616,11 @@ async fn photo_library() {
     std::fs::create_dir(&dir).unwrap();
     s.scan(lib).await;
     assert_eq!(s.get("/api/photos/ids").await.as_array().unwrap().len(), 2);
-    s.db.drop().await;
 }
 
 #[tokio::test]
 async fn catalogue_pagination_progress_and_editing() {
-    let Some(s) = server(false).await else { return };
+    let s = server(false).await;
     let dir = s.media.join("films");
     std::fs::create_dir_all(&dir).unwrap();
     // Not real videos: they must be listed anyway.
@@ -720,12 +714,11 @@ async fn catalogue_pagination_progress_and_editing() {
         .call("POST", &format!("{uri}/match"), json!({"tmdb_id": 1}))
         .await;
     assert_eq!(r.status, 400, "TMDB not configured");
-    s.db.drop().await;
 }
 
 #[tokio::test]
 async fn video_streaming_hls_and_subtitles() {
-    let Some(s) = server(false).await else { return };
+    let s = server(false).await;
     let dir = s.media.join("tv/Show/Season 1");
     std::fs::create_dir_all(&dir).unwrap();
     let srt = s.media.join("x.srt");
@@ -908,12 +901,11 @@ async fn video_streaming_hls_and_subtitles() {
     .await;
     let home = s.get("/api/home").await;
     assert_eq!(home["next_up"][0]["number"], 2);
-    s.db.drop().await;
 }
 
 #[tokio::test]
 async fn music_library() {
-    let Some(s) = server(false).await else { return };
+    let s = server(false).await;
     let dir = s.media.join("music/Artist/Album");
     std::fs::create_dir_all(&dir).unwrap();
     for (n, ext) in [(1, "mp3"), (2, "flac"), (3, "m4a"), (4, "ogg"), (5, "wav")] {
@@ -1152,12 +1144,11 @@ async fn music_library() {
             .status,
         404
     );
-    s.db.drop().await;
 }
 
 #[tokio::test]
 async fn watcher_picks_up_changes() {
-    let Some(s) = server(false).await else { return };
+    let s = server(false).await;
     let dir = s.media.join("live");
     let id = s.library("photos", "live").await;
     s.ok(
@@ -1183,20 +1174,18 @@ async fn watcher_picks_up_changes() {
     count(1).await;
     std::fs::remove_dir_all(dir.join("sub")).unwrap();
     count(0).await;
-    s.db.drop().await;
 }
 
 #[tokio::test]
 async fn tmdb_settings() {
-    let Some(s) = server(true).await else { return };
+    let s = server(true).await;
     let uri = "/api/settings/tmdb";
     let key = json!({ "key": TMDB_KEY });
     for (method, uri) in [("GET", "/api/settings"), ("PUT", uri), ("DELETE", uri)] {
         assert_eq!(s.call(method, uri, key.clone()).await.status, 401);
     }
-    s.db.drop().await;
 
-    let Some(s) = server(false).await else { return };
+    let s = server(false).await;
     std::fs::create_dir_all(s.media.join("movies")).unwrap();
     let file = s.media.join("movies/Some Movie (2001).mp4");
     let made = ffmpeg(&[
@@ -1245,7 +1234,7 @@ async fn tmdb_settings() {
     let featured = || async { s.get("/api/home").await["featured"].clone() };
     assert_eq!(featured().await, json!([]));
     sqlx::query("UPDATE titles SET backdrop = 'x.webp'")
-        .execute(&s.db.pool)
+        .execute(&s.db)
         .await
         .unwrap();
     s.app.invalidate();
@@ -1259,7 +1248,7 @@ async fn tmdb_settings() {
     s.ok("PUT", uri, json!({ "language": "es-ES" })).await;
     s.idle().await;
     assert_eq!(title().await, "Movie es-ES");
-    let stored = streaming_media::settings::load(&s.app.cfg, &s.db.pool)
+    let stored = streaming_media::settings::load(&s.app.cfg, &s.db)
         .await
         .unwrap();
     assert_eq!(
@@ -1270,12 +1259,11 @@ async fn tmdb_settings() {
     let r = s.ok("DELETE", uri, Value::Null).await;
     assert_eq!(r["tmdb"]["configured"], false);
     assert_eq!(title().await, "Movie es-ES");
-    s.db.drop().await;
 }
 
 #[tokio::test]
 async fn new_episodes_get_metadata() {
-    let Some(s) = server(false).await else { return };
+    let s = server(false).await;
     let dir = s.media.join("tv/Some Show");
     std::fs::create_dir_all(&dir).unwrap();
     // Not real videos, but they are listed all the same.
@@ -1306,50 +1294,48 @@ async fn new_episodes_get_metadata() {
         [json!("Plot 1"), json!("Plot 2"), Value::Null]
     );
     let pending: i64 = sqlx::query_scalar("SELECT count(*) FROM episodes WHERE NOT looked_up")
-        .fetch_one(&s.db.pool)
+        .fetch_one(&s.db)
         .await
         .unwrap();
     assert_eq!(pending, 0, "unknown seasons aren't requested in every scan");
-    s.db.drop().await;
 }
 
 #[tokio::test]
 async fn full_scans_retry_failed_files() {
-    let Some(s) = server(false).await else { return };
+    let s = server(false).await;
     let path = s.media.join("photos/a.jpg");
     jpeg(&path, 50, 50, None, 1);
     let lib = s.library("photos", "photos").await;
     let status = || async {
         sqlx::query_scalar::<_, String>("SELECT scan_status FROM files")
-            .fetch_one(&s.db.pool)
+            .fetch_one(&s.db)
             .await
             .unwrap()
     };
     assert_eq!(status().await, "ok");
     // As left by a passing failure: the file itself doesn't change afterwards.
     sqlx::query("UPDATE files SET scan_status = 'error', scan_error = 'timed out'")
-        .execute(&s.db.pool)
+        .execute(&s.db)
         .await
         .unwrap();
     scanner::refresh_paths(&s.app, vec![path]).await.unwrap();
     assert_eq!(status().await, "error");
     s.scan(lib).await;
     assert_eq!(status().await, "ok");
-    s.db.drop().await;
 }
 
 /// A full scan deletes the files whose generation is older than its own, so an update that
 /// began before it must not take them back.
 #[tokio::test]
 async fn updates_keep_the_generation_of_a_newer_scan() {
-    let Some(s) = server(false).await else { return };
+    let s = server(false).await;
     let path = s.media.join("photos/a.jpg");
     jpeg(&path, 50, 50, None, 1);
     s.library("photos", "photos").await;
     let newer = i64::MAX;
     sqlx::query("UPDATE files SET scan_gen = $1")
         .bind(newer)
-        .execute(&s.db.pool)
+        .execute(&s.db)
         .await
         .unwrap();
     // First unchanged, then with new content.
@@ -1361,17 +1347,16 @@ async fn updates_keep_the_generation_of_a_newer_scan() {
             .await
             .unwrap();
         let generation: i64 = sqlx::query_scalar("SELECT scan_gen FROM files")
-            .fetch_one(&s.db.pool)
+            .fetch_one(&s.db)
             .await
             .unwrap();
         assert_eq!(generation, newer, "{size:?}");
     }
-    s.db.drop().await;
 }
 
 #[tokio::test]
 async fn rotation_is_saved() {
-    let Some(s) = server(false).await else { return };
+    let s = server(false).await;
     let dir = s.media.join("photos");
     std::fs::create_dir_all(&dir).unwrap();
     let photo = dir.join("a.png");
@@ -1401,7 +1386,7 @@ async fn rotation_is_saved() {
         async move {
             let id: i64 = sqlx::query_scalar("SELECT id FROM files WHERE name = $1")
                 .bind(name)
-                .fetch_one(&s.db.pool)
+                .fetch_one(&s.db)
                 .await
                 .unwrap();
             let items = s
@@ -1479,12 +1464,11 @@ async fn rotation_is_saved() {
         let info = s.get(&format!("/api/files/{id}/playback")).await;
         assert_eq!(info["rotation"], 270);
     }
-    s.db.drop().await;
 }
 
 #[tokio::test]
 async fn memories_and_map() {
-    let Some(s) = server(false).await else { return };
+    let s = server(false).await;
     let dir = s.media.join("photos");
     for (name, taken) in [
         ("a", "2020:12:25 10:00:00"),
@@ -1526,12 +1510,12 @@ async fn memories_and_map() {
         ("other", -17.0, -179.9),
     ] {
         sqlx::query(
-            "UPDATE photos SET latitude = $2, longitude = $3 FROM files f WHERE f.id = file_id AND f.name = $1",
+            "UPDATE photos AS p SET latitude = $2, longitude = $3 FROM files f WHERE f.id = p.file_id AND f.name = $1",
         )
         .bind(format!("{name}.jpg"))
         .bind(lat)
         .bind(lon)
-        .execute(&s.db.pool)
+        .execute(&s.db)
         .await
         .unwrap();
     }
@@ -1560,12 +1544,11 @@ async fn memories_and_map() {
             .await;
         assert_eq!(r.status, 400, "{bad}");
     }
-    s.db.drop().await;
 }
 
 #[tokio::test]
 async fn duplicates_keep_one_copy() {
-    let Some(s) = server(false).await else { return };
+    let s = server(false).await;
     let dir = s.media.join("photos");
     let photo = dir.join("a.jpg");
     jpeg(&photo, 60, 40, Some("2020:01:02 10:00:00"), 1);
@@ -1600,7 +1583,7 @@ async fn duplicates_keep_one_copy() {
         "{found}"
     );
     let id = |name: &'static str| {
-        let pool = s.db.pool.clone();
+        let pool = s.db.clone();
         async move {
             sqlx::query_scalar::<_, i64>("SELECT min(id) FROM files WHERE name = $1")
                 .bind(name)
@@ -1666,12 +1649,11 @@ async fn duplicates_keep_one_copy() {
         .await
         .unwrap();
     assert_eq!(find().await["copies"], 1);
-    s.db.drop().await;
 }
 
 #[tokio::test]
 async fn shared_albums() {
-    let Some(s) = server(true).await else { return };
+    let s = server(true).await;
     let dir = s.media.join("photos");
     jpeg(&dir.join("in.jpg"), 60, 40, None, 1);
     jpeg(&dir.join("out.jpg"), 60, 40, None, 1);
@@ -1701,7 +1683,7 @@ async fn shared_albums() {
     assert_eq!(call("POST", "/api/libraries".into(), lib).await.status, 200);
     s.idle().await;
     let id = |name: &'static str| {
-        let pool = s.db.pool.clone();
+        let pool = s.db.clone();
         async move {
             sqlx::query_scalar::<_, i64>("SELECT id FROM files WHERE name = $1")
                 .bind(name)
@@ -1746,10 +1728,13 @@ async fn shared_albums() {
     assert_eq!(status(format!("/api/files/{inside}/stream")).await, 401);
     assert_eq!(status(format!("{base}0")).await, 404);
 
-    sqlx::query("UPDATE shares SET expires_at = now() - interval '1 second'")
-        .execute(&s.db.pool)
-        .await
-        .unwrap();
+    sqlx::query(concat!(
+        "UPDATE shares SET expires_at = ",
+        now!("-1 second")
+    ))
+    .execute(&s.db)
+    .await
+    .unwrap();
     assert_eq!(status(base.clone()).await, 404);
     assert_eq!(status(format!("{base}/thumb/{inside}/md")).await, 404);
     assert_eq!(
@@ -1769,12 +1754,11 @@ async fn shared_albums() {
     )
     .await;
     assert_eq!(status(base).await, 404);
-    s.db.drop().await;
 }
 
 #[tokio::test]
 async fn watchlist() {
-    let Some(s) = server(false).await else { return };
+    let s = server(false).await;
     let dir = s.media.join("movies");
     std::fs::create_dir_all(&dir).unwrap();
     for name in ["One (2001).mp4", "Two (2002).mp4"] {
@@ -1826,12 +1810,11 @@ async fn watchlist() {
         .call("PUT", "/api/titles/9999/watchlist", json!({"listed": true}))
         .await;
     assert_eq!(missing.status, 404);
-    s.db.drop().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn radio_stations() {
-    let Some(s) = server(false).await else { return };
+    let s = server(false).await;
     let list = s.get("/api/music/radios").await;
     let list = list.as_array().unwrap();
     assert_eq!(list[0]["name"], "RockFM");
@@ -1875,19 +1858,68 @@ async fn radio_stations() {
     );
     let missing = s.call("PUT", "/api/music/radios/9999", edited).await;
     assert_eq!(missing.status, 404);
-    s.db.drop().await;
+}
+
+#[tokio::test]
+async fn radio_images() {
+    let s = server(false).await;
+    let first = || async { s.get("/api/music/radios").await[0].clone() };
+    let (id, before) = (first().await["id"].clone(), first().await);
+    assert_eq!(before["image"], Value::Null);
+    let photo = s.media.join("logo.jpg");
+    jpeg(&photo, 90, 60, None, 1);
+    let bytes = std::fs::read(&photo).unwrap();
+    let put = |id: Value, bytes: Vec<u8>| {
+        let req = Request::put(format!("/api/music/radios/{id}/image"))
+            .body(Body::from(bytes))
+            .unwrap();
+        s.send(req)
+    };
+    let stored = || std::fs::read_dir(s.app.cfg.data_dir.join("artwork")).map_or(0, |d| d.count());
+    assert_eq!(put(id.clone(), bytes.clone()).await.status, 200);
+    let image = first().await["image"].as_str().unwrap().to_owned();
+    let uri = format!("/api/artwork/{image}");
+    assert_eq!(s.call("GET", &uri, Value::Null).await.status, 200);
+    // Editing the station keeps it, and another one takes the place of its file.
+    let body = json!({"name": "Rock", "url": before["url"], "genre": null});
+    s.ok("PUT", &format!("/api/music/radios/{id}"), body).await;
+    assert_eq!(first().await["image"], image);
+    assert_eq!(put(id.clone(), bytes.clone()).await.status, 200);
+    assert_ne!(first().await["image"], image);
+    assert_eq!(s.call("GET", &uri, Value::Null).await.status, 404);
+    assert_eq!(put(id.clone(), b"not an image".to_vec()).await.status, 400);
+    assert_eq!(put(json!(9999), bytes.clone()).await.status, 404);
+    assert_eq!(stored(), 1);
+    // Removed on purpose isn't the same as never had, for the search of logos.
+    s.ok(
+        "DELETE",
+        &format!("/api/music/radios/{id}/image"),
+        json!({}),
+    )
+    .await;
+    assert_eq!((first().await["image"].clone(), stored()), (Value::Null, 0));
+    let kept: Option<String> = sqlx::query_scalar("SELECT image FROM radios WHERE id = $1")
+        .bind(id.as_i64())
+        .fetch_one(&s.db)
+        .await
+        .unwrap();
+    assert_eq!(kept.as_deref(), Some(""));
+    assert_eq!(put(id.clone(), bytes).await.status, 200);
+    s.ok("DELETE", &format!("/api/music/radios/{id}"), json!({}))
+        .await;
+    assert_eq!(stored(), 0);
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn trash_keeps_what_was_deleted() {
-    let Some(s) = server(false).await else { return };
+    let s = server(false).await;
     let dir = s.media.join("photos");
     let photo = dir.join("trip/a.jpg");
     jpeg(&photo, 60, 40, Some("2020:01:02 10:00:00"), 1);
     jpeg(&dir.join("trip/b.jpg"), 60, 40, None, 1);
     s.library("photos", "photos").await;
     let id = |name: &'static str| {
-        let pool = s.db.pool.clone();
+        let pool = s.db.clone();
         async move {
             sqlx::query_scalar::<_, i64>("SELECT id FROM files WHERE name = $1")
                 .bind(name)
@@ -1972,7 +2004,7 @@ async fn trash_keeps_what_was_deleted() {
     assert_eq!(r, json!({"restored": [back], "failed": []}));
     for _ in 0..200 {
         let left: i64 = sqlx::query_scalar("SELECT count(*) FROM trash")
-            .fetch_one(&s.db.pool)
+            .fetch_one(&s.db)
             .await
             .unwrap();
         if left == 1 {
@@ -1999,19 +2031,18 @@ async fn trash_keeps_what_was_deleted() {
         s.get("/api/trash").await["items"].as_array().unwrap().len(),
         1
     );
-    sqlx::query("UPDATE trash SET deleted_at = now() - interval '31 days'")
-        .execute(&s.db.pool)
+    sqlx::query(concat!("UPDATE trash SET deleted_at = ", now!("-31 days")))
+        .execute(&s.db)
         .await
         .unwrap();
     streaming_media::trash::purge(&s.app).await.unwrap();
     assert_eq!(s.get("/api/trash").await["items"], json!([]));
     assert_eq!(std::fs::read_dir(&hidden).unwrap().count(), 0);
-    s.db.drop().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn downloaded_subtitles() {
-    let Some(s) = server(false).await else { return };
+    let s = server(false).await;
     let file = s.media.join("shows/Some Show/Some.Show.S01E01.mp4");
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
     if !ffmpeg(&[
@@ -2029,7 +2060,7 @@ async fn downloaded_subtitles() {
     }
     s.library("shows", "shows").await;
     let id: i64 = sqlx::query_scalar("SELECT id FROM files")
-        .fetch_one(&s.db.pool)
+        .fetch_one(&s.db)
         .await
         .unwrap();
     let playback = format!("/api/files/{id}/playback");
@@ -2123,12 +2154,11 @@ async fn downloaded_subtitles() {
     assert_eq!(s.get(&playback).await["subtitle_search"]["auto"], false);
     let r = s.ok("DELETE", "/api/settings/subtitles", Value::Null).await;
     assert_eq!(r["subtitles"]["configured"], false);
-    s.db.drop().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn openings_are_found() {
-    let Some(s) = server(false).await else { return };
+    let s = server(false).await;
     let dir = s.media.join("shows/Some Show");
     std::fs::create_dir_all(&dir).unwrap();
     // A melody of 20 seconds inside different sounds, in several formats.
@@ -2170,7 +2200,7 @@ async fn openings_are_found() {
     for (name, before) in [("1.mp4", 6), ("2.mkv", 10), ("3.mp4", 1)] {
         let id: i64 = sqlx::query_scalar("SELECT id FROM files WHERE name LIKE '%' || $1")
             .bind(name)
-            .fetch_one(&s.db.pool)
+            .fetch_one(&s.db)
             .await
             .unwrap();
         let intro = s.get(&format!("/api/files/{id}/playback")).await["intro"].clone();
@@ -2179,13 +2209,12 @@ async fn openings_are_found() {
             assert!((found - at * 1000).abs() < 1500, "{name} {intro}");
         }
     }
-    s.db.drop().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn photos_and_titles_can_be_deleted() {
     use std::os::unix::fs::PermissionsExt;
-    let Some(s) = server(false).await else { return };
+    let s = server(false).await;
     let (dir, movies) = (s.media.join("photos"), s.media.join("movies"));
     for name in ["IMG_1.JPG", "b.jpg", "locked/c.jpg"] {
         jpeg(&dir.join(name), 60, 40, Some("2020:01:02 10:00:00"), 1);
@@ -2204,7 +2233,7 @@ async fn photos_and_titles_can_be_deleted() {
     s.library("photos", "photos").await;
     s.library("movies", "movies").await;
     let id = |name: &'static str| {
-        let pool = s.db.pool.clone();
+        let pool = s.db.clone();
         async move {
             sqlx::query_scalar::<_, i64>("SELECT id FROM files WHERE name = $1")
                 .bind(name)
@@ -2258,12 +2287,11 @@ async fn photos_and_titles_can_be_deleted() {
             .await;
         assert_eq!(r.status, 400);
     }
-    s.db.drop().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn live_photos() {
-    let Some(s) = server(false).await else { return };
+    let s = server(false).await;
     let dir = s.media.join("photos");
     jpeg(
         &dir.join("IMG_1.JPG"),
@@ -2293,7 +2321,7 @@ async fn live_photos() {
     }
     s.library("photos", "photos").await;
     let id = |name: &'static str| {
-        let pool = s.db.pool.clone();
+        let pool = s.db.clone();
         async move {
             sqlx::query_scalar::<_, i64>("SELECT id FROM files WHERE name = $1")
                 .bind(name)
@@ -2329,10 +2357,97 @@ async fn live_photos() {
     .await;
     for _ in 0..100 {
         if items().await.as_array().unwrap().len() == 5 {
-            s.db.drop().await;
             return;
         }
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     }
     panic!("still together");
+}
+
+/// Marks favorites and corrects dates while eight files are indexed at a time: writing has to
+/// wait for its turn, not fail.
+#[tokio::test]
+async fn changes_during_a_scan() {
+    let s = server(false).await;
+    for i in 0..120 {
+        jpeg(&s.media.join(format!("photos/{i}.jpg")), 40, 30, None, 1);
+    }
+    let lib = s.library("photos", "photos").await;
+    let ids: Vec<i64> = sqlx::query_scalar("SELECT file_id FROM photos ORDER BY 1")
+        .fetch_all(&s.db)
+        .await
+        .unwrap();
+    assert_eq!(ids.len(), 120);
+    s.ok(
+        "POST",
+        &format!("/api/libraries/{lib}/scan"),
+        json!({ "mode": "metadata" }),
+    )
+    .await;
+    let change = |id: i64| {
+        let s = &s;
+        async move {
+            s.ok(
+                "POST",
+                "/api/photos/favorite",
+                json!({ "ids": [id], "favorite": true }),
+            )
+            .await;
+            s.ok(
+                "POST",
+                "/api/photos/dates",
+                json!({ "ids": [id], "source": "date", "date": "2001-02-03" }),
+            )
+            .await;
+            s.get("/api/photos/buckets").await;
+        }
+    };
+    futures::future::join_all(ids.iter().map(|id| change(*id))).await;
+    s.idle().await;
+    let saved: (i64, i64, i64) = sqlx::query_as(
+        "SELECT sum(favorite), sum(sort_day = '2001-02-03'), (SELECT count(*) FROM files WHERE scan_status <> 'ok') FROM photos",
+    )
+    .fetch_one(&s.db)
+    .await
+    .unwrap();
+    assert_eq!(saved, (120, 120, 0));
+}
+
+/// Three letters or more use another index than one or two.
+#[tokio::test]
+async fn photos_are_found_by_name() {
+    let s = server(false).await;
+    for name in [
+        "Playa/a_1.jpg",
+        "Playa/b%2.jpg",
+        "Monte/ZQ.jpg",
+        "Monte/c.jpg",
+    ] {
+        jpeg(&s.media.join("photos").join(name), 40, 30, None, 1);
+    }
+    s.library("photos", "photos").await;
+    let found = |q: &'static str| {
+        let s = &s;
+        async move {
+            let r = s.get(&format!("/api/search?q={}", enc(q.as_ref()))).await;
+            r["photos"].as_array().unwrap().len()
+        }
+    };
+    for (q, n) in [
+        ("playa", 2),
+        ("yA/", 2),
+        ("zq.JPG", 1),
+        ("zq", 1),
+        ("mo", 2),
+        ("pg", 4),
+        // Characters with a meaning of their own, and the folder of the library, which doesn't count.
+        ("_1", 1),
+        ("%", 1),
+        ("b%2", 1),
+        ("ph", 0),
+        ("photos", 0),
+        ("xx", 0),
+    ] {
+        assert_eq!(found(q).await, n, "{q}");
+    }
 }

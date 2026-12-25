@@ -1,13 +1,14 @@
 //! Streaming, thumbnails, subtitles, HLS sessions and progress.
 use super::{media_path, ok, subtitles as downloads, JsonResult, Query};
 use crate::{
+    db,
     error::{ApiResult, AppError},
     media_processing::{
         ffmpeg::Stream,
         images::{self, Size},
     },
     metadata::{artwork as store, opensubtitles},
-    scanner,
+    now, scanner,
     state::AppState,
     streaming::{self, hls, subtitles as subs},
 };
@@ -64,9 +65,10 @@ pub async fn info(State(app): State<AppState>, Path(id): Path<i64>) -> JsonResul
     let path = media_path(&app, id).await?;
     type Row = (String, i64, i64, Value, i16, Option<i32>, Option<i32>, bool);
     let (name, size, duration, streams, rotation, intro_start, intro_end, searched): Row =
-        sqlx::query_as(
-            "SELECT name, size, duration_ms, streams, rotation, intro_start, intro_end,
-                COALESCE(subtitles_at > now() - interval '7 days', false) FROM files WHERE id = $1",
+        sqlx::query_as(concat!(
+            "SELECT name, size, duration_ms, streams, rotation, intro_start, intro_end, COALESCE(subtitles_at > ",
+            now!("-7 days"),
+            ", false) FROM files WHERE id = $1")
         )
         .bind(id)
         .fetch_one(&app.db)
@@ -78,12 +80,13 @@ pub async fn info(State(app): State<AppState>, Path(id): Path<i64>) -> JsonResul
             .fetch_optional(&app.db)
             .await?
             .unwrap_or_default();
-    let title: Option<Value> = sqlx::query_scalar(&super::as_json(
+    let title: Option<Value> = sqlx::query(
         "SELECT t.id, t.title, t.kind, t.year, t.poster, e.season, e.number, e.name AS episode
          FROM title_files tf JOIN titles t ON t.id = tf.title_id LEFT JOIN episodes e ON e.id = tf.episode_id
          WHERE tf.file_id = $1 ORDER BY e.season, e.number LIMIT 1",
-    ))
+    )
     .bind(id)
+    .try_map(db::object)
     .fetch_optional(&app.db)
     .await?;
     let mut neighbours = [None::<i64>, None];
@@ -371,12 +374,13 @@ pub async fn progress(
 ) -> JsonResult {
     // The last minutes are credits.
     let watched = p.duration_ms > 0 && p.position_ms as f64 >= p.duration_ms as f64 * 0.93;
-    sqlx::query(
+    sqlx::query(concat!(
         "INSERT INTO playback_progress (file_id, position_ms, watched)
          SELECT id, CASE WHEN $3 THEN 0 ELSE $2 END, $3 FROM files WHERE id = $1
          ON CONFLICT (file_id) DO UPDATE SET position_ms = EXCLUDED.position_ms,
-             watched = EXCLUDED.watched, updated_at = now()",
-    )
+             watched = EXCLUDED.watched, updated_at = ",
+        now!()
+    ))
     .bind(id)
     .bind(p.position_ms.max(0))
     .bind(watched)

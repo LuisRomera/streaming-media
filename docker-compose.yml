@@ -9,7 +9,8 @@ services:
     ports:
       - "${PORT:-8096}:8096"
     environment:
-      DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL in .env}
+      # Only for the first start after a version that used PostgreSQL. See docker-compose.import.yml.
+      DATABASE_URL: ${DATABASE_URL:-}
       MEDIA_ROOTS: /media/videos,/media/photos,/media/music
       AUTH_PASSWORD: ${AUTH_PASSWORD:-}
       AUTH_DISABLED: ${AUTH_DISABLED:-false}
@@ -26,7 +27,7 @@ services:
       MAX_TRANSCODES: ${MAX_TRANSCODES:-3}
       TRANSCODE_PRESET: ${TRANSCODE_PRESET:-veryfast}
       CACHE_MAX_GB: ${CACHE_MAX_GB:-5}
-      DB_MAX_CONNECTIONS: ${DB_MAX_CONNECTIONS:-16}
+      DB_MAX_CONNECTIONS: ${DB_MAX_CONNECTIONS:-8}
       TZ: ${TZ:-UTC}
       RUST_LOG: ${RUST_LOG:-}
     volumes:
@@ -34,40 +35,6 @@ services:
       - ${VIDEOS_DIR:?set VIDEOS_DIR in .env}:/media/videos:${MEDIA_MODE:-ro}
       - ${PHOTOS_DIR:?set PHOTOS_DIR in .env}:/media/photos:${PHOTOS_MODE:-${MEDIA_MODE:-ro}}
       - ${MUSIC_DIR:?set MUSIC_DIR in .env}:/media/music:${MEDIA_MODE:-ro}
-    networks:
-      - default
-      - db
-    depends_on:
-      postgres:
-        condition: service_healthy
-        required: false
-
-  # Only started with `docker compose --profile with-db up -d`.
-  postgres:
-    image: postgres:16-alpine
-    profiles: ["with-db"]
-    restart: unless-stopped
-    environment:
-      POSTGRES_USER: media
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
-      POSTGRES_DB: media
-    volumes:
-      - postgres:/var/lib/postgresql/data
-    networks:
-      db:
-        aliases: [media-postgres]
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U media -d media"]
-      interval: 5s
-      timeout: 3s
-      retries: 20
-
-networks:
-  # Docker network of the PostgreSQL container.
-  db:
-    external: true
-    name: ${DB_NETWORK:-media-db}
 
 volumes:
   data:
-  postgres:

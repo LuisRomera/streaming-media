@@ -193,10 +193,18 @@ public extension APIClient {
     nonisolated func deletePlaylist(_ id: MediaID) async throws { try await delete("/music/playlists/\(id)") }
 
     /// Adds a station, or changes it if it already has an identifier.
-    nonisolated func saveRadio(_ id: MediaID?, name: String, url: String, genre: String?) async throws {
+    @discardableResult
+    nonisolated func saveRadio(_ id: MediaID?, name: String, url: String, genre: String?) async throws -> MediaID {
         struct Body: Encodable, Sendable { var name, url: String; var genre: String? }
         let body = Body(name: name, url: url, genre: genre)
-        if let id { try await send("PUT", "/music/radios/\(id)", body, as: Acknowledged.self) } else { try await send("POST", "/music/radios", body, as: Created.self) }
+        guard let id else { return try await send("POST", "/music/radios", body, as: Created.self).id }
+        try await send("PUT", "/music/radios/\(id)", body, as: Acknowledged.self)
+        return id
+    }
+    /// Changes the picture of a station, a PNG or a JPEG, or removes it.
+    nonisolated func setRadioImage(_ id: MediaID, _ image: Data?) async throws {
+        guard let image else { return try await delete("/music/radios/\(id)/image") }
+        _ = try await data("PUT", "/music/radios/\(id)/image", body: image, type: "application/octet-stream", timeout: 60)
     }
     nonisolated func deleteRadio(_ id: MediaID) async throws { try await delete("/music/radios/\(id)") }
 

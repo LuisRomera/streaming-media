@@ -9,6 +9,7 @@ mod photos;
 mod playback;
 mod plays;
 mod radios;
+pub use radios::logos as radio_logos;
 mod settings;
 mod shares;
 mod subtitles;
@@ -57,11 +58,6 @@ pub type JsonResult = ApiResult<Json<Value>>;
 
 pub fn ok() -> Json<Value> {
     Json(json!({ "ok": true }))
-}
-
-/// Makes a query return each row as one JSON object.
-pub fn as_json(sql: &str) -> String {
-    format!("SELECT to_jsonb(x) FROM ({sql}) x")
 }
 
 /// Serves a value from the hot cache, computing it on a miss.
@@ -199,6 +195,10 @@ pub fn router(app: AppState) -> Router {
         .route(
             "/music/radios/{id}",
             put(radios::edit).delete(radios::remove),
+        )
+        .route(
+            "/music/radios/{id}/image",
+            put(radios::image).delete(radios::remove_image),
         )
         // photos
         .route("/photos/buckets", get(photos::buckets))

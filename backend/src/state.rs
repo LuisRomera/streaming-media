@@ -2,6 +2,7 @@
 use crate::{
     api::Password,
     config::Config,
+    db::Db,
     events::Events,
     file_manager::Roots,
     metadata::opensubtitles::Login,
@@ -11,7 +12,6 @@ use crate::{
 };
 use moka::future::Cache;
 use serde_json::Value;
-use sqlx::PgPool;
 use std::{
     sync::{Arc, PoisonError, RwLock},
     time::Duration,
@@ -22,7 +22,7 @@ pub type AppState = Arc<App>;
 
 pub struct App {
     pub cfg: Config,
-    pub db: PgPool,
+    pub db: Db,
     pub http: reqwest::Client,
     pub roots: Roots,
     pub events: Events,
@@ -69,11 +69,7 @@ where
 }
 
 impl App {
-    pub async fn new(
-        cfg: Config,
-        db: PgPool,
-        password: Option<Password>,
-    ) -> anyhow::Result<AppState> {
+    pub async fn new(cfg: Config, db: Db, password: Option<Password>) -> anyhow::Result<AppState> {
         let contact = cfg
             .musicbrainz_contact
             .as_deref()

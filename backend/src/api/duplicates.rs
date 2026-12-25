@@ -1,6 +1,7 @@
 //! Photos and videos stored more than once with exactly the same content.
 use super::JsonResult;
 use crate::{
+    db,
     error::{ApiResult, AppError},
     scanner,
     state::AppState,
@@ -10,7 +11,7 @@ use anyhow::Result;
 use axum::{extract::State, Json};
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::{
     fs::File,
@@ -90,7 +91,7 @@ async fn hash_one(
         .bind(id)
         .bind(hash)
         .bind(size)
-        .bind(mtime)
+        .bind(db::utc(mtime))
         .execute(&app.db)
         .await?;
     Ok(())
@@ -100,27 +101,29 @@ async fn hash_one(
 /// organised, else the one that was there first.
 pub async fn list(State(app): State<AppState>) -> JsonResult {
     let running = *app.hashing.lock().unwrap_or_else(PoisonError::into_inner);
-    let mut found: Value = sqlx::query_scalar(
-        "WITH one AS (
-            SELECT DISTINCT ON (f.path) f.id, f.path, f.name, f.dir, f.size, f.content_hash, f.rotation, f.added_at,
+    let mut found = sqlx::query(
+        "WITH files_once AS (
+            SELECT f.id, f.path, f.name, f.dir, f.size, f.content_hash, f.rotation, f.added_at,
                 p.sort_at, p.is_video, p.favorite, p.corrected_at,
                 (SELECT count(*) FROM photo_album_items i WHERE i.file_id = f.id) AS albums,
-                EXISTS (SELECT 1 FROM photos m WHERE m.still_id = f.id) AS live
-            FROM files f JOIN photos p ON p.file_id = f.id WHERE f.content_hash IS NOT NULL AND p.still_id IS NULL ORDER BY f.path, f.id),
-         sets AS (
+                EXISTS (SELECT 1 FROM photos m WHERE m.still_id = f.id) AS live,
+                row_number() OVER (PARTITION BY f.path ORDER BY f.id) AS again
+            FROM files f JOIN photos p ON p.file_id = f.id WHERE f.content_hash IS NOT NULL AND p.still_id IS NULL),
+         sets AS MATERIALIZED (
             SELECT max(size) AS size, count(*) AS n, max(sort_at) AS newest,
-                jsonb_agg(jsonb_build_object('id', id, 'name', name, 'path', path, 'dir', dir, 'rotation', rotation,
-                    'is_video', is_video, 'favorite', favorite, 'albums', albums,
+                json_group_array(json_object('id', id, 'name', name, 'path', path, 'dir', dir, 'rotation', rotation,
+                    'is_video', json(iif(is_video, 'true', 'false')), 'favorite', json(iif(favorite, 'true', 'false')), 'albums', albums,
                     'taken_at', CASE WHEN sort_at >= '0002-01-01' THEN sort_at END)
                     ORDER BY live DESC, favorite DESC, albums > 0 DESC, rotation <> 0 DESC, corrected_at IS NOT NULL DESC, added_at, id) AS files
-            FROM one GROUP BY content_hash HAVING count(*) > 1)
-         SELECT jsonb_build_object(
-            'groups', (SELECT COALESCE(jsonb_agg(jsonb_build_object('size', size, 'files', files)), '[]')
-                FROM (SELECT * FROM sets ORDER BY newest DESC, files LIMIT 100) x),
-            'total', (SELECT count(*) FROM sets),
-            'copies', (SELECT COALESCE(sum(n - 1), 0)::bigint FROM sets),
-            'bytes', (SELECT COALESCE(sum((n - 1) * size), 0)::bigint FROM sets))",
+            FROM files_once WHERE again = 1 GROUP BY content_hash HAVING count(*) > 1)
+         SELECT
+            (SELECT json_group_array(json_object('size', size, 'files', json(files)) ORDER BY newest DESC, files)
+                FROM (SELECT * FROM sets ORDER BY newest DESC, files LIMIT 100)) AS \"groups:json\",
+            (SELECT count(*) FROM sets) AS total,
+            (SELECT COALESCE(sum(n - 1), 0) FROM sets) AS copies,
+            (SELECT COALESCE(sum((n - 1) * size), 0) FROM sets) AS bytes",
     )
+    .try_map(db::object)
     .fetch_one(&app.db)
     .await?;
     found["running"] = running
@@ -223,7 +226,7 @@ async fn remove_one(app: &AppState, keep: i64, id: i64) -> ApiResult<Vec<PathBuf
     .execute(&mut *tx)
     .await?;
     sqlx::query(
-        "UPDATE photos k SET favorite = k.favorite OR c.favorite, corrected_at = COALESCE(k.corrected_at, c.corrected_at)
+        "UPDATE photos AS k SET favorite = k.favorite OR c.favorite, corrected_at = COALESCE(k.corrected_at, c.corrected_at)
          FROM photos c WHERE k.file_id = $1 AND c.file_id = $2",
     )
     .bind(keep)

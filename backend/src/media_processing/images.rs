@@ -329,6 +329,63 @@ pub fn save_artwork(bytes: &[u8], max: u32, dest: &Path) -> Result<()> {
     write_atomic(dest, &encode_webp(&resize(&img, w, h)?, 82.0)?)
 }
 
+/// Stores the picture of a radio station as a square WebP without transparency, at most `max` pixels
+/// wide. Logos are shown whole, on a background that suits them, and photos are cropped.
+pub fn save_logo(bytes: &[u8], max: u32, dest: &Path) -> Result<()> {
+    let img = normalise(load_bytes(bytes)?.into_upright());
+    let (w, h) = (img.width().max(1), img.height().max(1));
+    let scale = (f64::from(max) / f64::from(w.min(h))).min(1.0);
+    let size = |n: u32| ((f64::from(n) * scale).round() as u32).clamp(1, 4 * max);
+    let img = resize(&img, size(w), size(h))?.into_rgba8();
+    let (w, h) = img.dimensions();
+
+    // What there is in the middle of each side, not right at the edge, which can be blurred. All of
+    // it solid is a background of its own, even if the corners are round.
+    let (x, y) = (w * 3 / 100, h * 3 / 100);
+    let sides = [
+        (w / 2, y),
+        (w / 2, h - 1 - y),
+        (x, h / 2),
+        (w - 1 - x, h / 2),
+    ]
+    .map(|(x, y)| *img.get_pixel(x, y));
+    let solid = sides.iter().all(|p| p[3] > 250);
+    let even = sides
+        .iter()
+        .all(|p| (0..3).all(|c| p[c].abs_diff(sides[0][c]) < 24));
+    let clear = img.pixels().any(|p| p[3] < 250);
+    let back = if solid {
+        image::Rgba([sides[0][0], sides[0][1], sides[0][2], 255])
+    } else if light(&img) {
+        image::Rgba([24, 26, 32, 255])
+    } else {
+        image::Rgba([255; 4])
+    };
+    let crop = solid && !even && !clear;
+    let side = match (crop, solid) {
+        (true, _) => w.min(h),
+        (_, true) => w.max(h),
+        // Loose letters and drawings don't touch the edge.
+        _ => (f64::from(w.max(h)) * 1.2) as u32,
+    };
+    let mut square = image::RgbaImage::from_pixel(side, side, back);
+    let middle = |n: u32| (i64::from(side) - i64::from(n)) / 2;
+    image::imageops::overlay(&mut square, &img, middle(w), middle(h));
+    let square = DynamicImage::ImageRgb8(DynamicImage::ImageRgba8(square).into_rgb8());
+    let side = side.min(max);
+    write_atomic(dest, &encode_webp(&resize(&square, side, side)?, 86.0)?)
+}
+
+/// Whether what can be seen of a picture would be lost on white.
+fn light(img: &image::RgbaImage) -> bool {
+    let (mut seen, mut light) = (0u64, 0u64);
+    for p in img.pixels().filter(|p| p[3] > 128) {
+        seen += 1;
+        light += u64::from(p.0[..3].iter().all(|c| *c > 215));
+    }
+    light * 3 > seen
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -354,6 +411,52 @@ mod tests {
         assert_eq!(dims(Size::Large).0, 2048);
         remove_thumbs(tmp.path(), 7);
         assert!(!thumb_path(tmp.path(), 7, Size::Small).exists());
+    }
+
+    #[test]
+    fn logos_are_square_and_solid() {
+        let tmp = tempfile::tempdir().unwrap();
+        let logo = |img: DynamicImage| {
+            let (mut png, dest) = (Vec::new(), tmp.path().join("a.webp"));
+            img.write_to(&mut Cursor::new(&mut png), image::ImageFormat::Png)
+                .unwrap();
+            save_logo(&png, 600, &dest).unwrap();
+            let img = image::open(dest).unwrap();
+            assert!(!img.color().has_alpha());
+            img.into_rgb8()
+        };
+        let near = |p: &image::Rgb<u8>, c: [u8; 3]| (0..3).all(|i| p[i].abs_diff(c[i]) < 12);
+        let drawing = |c: [u8; 4]| {
+            image::RgbaImage::from_fn(300, 100, |x, y| {
+                image::Rgba(if (40..260).contains(&x) && (20..80).contains(&y) {
+                    c
+                } else {
+                    [0; 4]
+                })
+            })
+        };
+        // White letters need a dark background, and the rest a white one.
+        let white = logo(drawing([255; 4]).into());
+        assert_eq!(white.dimensions(), (360, 360));
+        assert!(
+            near(white.get_pixel(5, 5), [24, 26, 32]) && near(white.get_pixel(180, 180), [255; 3])
+        );
+        let red = logo(drawing([200, 0, 0, 255]).into());
+        assert!(near(red.get_pixel(5, 5), [255; 3]) && near(red.get_pixel(180, 180), [200, 0, 0]));
+        // Round corners are filled with the same colour.
+        let icon = image::RgbaImage::from_fn(100, 100, |x, y| {
+            let corner = x.min(99 - x) + y.min(99 - y) < 12;
+            image::Rgba(if corner { [0; 4] } else { [10, 90, 200, 255] })
+        });
+        let icon = logo(icon.into());
+        assert!(icon.dimensions() == (100, 100) && near(icon.get_pixel(0, 0), [10, 90, 200]));
+        // A wide logo on its own colour is completed, and a photo is cropped.
+        let wide = image::RgbImage::from_pixel(200, 50, image::Rgb([250, 220, 20]));
+        assert_eq!(logo(wide.into()).dimensions(), (200, 200));
+        let photo =
+            image::RgbImage::from_fn(2000, 1000, |x, _| image::Rgb([(x / 8) as u8, 60, 90]));
+        assert_eq!(logo(photo.into()).dimensions(), (600, 600));
+        assert!(save_logo(b"<svg/>", 600, &tmp.path().join("b.webp")).is_err());
     }
 
     #[test]
