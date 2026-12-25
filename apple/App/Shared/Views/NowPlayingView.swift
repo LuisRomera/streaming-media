@@ -15,6 +15,29 @@ struct NowPlayingView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        Group {
+            if nav.retroPlayer {
+                RetroPlayerView()
+            } else {
+                modernBody
+            }
+        }
+        #if !os(tvOS)
+        .offset(y: drag)
+        .gesture(DragGesture(minimumDistance: 20).onChanged { drag = max(0, $0.translation.height) }.onEnded { g in
+            if g.translation.height > 140 || g.predictedEndTranslation.height > 400 { nav.showsPlayer = false } else { withAnimation(Theme.spring) { drag = 0 } }
+        })
+        .accessibilityAction(.escape) { nav.showsPlayer = false }
+        .background { KeyActions(actions: [(.escape, { nav.showsPlayer = false })]) }
+        #else
+        .onExitCommand { nav.showsPlayer = false }
+        .onPlayPauseCommand { app.audio.toggle() }
+        #endif
+        .onChange(of: app.audio.hasQueue) { _, has in if !has { nav.showsPlayer = false } }
+    }
+
+    @ViewBuilder
+    private var modernBody: some View {
         let track = app.audio.current
         GeometryReader { g in
             let wide = g.size.width > 700
@@ -57,18 +80,6 @@ struct NowPlayingView: View {
         .foregroundStyle(.white).tint(.white)
         .environment(\.colorScheme, .dark)
         .animation(reduceMotion ? nil : Theme.spring, value: panel)
-        #if !os(tvOS)
-        .offset(y: drag)
-        .gesture(DragGesture(minimumDistance: 20).onChanged { drag = max(0, $0.translation.height) }.onEnded { g in
-            if g.translation.height > 140 || g.predictedEndTranslation.height > 400 { nav.showsPlayer = false } else { withAnimation(Theme.spring) { drag = 0 } }
-        })
-        .accessibilityAction(.escape) { nav.showsPlayer = false }
-        .background { KeyActions(actions: [(.escape, { nav.showsPlayer = false })]) }
-        #else
-        .onExitCommand { nav.showsPlayer = false }
-        .onPlayPauseCommand { app.audio.toggle() }
-        #endif
-        .onChange(of: app.audio.hasQueue) { _, has in if !has { nav.showsPlayer = false } }
     }
 
     private func artwork(_ track: Track?, side: CGFloat) -> some View {
@@ -113,6 +124,7 @@ struct PlayerControls: View {
     @Binding var panel: NowPlayingView.Panel
     var showsTitle = true
     @Environment(AppModel.self) private var app
+    @Environment(Navigator.self) private var nav
 
     var body: some View {
         let audio = app.audio, track = audio.current
@@ -143,6 +155,14 @@ struct PlayerControls: View {
             #endif
             HStack {
                 panelButton(.lyrics, "Lyrics", "quote.bubble")
+                Spacer()
+                Button("Retro Player", systemImage: "waveform.and.magnifyingglass") { nav.retroPlayer = true }
+                    #if os(tvOS)
+                    .labelStyle(.iconOnly).frame(width: 40, height: 40)
+                    #else
+                    .buttonStyle(.icon)
+                    #endif
+                    .accessibilityLabel("Retro Player")
                 Spacer()
                 #if !os(tvOS)
                 RoutePicker().frame(width: 40, height: 40).accessibilityLabel("AirPlay")

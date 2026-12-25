@@ -248,13 +248,46 @@ struct PlayButtons: View {
 }
 
 /// Small notices at the top of the window.
+/// Photos or videos that the person is about to delete.
+struct PendingDeletion {
+    /// "this photo", "“Aurora”", "3 items"
+    var name: String
+    var detail: String?
+    var files: [MediaID]
+
+    static func photos(_ photos: [Photo]) -> Self {
+        .init(name: photos.count == 1 ? photos[0].isVideo ? "this video" : "this photo" : "\(photos.count) items", files: photos.map(\.id))
+    }
+}
+extension View {
+    /// Asks before moving files to the trash of the server. `done` gets the ones that are gone.
+    func confirmDeletion(_ pending: Binding<PendingDeletion?>, done: @escaping (Set<MediaID>) -> Void) -> some View { modifier(DeletionDialog(pending: pending, done: done)) }
+}
+private struct DeletionDialog: ViewModifier {
+    @Binding var pending: PendingDeletion?
+    let done: (Set<MediaID>) -> Void
+    @Environment(AppModel.self) private var app
+    func body(content: Content) -> some View {
+        content.confirmationDialog("Delete \(pending?.name ?? "")?", isPresented: Binding { pending != nil } set: { if !$0 { pending = nil } }, titleVisibility: .visible, presenting: pending) { item in
+            Button("Move to Trash", role: .destructive) {
+                Task {
+                    let gone = await app.delete(item.files)
+                    guard !gone.isEmpty else { return }
+                    done(gone)
+                    app.contentsChanged()
+                }
+            }
+        } message: { Text([$0.detail, "It will be deleted from your server. You can recover it from its trash for 30 days."].compactMap(\.self).joined(separator: "\n")) }
+    }
+}
+
 struct ToastOverlay: View {
     @Environment(AppModel.self) private var app
     var body: some View {
         VStack {
             if let toast = app.toast {
                 Label(toast.message, systemImage: toast.symbol)
-                    .font(.subheadline.weight(.medium)).lineLimit(3)
+                    .font(.subheadline.weight(.medium)).lineLimit(toast.isError ? 6 : 3)
                     .foregroundStyle(toast.isError ? AnyShapeStyle(.orange) : AnyShapeStyle(.primary))
                     .padding(.horizontal, 18).padding(.vertical, 12)
                     .floatingSurface(RoundedRectangle(cornerRadius: 22, style: .continuous))

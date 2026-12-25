@@ -13,12 +13,14 @@ let package = Package(
         .library(name: "OfflineStore", targets: ["OfflineStore"]),
         .library(name: "MediaEngine", targets: ["MediaEngine"]),
         .library(name: "DesignSystem", targets: ["DesignSystem"]),
+        .library(name: "WidgetData", targets: ["WidgetData"]),
     ],
     targets: [
         .target(name: "CoreModels"),
         .target(name: "ServerConfig"),
         .target(name: "APIClient", dependencies: ["CoreModels", "ServerConfig"]),
         .target(name: "ImagePipeline"),
+        .target(name: "WidgetData", dependencies: ["CoreModels"]),
         .target(name: "OfflineStore", dependencies: ["CoreModels", "APIClient"]),
         .target(name: "MediaEngine", dependencies: ["CoreModels", "APIClient"]),
         .target(name: "DesignSystem", dependencies: ["ImagePipeline"]),
@@ -27,6 +29,7 @@ let package = Package(
         .testTarget(name: "APIClientTests", dependencies: ["APIClient"]),
         .testTarget(name: "ImagePipelineTests", dependencies: ["ImagePipeline"]),
         .testTarget(name: "OfflineStoreTests", dependencies: ["OfflineStore"]),
+        .testTarget(name: "WidgetDataTests", dependencies: ["WidgetData"]),
         .testTarget(name: "MediaEngineTests", dependencies: ["MediaEngine"]),
     ],
     swiftLanguageModes: [.v6]

@@ -1,14 +1,19 @@
 //! Deleted files: list, recover and delete for good.
 use super::{as_json, JsonResult};
 use crate::{
-    error::AppError,
+    error::{ApiResult, AppError},
+    scanner,
     state::AppState,
     trash::{self, DAYS},
 };
 use axum::{extract::State, Json};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::path::Path;
+use std::{
+    collections::HashMap,
+    io::ErrorKind,
+    path::{Path, PathBuf},
+};
 use uuid::Uuid;
 
 pub async fn list(State(app): State<AppState>) -> JsonResult {
@@ -89,4 +94,75 @@ pub async fn erase(State(app): State<AppState>, Json(b): Json<Ids>) -> JsonResul
         }
     }
     Ok(Json(json!({ "erased": erased, "failed": failed })))
+}
+
+#[derive(Deserialize)]
+pub struct Files {
+    ids: Vec<i64>,
+}
+
+/// Moves photos and videos to the trash, each Live Photo with its clip. They are no longer in
+/// the library when this answers.
+pub async fn delete_files(State(app): State<AppState>, Json(b): Json<Files>) -> JsonResult {
+    if b.ids.is_empty() {
+        return Err(AppError::bad("Nothing selected"));
+    }
+    if b.ids.len() > 1000 {
+        return Err(AppError::bad("Too many files in one request"));
+    }
+    let known: HashMap<i64, (String, Vec<String>)> =
+        sqlx::query_as::<_, (i64, String, Vec<String>)>(
+            "SELECT f.id, f.path, ARRAY(SELECT c.path FROM photos m JOIN files c ON c.id = m.file_id WHERE m.still_id = f.id)
+             FROM files f WHERE f.id = ANY($1)",
+        )
+        .bind(&b.ids)
+        .fetch_all(&app.db)
+        .await?
+        .into_iter()
+        .map(|(id, path, clips)| (id, (path, clips)))
+        .collect();
+    // A file that belongs to two libraries is still one file.
+    let mut results: HashMap<&str, Result<(), String>> = HashMap::new();
+    let mut gone = Vec::new();
+    let (mut deleted, mut failed) = (Vec::new(), Vec::new());
+    for id in &b.ids {
+        // Somebody else deleted it before.
+        let Some((path, clips)) = known.get(id) else {
+            deleted.push(*id);
+            continue;
+        };
+        if !results.contains_key(path.as_str()) {
+            let result = discard(&app, path, &mut gone).await;
+            if result.is_ok() {
+                for clip in clips {
+                    if let Err(e) = discard(&app, clip, &mut gone).await {
+                        tracing::warn!("deleting {clip}: {}", e.message());
+                    }
+                }
+            }
+            results.insert(path, result.map_err(|e| e.message()));
+        }
+        match &results[path.as_str()] {
+            Ok(()) => deleted.push(*id),
+            Err(e) => failed.push(json!({ "id": id, "error": e })),
+        }
+    }
+    if !gone.is_empty() {
+        scanner::refresh_paths(&app, gone).await?;
+        app.invalidate();
+    }
+    Ok(Json(json!({ "deleted": deleted, "failed": failed })))
+}
+
+async fn discard(app: &AppState, path: &str, gone: &mut Vec<PathBuf>) -> ApiResult<()> {
+    let entry = app.roots.entry(path)?;
+    trash::discard(app, &entry).await.map_err(|e| match e.kind() {
+        ErrorKind::ReadOnlyFilesystem | ErrorKind::PermissionDenied => AppError::Forbidden(
+            "The server can only read this folder. With Docker, set PHOTOS_MODE=rw (only photos) or MEDIA_MODE=rw (everything) in its .env file and start it again."
+                .into(),
+        ),
+        _ => e.into(),
+    })?;
+    gone.push(entry);
+    Ok(())
 }

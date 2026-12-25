@@ -28,6 +28,7 @@ struct PhotoScreen: View {
     @State private var size = CGSize.zero
     @State private var clip = ClipPlayer()
     @State private var live = LivePlayer()
+    @State private var deleting: PendingDeletion?
 
     private var photo: Photo? { photo(at: viewer.index) }
     private func photo(at index: Int) -> Photo? { viewer.photo(index).map(app.rotator.photo) }
@@ -55,13 +56,18 @@ struct PhotoScreen: View {
         .overlay { if showsChrome, drag == .zero { chrome.transition(.opacity) } }
         .background { KeyActions(actions: [(.leftArrow, { step(-1) }), (.rightArrow, { step(1) }), (.escape, close), ("i", { showsDetails.toggle() })]) }
         .environment(\.colorScheme, .dark).foregroundStyle(.white)
-        .onChange(of: viewer.index, initial: true) { _, index in
-            resetZoom()
-            clip.close()
-            live.stop()
-            for i in [index, index + 1, index - 1] where (0..<viewer.count).contains(i) { viewer.appeared(i) }
-            prefetch(index)
+        .onChange(of: viewer.index, initial: true) { settleOnPhoto() }
+        .onChange(of: viewer.count) { _, count in
+            // Deleted here or somewhere else.
+            if count == 0 { close() } else if viewer.index >= count { viewer.index = count - 1 }
         }
+        #if !os(tvOS)
+        .confirmDeletion($deleting) { gone in
+            gone.forEach { viewer.onDelete?($0) }
+            // The next one takes its place, with the same position.
+            settleOnPhoto()
+        }
+        #endif
         .onDisappear { clip.close(); live.stop() }
         #if os(iOS)
         .statusBarHidden(!showsChrome)
@@ -80,6 +86,14 @@ struct PhotoScreen: View {
         #endif
     }
 
+    private func settleOnPhoto() {
+        let index = viewer.index
+        resetZoom()
+        clip.close()
+        live.stop()
+        for i in [index, index + 1, index - 1] where (0..<viewer.count).contains(i) { viewer.appeared(i) }
+        prefetch(index)
+    }
     /// The neighbours are ready before they are needed.
     private func prefetch(_ index: Int) {
         let requests = [index + 1, index - 1, index + 2].compactMap { photo(at: $0) }.filter { !$0.isVideo }.compactMap { p in
@@ -216,13 +230,18 @@ struct PhotoScreen: View {
                 Button("Add to Album", systemImage: "rectangle.stack.badge.plus") { if let photo { nav.sheet = .addToAlbum([photo.id]) } }
                 Button("Rotate", systemImage: "rotate.right", action: rotate)
                 Button("Details", systemImage: "info.circle") { withAnimation(Theme.spring) { showsDetails.toggle() } }
-                Button("Slideshow", systemImage: "play.rectangle") {
-                    Task {
-                        let first = photo?.id, all = await viewer.references()
-                        nav.slideshow = SlideshowController(all, startAt: first)
-                    }
+                if viewer.onDelete != nil {
+                    Button("Delete", systemImage: "trash") { if let photo { deleting = .photos([photo]) } }.disabled(app.isOffline)
                 }
-                Menu { if let photo { PhotoMenu(ids: [photo.id], favorite: isFavorite) { mark(photo.id, $0) } } } label: { Label("More", systemImage: "ellipsis.circle").frame(width: 44, height: 44).contentShape(.rect) }
+                Menu {
+                    if let photo { PhotoMenu(ids: [photo.id], favorite: isFavorite) { mark(photo.id, $0) } }
+                    Button("Slideshow", systemImage: "play.rectangle") {
+                        Task {
+                            let first = photo?.id, all = await viewer.references()
+                            nav.slideshow = SlideshowController(all, startAt: first)
+                        }
+                    }
+                } label: { Label("More", systemImage: "ellipsis.circle").frame(width: 44, height: 44).contentShape(.rect) }
                     #if os(macOS)
                     .menuStyle(.button).menuIndicator(.hidden).fixedSize()
                     #endif

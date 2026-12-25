@@ -65,6 +65,19 @@ public struct PhotoTimeline: Sendable, Equatable {
         self.chunks = chunks
     }
 
+    /// The days that are left without the photos at `positions`, in ascending order.
+    public static func removing(_ positions: [Int], from buckets: [PhotoBucket]) -> [PhotoBucket] {
+        var left: [PhotoBucket] = [], start = 0, next = positions[...]
+        for var bucket in buckets {
+            start += bucket.count
+            let gone = next.prefix { $0 < start }.count
+            next = next.dropFirst(gone)
+            bucket.count -= gone
+            if bucket.count > 0 { left.append(bucket) }
+        }
+        return left
+    }
+
     /// Chunk that contains the photo at `index`.
     public func chunk(at index: Int) -> Int? { Self.find(chunks.count, index, count) { chunks[$0].start } }
     public func section(at index: Int) -> Int? { Self.find(sections.count, index, count) { sections[$0].start } }

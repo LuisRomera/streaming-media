@@ -164,7 +164,7 @@ struct DownloadGroupView: View {
         return ScrollView {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 110), spacing: 3)], spacing: 3) {
                 ForEach(Array(photos.enumerated()), id: \.element.id) { i, p in
-                    Button { nav.viewer = PhotoViewer(photos, index: i) } label: {
+                    Button { nav.viewer = PhotoViewer(photos, index: i, canDelete: false) } label: {
                         Artwork(Art.thumb(app.rotator.photo(p)), points: CGSize(width: 120, height: 120)).aspectRatio(1, contentMode: .fill)
                             .overlay(alignment: .bottomTrailing) { if p.isVideo { Image(systemName: "video.fill").font(.caption2).foregroundStyle(.white).padding(5) } }
                     }

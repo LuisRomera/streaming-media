@@ -66,6 +66,7 @@ final class AppModel {
     #if os(iOS)
     @ObservationIgnored private(set) lazy var watch = WatchLink(app: self)
     @ObservationIgnored private(set) lazy var backup = PhotoBackupModel(app: self)
+    @ObservationIgnored private(set) lazy var widgets = WidgetFeed(app: self)
     #endif
 
     @ObservationIgnored private var listener: Task<Void, Never>?
@@ -324,6 +325,19 @@ final class AppModel {
             return false
         }
     }
+    /// Moves photos or videos to the trash of the server. Returns those that are gone; the caller reloads.
+    func delete(_ files: [MediaID]) async -> Set<MediaID> {
+        var gone = Set<MediaID>(), failure: String?
+        let done = await attempt { client in
+            for start in stride(from: 0, to: files.count, by: 200) {
+                let result = try await client.deleteMedia(Array(files[start..<min(start + 200, files.count)]))
+                gone.formUnion(result.deleted)
+                failure = failure ?? result.failed.first?.error
+            }
+        }
+        if let failure { show(APIError.server(status: 409, message: failure)) } else if done { toast = Toast(message: "Moved to the trash", symbol: "trash.fill") }
+        return gone
+    }
     func show(_ error: Error) { toast = Toast(message: error.localizedDescription, symbol: "exclamationmark.triangle.fill", isError: true) }
     func contentsChanged() { revision += 1 }
 
@@ -456,6 +470,7 @@ final class AppModel {
         video?.close()
         video = VideoSession(info, environment: videoEnvironment(tracksProgress: tracksProgress), startAt: seconds)
     }
+    func closeVideoIfOpen() { if video != nil { closeVideo() } }
     func closeVideo() {
         videoRequest += 1
         video?.close()

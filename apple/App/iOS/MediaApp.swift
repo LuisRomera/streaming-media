@@ -11,6 +11,7 @@ struct MediaApp: App {
         WindowGroup {
             RootView { PhoneOrPad() }
                 .environment(AppModel.shared).environment(nav)
+                .onOpenURL { AppModel.shared.widgets.open($0, nav) }
         }
     }
 }
@@ -22,6 +23,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         // Files may arrive from the watch before any screen exists.
         AppModel.shared.watch.start()
         AppModel.shared.backup.start()
+        // Also when the system opens the app for a button of a widget.
+        AppModel.shared.widgets.start()
         NotificationCenter.default.addObserver(self, selector: #selector(entered), name: UIApplication.didEnterBackgroundNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(left), name: UIApplication.willEnterForegroundNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(memory), name: UIApplication.didReceiveMemoryWarningNotification, object: nil)
@@ -32,6 +35,13 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication, handleEventsForBackgroundURLSession identifier: String, completionHandler: @escaping () -> Void) {
         guard identifier == DownloadManager.sessionIdentifier else { return completionHandler() }
         AppModel.shared.downloads.whenIdle(completionHandler)
+    }
+
+    func application(_ application: UIApplication, configurationForConnecting connectingSceneSession: UISceneSession, options: UIScene.ConnectionOptions) -> UISceneConfiguration {
+        if connectingSceneSession.role == .carTemplateApplication {
+            return UISceneConfiguration(name: "CarPlay", sessionRole: connectingSceneSession.role)
+        }
+        return UISceneConfiguration(name: nil, sessionRole: connectingSceneSession.role)
     }
 
     func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask { .all }

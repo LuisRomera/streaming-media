@@ -271,6 +271,17 @@ public extension APIClient {
         struct Body: Encodable, Sendable { var paths: [String] }
         return try await send("POST", "/fs/delete", Body(paths: paths), as: Operation.self).op
     }
+    struct Deletion: Decodable, Sendable {
+        public struct Failure: Decodable, Sendable { public var id: MediaID; public var error: String }
+        public var deleted: [MediaID]
+        public var failed: [Failure]
+    }
+    /// Moves photos and videos to the trash of the server, each Live Photo with its clip. At most 1000.
+    nonisolated func deleteMedia(_ ids: [MediaID]) async throws -> Deletion {
+        do { return try await send("POST", "/files/delete", IDs(ids: ids), timeout: 600) } catch let error as APIError where [404, 405].contains(error.status) {
+            throw APIError.server(status: 404, message: "Update your server to delete from here.")
+        }
+    }
     // Trash
     nonisolated func restore(_ ids: [UUID]) async throws -> TrashResult { try await trash("restore", ids) }
     nonisolated func erase(_ ids: [UUID]) async throws -> TrashResult { try await trash("erase", ids) }
