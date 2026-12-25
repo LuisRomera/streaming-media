@@ -91,18 +91,21 @@ final class PagedLoader<Item: Codable & Sendable & Hashable & Identifiable> wher
 /// Loads one resource and shows it, with the same waiting, empty and error states everywhere.
 struct ResourceView<Value: Codable & Sendable & Equatable, Content: View>: View {
     let resource: Resource<Value>
+    let isRecent: Bool
     let content: (Value, Loader<Value>) -> Content
     @Environment(AppModel.self) private var app
     @State private var loader = Loader<Value>()
 
-    init(_ resource: Resource<Value>, @ViewBuilder content: @escaping (Value, Loader<Value>) -> Content) {
+    /// `isRecent`: servers from before this feature don't have it.
+    init(_ resource: Resource<Value>, isRecent: Bool = false, @ViewBuilder content: @escaping (Value, Loader<Value>) -> Content) {
         self.resource = resource
+        self.isRecent = isRecent
         self.content = content
     }
     var body: some View {
         Group {
             if let value = loader.value { content(value, loader) } else if let error = loader.error {
-                Unavailable(error: error) { await loader.load(resource, app) }
+                Unavailable(error: error, isRecent: isRecent) { await loader.load(resource, app) }
             } else {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -121,13 +124,14 @@ struct ReloadKey: Hashable {
 
 struct Unavailable: View {
     let error: any Error
+    var isRecent = false
     var retry: (() async -> Void)?
     var body: some View {
-        let offline = error as? APIError == .offline
+        let offline = error as? APIError == .offline, old = isRecent && [400, 404, 405].contains((error as? APIError)?.status)
         ContentUnavailableView {
-            Label(offline ? "Not Available Offline" : "Something Went Wrong", systemImage: offline ? "wifi.slash" : "exclamationmark.triangle")
+            Label(offline ? "Not Available Offline" : old ? "Your Server Needs an Update" : "Something Went Wrong", systemImage: offline ? "wifi.slash" : old ? "arrow.up.circle" : "exclamationmark.triangle")
         } description: {
-            Text(offline ? "This hasn't been opened on this device before. Connect to your server to see it." : error.localizedDescription)
+            Text(offline ? "This hasn't been opened on this device before. Connect to your server to see it." : old ? "This needs a newer version of the server." : error.localizedDescription)
         } actions: {
             if let retry { Button("Try Again") { Task { await retry() } }.buttonStyle(.bordered) }
         }

@@ -138,6 +138,7 @@ export interface Title {
   tmdb_id: number | null;
   match_state: string;
   locked: boolean;
+  watchlist: boolean;
   seasons: { number: number; name: string | null; overview: string | null; poster: string | null }[];
   episodes: Episode[];
   files: TitleFile[];
@@ -243,6 +244,55 @@ export interface PhotoFilter {
   recursive?: boolean;
   video?: boolean;
   undated?: boolean;
+  /** Photos of this day, as 2026-12-25, in earlier years. */
+  memories?: string;
+  /** South, west, north and east. */
+  area?: string;
+}
+
+export interface Memory {
+  year: number;
+  count: number;
+  items: Photo[];
+}
+
+export interface PhotoMap {
+  /** Photos with a location, also outside of the visible area. */
+  total: number;
+  area: string | null;
+  groups: { count: number; latitude: number; longitude: number; area: string; cover: number; rotation: number }[];
+}
+
+export interface DuplicateGroup {
+  size: number;
+  /** The first one is the suggestion to keep. */
+  files: {
+    id: number;
+    name: string;
+    path: string;
+    dir: string;
+    rotation: number;
+    is_video: boolean;
+    favorite: boolean;
+    albums: number;
+    taken_at: string | null;
+  }[];
+}
+
+export interface Duplicates {
+  groups: DuplicateGroup[];
+  total: number;
+  copies: number;
+  bytes: number;
+  running: { done: number; total: number } | null;
+}
+
+export interface Share {
+  id: number;
+  token: string;
+  album_id: number;
+  created_at: string;
+  expires_at: string;
 }
 
 export interface UndatedPhotos {
@@ -301,4 +351,5 @@ export interface Home {
   documentaries: Card[];
   albums: Album[];
   photos: Photo[];
+  watchlist: Card[];
 }

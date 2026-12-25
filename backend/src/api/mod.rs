@@ -1,5 +1,6 @@
 //! HTTP API and static frontend.
 mod auth;
+mod duplicates;
 mod files;
 mod home;
 mod libraries;
@@ -7,6 +8,7 @@ mod music;
 mod photos;
 mod playback;
 mod settings;
+mod shares;
 mod titles;
 
 pub use auth::{load_password, Password};
@@ -123,6 +125,8 @@ pub fn router(app: AppState) -> Router {
         )
         .route("/titles/{id}/refresh", post(titles::refresh))
         .route("/titles/{id}/watched", post(titles::watched))
+        .route("/titles/{id}/watchlist", put(titles::set_watchlist))
+        .route("/watchlist", get(titles::watchlist))
         .route("/titles/{id}/poster", put(titles::poster))
         // files
         .route("/files/{id}/playback", get(playback::info))
@@ -190,6 +194,16 @@ pub fn router(app: AppState) -> Router {
             "/photos/undated",
             get(photos::undated).put(photos::set_undated),
         )
+        .route(
+            "/photos/albums/{id}/shares",
+            get(shares::list).post(shares::create),
+        )
+        .route("/shares/{id}", delete(shares::remove))
+        .route("/photos/memories", get(photos::memories))
+        .route("/photos/map", get(photos::map))
+        .route("/photos/duplicates", get(duplicates::list))
+        .route("/photos/duplicates/scan", post(duplicates::scan))
+        .route("/photos/duplicates/remove", post(duplicates::remove))
         .route("/photos/writable", get(photos::writable))
         .route("/photos/dates", post(photos::set_dates))
         .route("/photos/{id}", get(photos::detail))
@@ -220,6 +234,10 @@ pub fn router(app: AppState) -> Router {
         .route("/auth/me", get(auth::me))
         .route("/auth/login", post(auth::login))
         .route("/auth/logout", post(auth::logout))
+        // Links to an album: the token in the address is the permission.
+        .route("/shared/{token}", get(shares::open))
+        .route("/shared/{token}/thumb/{id}/{size}", get(shares::thumb))
+        .route("/shared/{token}/video/{id}", get(shares::video))
         .merge(private)
         .fallback(|| async { AppError::NotFound })
         .layer(DefaultBodyLimit::max(25 << 20))
@@ -277,7 +295,7 @@ async fn security_headers(req: Request, next: Next) -> Response {
         header::CONTENT_SECURITY_POLICY,
         HeaderValue::from_static(
             "default-src 'self'; img-src 'self' data: blob: https://image.tmdb.org \
-             https://coverartarchive.org https://archive.org https://*.archive.org; \
+             https://coverartarchive.org https://tile.openstreetmap.org https://archive.org https://*.archive.org; \
              media-src 'self' blob:; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; \
              object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
         ),
@@ -289,6 +307,7 @@ async fn security_headers(req: Request, next: Next) -> Response {
 async fn frontend(State(app): State<AppState>, req: Request) -> Response {
     let dir = &app.cfg.static_dir;
     let hashed = req.uri().path().starts_with("/assets/");
+    let shared = req.uri().path().starts_with("/s/");
     let service = ServeDir::new(dir)
         .append_index_html_on_directories(true)
         .fallback(ServeFile::new(dir.join("index.html")));
@@ -310,6 +329,10 @@ async fn frontend(State(app): State<AppState>, req: Request) -> Response {
             let mut res = res.map(axum::body::Body::new).into_response();
             res.headers_mut()
                 .insert(header::CACHE_CONTROL, HeaderValue::from_static(cache));
+            if shared {
+                res.headers_mut()
+                    .insert("x-robots-tag", HeaderValue::from_static("noindex"));
+            }
             res
         }
         Err(never) => match never {},

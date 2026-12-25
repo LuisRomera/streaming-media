@@ -1,9 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
 import {
+  Bookmark,
   BookOpen,
   CalendarOff,
   Clapperboard,
   Clock,
+  CopyCheck,
   Disc3,
   FolderOpen,
   Guitar,
@@ -12,6 +14,7 @@ import {
   Image,
   Images,
   ListMusic,
+  MapPin,
   MicVocal,
   Music,
   Music2,
@@ -49,7 +52,9 @@ const PHOTOS: Section[] = [
   { to: "/photos", label: "Timeline", icon: Clock, end: true },
   { to: "/photos/favorites", label: "Favorites", icon: Heart },
   { to: "/photos/albums", label: "Albums", icon: Images },
+  { to: "/photos/map", label: "Map", icon: MapPin },
   { to: "/photos/folders", label: "Folders", icon: FolderOpen },
+  { to: "/photos/duplicates", label: "Duplicates", icon: CopyCheck },
 ];
 
 /** Everything that can be browsed, in the order of the menu. */
@@ -63,6 +68,7 @@ export function useSections(): Section[] {
     { to: "/movies", label: "Movies", icon: Clapperboard },
     { to: "/shows", label: "TV shows", icon: Tv },
     ...(system?.counts.documentaries ? [{ to: "/documentaries", label: "Documentaries", icon: BookOpen }] : []),
+    { to: "/watchlist", label: "My list", icon: Bookmark },
     { to: "/music", label: "Music", icon: Music, pages: MUSIC },
     { to: "/photos", label: "Photos", icon: Image, pages: photos },
   ];

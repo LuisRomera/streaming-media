@@ -1,6 +1,6 @@
 import { QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { SearchX } from "lucide-react";
-import { Component, lazy, type ComponentType, type ReactNode } from "react";
+import { Component, lazy, Suspense, type ComponentType, type ReactNode } from "react";
 import { createBrowserRouter, Outlet, RouterProvider } from "react-router";
 import { Layout } from "./components/Layout";
 import { Slideshow } from "./components/Slideshow";
@@ -23,6 +23,11 @@ const Files = page(() => import("./pages/Files"), "Files");
 const Libraries = page(() => import("./pages/Libraries"), "Libraries");
 const Settings = page(() => import("./pages/Settings"), "Settings");
 const Search = page(() => import("./pages/Search"), "Search");
+const Memories = page(() => import("./pages/Memories"), "Memories");
+const PhotoMap = page(() => import("./pages/PhotoMap"), "PhotoMap");
+const Duplicates = page(() => import("./pages/Duplicates"), "Duplicates");
+const Watchlist = page(() => import("./pages/Watchlist"), "Watchlist");
+const Shared = page(() => import("./pages/Shared"), "Shared");
 const Timeline = page(photos, "Timeline");
 const Favorites = page(photos, "Favorites");
 const UndatedPhotos = page(photos, "Undated");
@@ -67,6 +72,16 @@ function Shell() {
 }
 
 const router = createBrowserRouter([
+  // Outside of the gate: whoever opens it has no password.
+  {
+    path: "/s/:token",
+    element: (
+      <Suspense fallback={<Spinner />}>
+        <Shared />
+      </Suspense>
+    ),
+    errorElement: <Broken />,
+  },
   {
     element: <Gate />,
     errorElement: <Broken />,
@@ -80,12 +95,16 @@ const router = createBrowserRouter([
           { path: "/movies", element: <Titles key="movies" category="movies" /> },
           { path: "/shows", element: <Titles key="shows" category="shows" /> },
           { path: "/documentaries", element: <Titles key="documentaries" category="documentaries" /> },
+          { path: "/watchlist", element: <Watchlist /> },
           { path: "/title/:id", element: <TitleDetail /> },
           { path: "/photos", element: <Timeline /> },
           { path: "/photos/favorites", element: <Favorites /> },
           { path: "/photos/undated", element: <UndatedPhotos /> },
           { path: "/photos/albums", element: <PhotoAlbums /> },
           { path: "/photos/albums/:id", element: <PhotoAlbumPage /> },
+          { path: "/photos/memories", element: <Memories /> },
+          { path: "/photos/map", element: <PhotoMap /> },
+          { path: "/photos/duplicates", element: <Duplicates /> },
           { path: "/photos/folders", element: <PhotoFolders /> },
           {
             path: "/music",

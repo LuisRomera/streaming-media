@@ -15,9 +15,11 @@ struct HomeView: View {
                     if !home.featured.isEmpty { FeaturedCarousel(items: home.featured) }
                     if !home.continue.isEmpty { Shelf("Continue Watching") { playables(home.continue) } }
                     if !home.nextUp.isEmpty { Shelf("Next Up") { playables(home.nextUp) } }
-                    titles("Recently Added Movies", home.movies, .movies)
-                    titles("Recently Added TV Shows", home.shows, .shows)
-                    titles("Documentaries", home.documentaries, .documentaries)
+                    if let list = home.watchlist { titles("My List", list, .watchlist) }
+                    MemoriesShelf()
+                    titles("Recently Added Movies", home.movies, .titles(.movies))
+                    titles("Recently Added TV Shows", home.shows, .titles(.shows))
+                    titles("Documentaries", home.documentaries, .titles(.documentaries))
                     if !home.albums.isEmpty {
                         Shelf("New Music") {
                             ForEach(home.albums) { a in
@@ -56,13 +58,13 @@ struct HomeView: View {
                 .contextMenu { Button("Show Details", systemImage: "info.circle") { nav.push(.title(item.titleId)) } }
         }
     }
-    @ViewBuilder private func titles(_ name: String, _ items: [TitleCard], _ category: CoreModels.Category) -> some View {
+    @ViewBuilder private func titles(_ name: String, _ items: [TitleCard], _ all: Route) -> some View {
         if !items.isEmpty {
             Shelf(name) {
                 ForEach(items) { t in
                     NavigationLink(value: Route.title(t.id)) { PosterCard(card: t) }.cardButton().frame(width: Theme.tile * 0.86)
                 }
-            } more: { NavigationLink(value: Route.titles(category)) { ShelfLink(name) }.buttonStyle(.plain) }
+            } more: { NavigationLink(value: all) { ShelfLink(name) }.buttonStyle(.plain) }
         }
     }
 }

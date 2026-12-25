@@ -139,7 +139,8 @@ pub async fn detail(State(app): State<AppState>, Path(id): Path<i64>) -> JsonRes
     let mut title: Value = sqlx::query_scalar(&as_json(
         "SELECT t.id, t.library_id, t.category, t.kind, t.parsed_title, t.parsed_year, t.title, t.original_title,
             t.year, t.overview, t.tagline, t.runtime, t.rating, t.certification, t.release_date, t.genres,
-            t.cast_members AS cast, t.poster, t.backdrop, t.tmdb_id, t.match_state, t.locked
+            t.cast_members AS cast, t.poster, t.backdrop, t.tmdb_id, t.match_state, t.locked,
+            t.watchlist_at IS NOT NULL AS watchlist
          FROM titles t WHERE t.id = $1",
     ))
     .bind(id)
@@ -217,6 +218,42 @@ pub async fn edit(
     .bind(b.certification)
     .bind(b.rating.unwrap_or(0.0).clamp(0.0, 10.0))
     .bind(genres)
+    .execute(&app.db)
+    .await?
+    .rows_affected();
+    if n == 0 {
+        return Err(AppError::NotFound);
+    }
+    app.invalidate();
+    Ok(ok())
+}
+
+/// Titles saved to watch later, the latest first.
+pub async fn watchlist(State(app): State<AppState>) -> JsonResult {
+    let rows: Vec<Value> = sqlx::query_scalar(&as_json(&format!(
+        "SELECT {CARD} FROM titles t {CARD_JOIN} WHERE t.watchlist_at IS NOT NULL
+         ORDER BY t.watchlist_at DESC, t.id DESC"
+    )))
+    .fetch_all(&app.db)
+    .await?;
+    Ok(Json(json!(rows)))
+}
+
+#[derive(Deserialize)]
+pub struct Listed {
+    listed: bool,
+}
+
+pub async fn set_watchlist(
+    State(app): State<AppState>,
+    Path(id): Path<i64>,
+    Json(b): Json<Listed>,
+) -> JsonResult {
+    let n = sqlx::query(
+        "UPDATE titles SET watchlist_at = CASE WHEN $2 THEN COALESCE(watchlist_at, now()) END WHERE id = $1",
+    )
+    .bind(id)
+    .bind(b.listed)
     .execute(&app.db)
     .await?
     .rows_affected();

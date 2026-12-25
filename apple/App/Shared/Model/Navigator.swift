@@ -9,8 +9,9 @@ final class Navigator {
     enum Sheet: Identifiable {
         case addToPlaylist([Track])
         case addToAlbum([MediaID])
+        case shareAlbum(PhotoAlbum)
         case server(new: Bool)
-        var id: String { switch self { case .addToPlaylist: "playlist"; case .addToAlbum: "album"; case .server(let new): "server\(new)" } }
+        var id: String { switch self { case .addToPlaylist: "playlist"; case .addToAlbum: "album"; case .shareAlbum(let a): "share\(a.id)"; case .server(let new): "server\(new)" } }
     }
 
     var place: Place

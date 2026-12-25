@@ -150,6 +150,8 @@ public struct TitleDetail: Codable, Sendable, Hashable, Identifiable {
     public var seasons: [Season]
     public var episodes: [Episode]
     public var files: [TitleFile]
+    /// In My List. Older servers don't send it.
+    public var watchlist: Bool?
 
     public func file(for episode: Episode) -> TitleFile? { files.first { $0.episodeId == episode.id } }
 
@@ -272,6 +274,8 @@ public struct Home: Codable, Sendable, Hashable {
     public var documentaries: [TitleCard]
     public var albums: [Album]
     public var photos: [Photo]
+    /// Saved for later. Older servers don't have it.
+    public var watchlist: [TitleCard]?
 }
 
 public struct SearchResults: Codable, Sendable, Hashable {

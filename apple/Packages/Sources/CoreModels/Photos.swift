@@ -153,12 +153,19 @@ public struct PhotoFilter: Codable, Sendable, Hashable {
     public var dir: String?
     public var recursive: Bool?
     public var video: Bool?
-    public init(album: MediaID? = nil, favorite: Bool? = nil, dir: String? = nil, recursive: Bool? = nil, video: Bool? = nil) {
+    /// Taken on this month and day, `2026-12-25`, in earlier years.
+    public var memories: String?
+    /// Taken in a part of the map. Older servers ignore this one and `memories`, and answer with every photo.
+    public var area: String?
+    public init(album: MediaID? = nil, favorite: Bool? = nil, dir: String? = nil, recursive: Bool? = nil, video: Bool? = nil,
+                memories: String? = nil, area: String? = nil) {
         self.album = album
         self.favorite = favorite
         self.dir = dir
         self.recursive = recursive
         self.video = video
+        self.memories = memories
+        self.area = area
     }
     public static let all = PhotoFilter()
     public static let favorites = PhotoFilter(favorite: true)
@@ -170,6 +177,8 @@ public struct PhotoFilter: Codable, Sendable, Hashable {
         if let dir { q.append(.init(name: "dir", value: dir)) }
         if let recursive { q.append(.init(name: "recursive", value: String(recursive))) }
         if let video { q.append(.init(name: "video", value: String(video))) }
+        if let memories { q.append(.init(name: "memories", value: memories)) }
+        if let area { q.append(.init(name: "area", value: area)) }
         return q
     }
 }

@@ -13,7 +13,12 @@ enum Route: Hashable {
     case albums, artists, songs, genres, playlists
     case photoAlbum(PhotoAlbum)
     case photoFolder(MediaFolder)
-    case photoAlbums, photoFolders, photoFavorites, photoVideos
+    case photoAlbums, photoFolders, photoFavorites, photoVideos, photoMap, duplicates
+    /// Photos of a day in earlier years, `2026-12-25`.
+    case memories(String)
+    /// Photos of a part of the map.
+    case photoArea(String)
+    case watchlist
     case downloads
     case downloadGroup(String)
     case files(path: String?)
@@ -23,9 +28,9 @@ enum Route: Hashable {
 /// Sections of the sidebar and of the tab bar.
 enum Place: String, Hashable, CaseIterable, Identifiable {
     case home, search
-    case movies, shows, documentaries
+    case movies, shows, documentaries, watchlist
     case listenNow, recentlyAdded, artists, albums, songs, genres, playlists, musicFolders
-    case photos, photoAlbums, photoFolders, favorites
+    case photos, photoAlbums, photoFolders, favorites, photoMap, duplicates
     case downloads, files, libraries, watchSync, settings
     var id: String { rawValue }
 
@@ -36,6 +41,7 @@ enum Place: String, Hashable, CaseIterable, Identifiable {
         case .movies: "Movies"
         case .shows: "TV Shows"
         case .documentaries: "Documentaries"
+        case .watchlist: "My List"
         case .listenNow: "Listen Now"
         case .recentlyAdded: "Recently Added"
         case .artists: "Artists"
@@ -48,6 +54,8 @@ enum Place: String, Hashable, CaseIterable, Identifiable {
         case .photoAlbums: "Albums"
         case .photoFolders: "Folders"
         case .favorites: "Favorites"
+        case .photoMap: "Map"
+        case .duplicates: "Duplicates"
         case .downloads: "Downloads"
         case .files: "Files"
         case .libraries: "Libraries"
@@ -62,6 +70,7 @@ enum Place: String, Hashable, CaseIterable, Identifiable {
         case .movies: "film"
         case .shows: "tv"
         case .documentaries: "globe.europe.africa"
+        case .watchlist: "bookmark"
         case .listenNow: "play.circle"
         case .recentlyAdded: "clock"
         case .artists: "music.mic"
@@ -73,6 +82,8 @@ enum Place: String, Hashable, CaseIterable, Identifiable {
         case .photos: "photo.on.rectangle.angled"
         case .photoAlbums: "rectangle.stack"
         case .favorites: "heart"
+        case .photoMap: "map"
+        case .duplicates: "square.on.square"
         case .downloads: "arrow.down.circle"
         case .files: "externaldrive"
         case .libraries: "books.vertical"
@@ -80,9 +91,9 @@ enum Place: String, Hashable, CaseIterable, Identifiable {
         case .settings: "gear"
         }
     }
-    static let video: [Place] = [.movies, .shows, .documentaries]
+    static let video: [Place] = [.movies, .shows, .documentaries, .watchlist]
     static let music: [Place] = [.listenNow, .recentlyAdded, .artists, .albums, .songs, .genres, .playlists, .musicFolders]
-    static let photo: [Place] = [.photos, .favorites, .photoAlbums, .photoFolders]
+    static let photo: [Place] = [.photos, .favorites, .photoAlbums, .photoFolders, .photoMap, .duplicates]
     static let device: [Place] = {
         var s: [Place] = [.downloads, .files, .libraries]
         #if os(iOS)

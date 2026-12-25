@@ -8,6 +8,7 @@ import {
   Maximize,
   Minimize,
   Pause,
+  RotateCwSquare,
   PictureInPicture2,
   Play,
   RotateCcw,
@@ -26,6 +27,7 @@ import { api, errorText, qs, queryClient, thumb } from "../lib/api";
 import { clock, episodeCode, language } from "../lib/format";
 import { music } from "../lib/music";
 import { turned } from "../lib/rotation";
+import { toastError } from "../lib/ui";
 import { canPlayDirectly, startHls, type HlsSession } from "../lib/stream";
 import type { MediaStream, Playback } from "../lib/types";
 
@@ -303,6 +305,18 @@ function Player({ info, start }: { info: Playback; start: number }) {
     return () => el.textTracks.removeEventListener("addtrack", show);
   }, []);
 
+  const [rotation, setRotation] = useState(info.rotation);
+  const turn = async () => {
+    const next = (rotation + 90) % 360;
+    setRotation(next);
+    try {
+      await api.put(`/files/${info.id}/rotation`, { rotation: next });
+    } catch (e) {
+      setRotation(rotation);
+      toastError(e);
+    }
+  };
+
   const heights = [2160, 1080, 720, 480].filter((h) => h < (info.video?.height ?? 0));
   const t = info.title;
   const heading = t?.title ?? info.name;
@@ -320,9 +334,9 @@ function Player({ info, start }: { info: Playback; start: number }) {
       <video
         ref={video}
         playsInline
-        poster={info.rotation ? undefined : thumb(info.id, "md")}
+        poster={rotation ? undefined : thumb(info.id, "md")}
         className="absolute inset-0 size-full"
-        style={turned(info.rotation)}
+        style={turned(rotation)}
         onClick={(e) => {
           if (menu) setMenu(null);
           else if ((e.nativeEvent as PointerEvent).pointerType !== "touch") toggle();
@@ -499,6 +513,7 @@ function Player({ info, start }: { info: Playback; start: number }) {
               {direct ? "Playing the original file" : session.current?.transcoding ? "Converting video" : "Original video, repackaged"}
             </p>
           </Popup>
+          <IconButton icon={RotateCwSquare} label="Rotate" onClick={() => void turn()} />
           {document.pictureInPictureEnabled && (
             <IconButton
               icon={PictureInPicture2}

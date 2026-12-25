@@ -26,6 +26,8 @@ pub struct App {
     pub roots: Roots,
     pub events: Events,
     pub scanner: Scanner,
+    /// Files compared so far and in total, while looking for duplicates.
+    pub hashing: std::sync::Mutex<Option<(usize, usize)>>,
     pub hls: Hls,
     /// Responses of hot, read-only queries. Cleared whenever the data changes.
     pub hot: Cache<String, Arc<Value>>,
@@ -95,6 +97,7 @@ impl App {
             http,
             events: Events::default(),
             scanner: Scanner::default(),
+            hashing: Default::default(),
             hls: Hls::default(),
             hot: cache(500, 60),
             sessions: cache(1000, 300),

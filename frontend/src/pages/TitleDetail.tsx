@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import {
+  Bookmark,
   Check,
   Clapperboard,
   ImageUp,
@@ -127,6 +128,18 @@ export function TitleDetail() {
                 Start over
               </Button>
             )}
+            <IconButton
+              icon={Bookmark}
+              label={t.watchlist ? "Remove from my list" : "Add to my list"}
+              active={t.watchlist}
+              className={cx("size-10 bg-ink/10", t.watchlist && "[&_svg]:fill-current")}
+              onClick={() =>
+                void attempt(
+                  () => api.put(`/titles/${id}/watchlist`, { listed: !t.watchlist }),
+                  t.watchlist ? "Removed from my list" : "Added to my list",
+                ).then(invalidate)
+              }
+            />
             <IconButton
               icon={Check}
               label={watched ? "Mark as unwatched" : "Mark as watched"}

@@ -56,6 +56,36 @@ struct DecodingTests {
         #expect(try ServerJSON.decode(PlaylistDetail.self, from: ServerJSON.encode(list)) == list)
     }
 
+    @Test func collections() throws {
+        let years = try decode([Memory].self, "memories")
+        #expect(years.map(\.year) == years.map(\.year).sorted(by: >) && years.allSatisfy { !$0.items.isEmpty && $0.count >= Int64($0.items.count) })
+        let map = try decode(PhotoMap.self, "photo_map")
+        #expect(map.groups.reduce(0) { $0 + $1.count } == map.total && Set(map.groups.map(\.id)).count == map.groups.count)
+        #expect(try #require(map.area.flatMap(GeoArea.init)).south < 39)
+        let found = try decode(Duplicates.self, "duplicates")
+        #expect(found.groups.count == 2 && found.running == nil && found.groups.allSatisfy { $0.files.count == 2 && $0.id == $0.files[0].id })
+        let share = try #require(decode([Share].self, "shares").first)
+        #expect(ServerDate.instant(share.expiresAt) != nil)
+        #expect(share.url(URL(string: "https://example.com/media")!).absoluteString == "https://example.com/media/s/\(share.token)")
+        #expect(try decode(TitleDetail.self, "title_listed").watchlist == true)
+        // Older servers don't send it.
+        #expect(try decode(TitleDetail.self, "title_movie").watchlist == nil && decode(Home.self, "home").watchlist == nil)
+        #expect(try ServerJSON.decode(PhotoMap.self, from: ServerJSON.encode(map)) == map)
+    }
+
+    @Test func daysAndAreas() throws {
+        let zone = try #require(TimeZone(identifier: "Pacific/Auckland"))
+        // Still the 24th in Europe.
+        #expect(Memory.day(try #require(ServerDate.instant("2026-12-24T20:00:00Z")), in: zone) == "2026-12-25")
+        #expect(GeoArea("1.5,-2,3e-05,4") == GeoArea(south: 1.5, west: -2, north: 3e-05, east: 4) && GeoArea("1,2,3") == nil)
+        let fiji = GeoArea(latitude: -17, longitude: 179, height: 4, width: 6)
+        #expect(fiji.west == 176 && fiji.east == -178)
+        let wide = GeoArea(latitude: 40, longitude: 90, height: 170, width: 400)
+        #expect(wide.west == -180 && wide.east == 180 && wide.north == 90)
+        #expect(PhotoMap.zoom(degrees: 360, points: 256) == 0 && PhotoMap.zoom(degrees: 90, points: 512) == 3 && PhotoMap.zoom(degrees: 0, points: 0) == 1)
+        #expect(PhotoFilter(memories: "2026-12-25", area: "1,2,3,4").query.map(\.name) == ["memories", "area"])
+    }
+
     @Test func photos() throws {
         let buckets = try decode([PhotoBucket].self, "buckets")
         let ids = try decode([PhotoReference].self, "photo_ids")

@@ -32,6 +32,12 @@ export function localDate(iso: string): Date {
   return new Date(iso.length === 10 ? `${iso}T00:00:00` : iso);
 }
 
+/** Today for the person, not for the server, as 2026-12-25. */
+export function today(now = new Date()): string {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+}
+
 const dayThisYear = new Intl.DateTimeFormat(undefined, { weekday: "short", day: "numeric", month: "long" });
 const dayFull = new Intl.DateTimeFormat(undefined, { weekday: "short", day: "numeric", month: "long", year: "numeric" });
 const month = new Intl.DateTimeFormat(undefined, { month: "long", year: "numeric" });

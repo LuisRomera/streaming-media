@@ -27,22 +27,39 @@ docker compose exec -T postgres sh -c 'pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB
 | `0004_episode_lookup.sql` | `episodes.looked_up boolean NOT NULL DEFAULT false`; set to `true` where there already is a plot, date or image | Look up in TMDB the episodes added later to a known season |
 | `0005_rotation.sql` | `files.rotation smallint NOT NULL DEFAULT 0`, only 0, 90, 180 or 270 | Turn chosen by the user for photos and videos |
 | `0006_upload_date.sql` | `uploads.modified timestamptz`, may be null | Keep the date of the original file, for photo backup |
+| `0007_watchlist_shares_duplicates.sql` | `titles.watchlist_at timestamptz` and `files.content_hash bytea`, both may be null; trigger `files_changed` with the function `files_forget_hash`; table `shares`; indexes `photos_month_day` and `photos_place` | My List, duplicate photos, links to albums, "On this day" and the map |
 
-0004 to 0006 arrive together with the Apple apps. They only add columns: no existing data is deleted. After updating, the next full scan looks up the pending episodes if there is a TMDB key.
+0004 to 0006 arrive together with the Apple apps, and 0007 later with My List, the map, duplicates and links. None of them deletes existing data. After updating, the next full scan looks up the pending episodes if there is a TMDB key.
 
 The database user must own the tables (or be allowed to alter them), which is so when the same user created them.
 
 ### Check that they were applied
 
 ```sql
-SELECT version, description, success FROM _sqlx_migrations ORDER BY version;  -- up to 6, all true
+SELECT version, description, success FROM _sqlx_migrations ORDER BY version;  -- up to 7, all true
 ```
 
 With the bundled database, open the console with `docker compose exec postgres psql -U media media`.
 
 ### Go back to the previous version
 
-An older server refuses to start if the database has migrations it doesn't know. Restore the copy, or stop the server and undo 0004 to 0006. **This loses the saved rotations:**
+An older server refuses to start if the database has migrations it doesn't know. Restore the copy, or stop the server and undo them.
+
+To the version before 0007. **This loses My List and the links to albums:**
+
+```sql
+BEGIN;
+DROP TABLE shares;
+DROP INDEX photos_month_day, photos_place;
+DROP TRIGGER files_changed ON files;
+DROP FUNCTION files_forget_hash();
+ALTER TABLE files DROP COLUMN content_hash;
+ALTER TABLE titles DROP COLUMN watchlist_at;
+DELETE FROM _sqlx_migrations WHERE version = 7;
+COMMIT;
+```
+
+To the one before the Apple apps, undo 0007 first and then 0004 to 0006. **This also loses the saved rotations:**
 
 ```sql
 BEGIN;

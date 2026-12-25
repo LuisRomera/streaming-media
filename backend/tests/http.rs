@@ -1374,3 +1374,346 @@ async fn rotation_is_saved() {
     }
     s.db.drop().await;
 }
+
+#[tokio::test]
+async fn memories_and_map() {
+    let Some(s) = server(false).await else { return };
+    let dir = s.media.join("photos");
+    for (name, taken) in [
+        ("a", "2020:12:25 10:00:00"),
+        ("b", "2020:12:25 12:00:00"),
+        ("c", "2015:12:25 09:00:00"),
+        ("today", "2026:12:25 09:00:00"),
+        ("other", "2020:12:24 09:00:00"),
+        ("leap", "2016:02:29 09:00:00"),
+    ] {
+        jpeg(&dir.join(format!("{name}.jpg")), 40, 30, Some(taken), 1);
+    }
+    s.library("photos", "photos").await;
+    let years = s.get("/api/photos/memories?date=2026-12-25").await;
+    let years = years.as_array().unwrap();
+    assert_eq!(years.len(), 2);
+    assert_eq!(
+        (&years[0]["year"], &years[0]["count"]),
+        (&json!(2020), &json!(2))
+    );
+    assert_eq!(years[0]["items"].as_array().unwrap().len(), 2);
+    assert_eq!(years[1]["year"], 2015);
+    let grid = s.get("/api/photos/buckets?memories=2026-12-25").await;
+    assert_eq!(grid, json!([["2020-12-25", 2], ["2015-12-25", 1]]));
+    let leap = |d: &'static str| s.get(d);
+    assert_eq!(
+        leap("/api/photos/memories?date=2027-02-28").await[0]["year"],
+        2016
+    );
+    assert_eq!(
+        leap("/api/photos/memories?date=2028-02-28").await,
+        json!([])
+    );
+
+    // Two in Madrid, one in Fiji on each side of the date line.
+    for (name, lat, lon) in [
+        ("a", 40.4168, -3.7038),
+        ("b", 40.4169, -3.7039),
+        ("c", -17.0, 179.9),
+        ("other", -17.0, -179.9),
+    ] {
+        sqlx::query(
+            "UPDATE photos SET latitude = $2, longitude = $3 FROM files f WHERE f.id = file_id AND f.name = $1",
+        )
+        .bind(format!("{name}.jpg"))
+        .bind(lat)
+        .bind(lon)
+        .execute(&s.db.pool)
+        .await
+        .unwrap();
+    }
+    let map = s.get("/api/photos/map?area=-90,-180,90,180&zoom=3.5").await;
+    assert_eq!(map["total"], 4);
+    let groups = map["groups"].as_array().unwrap();
+    assert_eq!(groups.len(), 3);
+    assert_eq!(groups[0]["count"], 2);
+    // The photos of a group are exactly the ones inside its area.
+    let inside = format!(
+        "/api/photos/buckets?area={}",
+        groups[0]["area"].as_str().unwrap()
+    );
+    assert_eq!(s.get(&inside).await, json!([["2020-12-25", 2]]));
+    let near = s.get("/api/photos/map?area=40,-4,41,-3&zoom=20").await;
+    assert_eq!(near["groups"].as_array().unwrap().len(), 2);
+    let fiji = s.get("/api/photos/map?area=-20,170,-10,-170&zoom=8").await;
+    assert_eq!(fiji["groups"].as_array().unwrap().len(), 2);
+    for bad in ["1,2,3", "a,b,c,d", "NaN,0,1,1"] {
+        let r = s
+            .call(
+                "GET",
+                &format!("/api/photos/map?area={bad}&zoom=1"),
+                Value::Null,
+            )
+            .await;
+        assert_eq!(r.status, 400, "{bad}");
+    }
+    s.db.drop().await;
+}
+
+#[tokio::test]
+async fn duplicates_keep_one_copy() {
+    let Some(s) = server(false).await else { return };
+    let dir = s.media.join("photos");
+    let photo = dir.join("a.jpg");
+    jpeg(&photo, 60, 40, Some("2020:01:02 10:00:00"), 1);
+    std::fs::create_dir_all(dir.join("phone")).unwrap();
+    std::fs::copy(&photo, dir.join("phone/copy.jpg")).unwrap();
+    std::fs::copy(&photo, dir.join("phone/again.jpg")).unwrap();
+    // Same size, other content.
+    let mut other = std::fs::read(&photo).unwrap();
+    let last = other.len() - 3;
+    other[last] ^= 1;
+    std::fs::write(dir.join("different.jpg"), other).unwrap();
+    s.library("photos", "photos").await;
+    // The same files in a second library aren't copies.
+    s.library("photos", "photos/phone").await;
+
+    let find = || async {
+        s.ok("POST", "/api/photos/duplicates/scan", Value::Null)
+            .await;
+        for _ in 0..100 {
+            let v = s.get("/api/photos/duplicates").await;
+            if v["running"].is_null() {
+                return v;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        panic!("still comparing");
+    };
+    let found = find().await;
+    assert_eq!(
+        (&found["total"], &found["copies"]),
+        (&json!(1), &json!(2)),
+        "{found}"
+    );
+    let id = |name: &'static str| {
+        let pool = s.db.pool.clone();
+        async move {
+            sqlx::query_scalar::<_, i64>("SELECT min(id) FROM files WHERE name = $1")
+                .bind(name)
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+        }
+    };
+    let (a, copy, again, different) = (
+        id("a.jpg").await,
+        id("copy.jpg").await,
+        id("again.jpg").await,
+        id("different.jpg").await,
+    );
+    s.ok(
+        "POST",
+        "/api/photos/favorite",
+        json!({"ids": [copy], "favorite": true}),
+    )
+    .await;
+    let album = s
+        .ok(
+            "POST",
+            "/api/photos/albums",
+            json!({"name": "x", "ids": [again]}),
+        )
+        .await;
+    assert_eq!(find().await["groups"][0]["files"][0]["id"], copy);
+
+    // Neither a different photo nor the file itself can go.
+    let r = s
+        .ok(
+            "POST",
+            "/api/photos/duplicates/remove",
+            json!({"groups": [{"keep": a, "remove": [different, a]}]}),
+        )
+        .await;
+    assert_eq!(r["removed"], 0);
+    assert_eq!(r["failed"].as_array().unwrap().len(), 2);
+    assert!(photo.exists() && dir.join("different.jpg").exists());
+
+    let r = s
+        .ok(
+            "POST",
+            "/api/photos/duplicates/remove",
+            json!({"groups": [{"keep": a, "remove": [copy, again]}]}),
+        )
+        .await;
+    assert_eq!(r, json!({"removed": 2, "failed": []}));
+    assert!(photo.exists() && !dir.join("phone/copy.jpg").exists());
+    assert_eq!(find().await["total"], 0);
+    let kept = s.get(&format!("/api/photos/{a}")).await;
+    assert_eq!(kept["favorite"], true);
+    assert_eq!(kept["albums"][0]["id"], album["id"]);
+
+    // A file that changes is compared again.
+    std::fs::write(dir.join("different.jpg"), std::fs::read(&photo).unwrap()).unwrap();
+    scanner::refresh_paths(&s.app, vec![dir.join("different.jpg")])
+        .await
+        .unwrap();
+    assert_eq!(find().await["copies"], 1);
+    s.db.drop().await;
+}
+
+#[tokio::test]
+async fn shared_albums() {
+    let Some(s) = server(true).await else { return };
+    let dir = s.media.join("photos");
+    jpeg(&dir.join("in.jpg"), 60, 40, None, 1);
+    jpeg(&dir.join("out.jpg"), 60, 40, None, 1);
+    let login = s
+        .call(
+            "POST",
+            "/api/auth/login",
+            json!({"password": common::PASSWORD}),
+        )
+        .await;
+    let cookie = login.headers["set-cookie"].to_str().unwrap().to_string();
+    let call = |method: &'static str, uri: String, body: Value| {
+        let req = axum::http::Request::builder()
+            .method(method)
+            .uri(uri)
+            .header("cookie", cookie.split(';').next().unwrap())
+            .header("content-type", "application/json")
+            .body(axum::body::Body::from(if body.is_null() {
+                String::new()
+            } else {
+                body.to_string()
+            }))
+            .unwrap();
+        s.send(req)
+    };
+    let lib = json!({"name": "p", "kind": "photos", "folders": [dir], "watch": false});
+    assert_eq!(call("POST", "/api/libraries".into(), lib).await.status, 200);
+    s.idle().await;
+    let id = |name: &'static str| {
+        let pool = s.db.pool.clone();
+        async move {
+            sqlx::query_scalar::<_, i64>("SELECT id FROM files WHERE name = $1")
+                .bind(name)
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+        }
+    };
+    let (inside, outside) = (id("in.jpg").await, id("out.jpg").await);
+    let album = call(
+        "POST",
+        "/api/photos/albums".into(),
+        json!({"name": "Trip", "ids": [inside]}),
+    )
+    .await
+    .json()["id"]
+        .clone();
+    let shares = format!("/api/photos/albums/{album}/shares");
+    // Only who is signed in creates links.
+    let anonymous = s.call("POST", &shares, json!({"days": 7})).await;
+    assert_eq!(anonymous.status, 401);
+    for days in [0, 366] {
+        let r = call("POST", shares.clone(), json!({ "days": days })).await;
+        assert_eq!(r.status, 400);
+    }
+    let share = call("POST", shares.clone(), json!({"days": 7}))
+        .await
+        .json();
+    let base = format!("/api/shared/{}", share["token"].as_str().unwrap());
+    let seen = s.get(&base).await;
+    assert_eq!(seen["name"], "Trip");
+    assert_eq!(seen["items"].as_array().unwrap().len(), 1);
+
+    let status = |uri: String| {
+        let s = &s;
+        async move { s.call("GET", &uri, Value::Null).await.status.as_u16() }
+    };
+    assert_eq!(status(format!("{base}/thumb/{inside}/md")).await, 200);
+    // Nothing else is reachable with the link: other photos, originals, or the rest of the API.
+    assert_eq!(status(format!("{base}/thumb/{outside}/md")).await, 404);
+    assert_eq!(status(format!("{base}/video/{inside}")).await, 404);
+    assert_eq!(status(format!("/api/files/{inside}/stream")).await, 401);
+    assert_eq!(status(format!("{base}0")).await, 404);
+
+    sqlx::query("UPDATE shares SET expires_at = now() - interval '1 second'")
+        .execute(&s.db.pool)
+        .await
+        .unwrap();
+    assert_eq!(status(base.clone()).await, 404);
+    assert_eq!(status(format!("{base}/thumb/{inside}/md")).await, 404);
+    assert_eq!(
+        call("GET", shares.clone(), Value::Null).await.json(),
+        json!([])
+    );
+
+    let share = call("POST", shares.clone(), json!({"days": 1}))
+        .await
+        .json();
+    let base = format!("/api/shared/{}", share["token"].as_str().unwrap());
+    assert_eq!(status(base.clone()).await, 200);
+    call(
+        "DELETE",
+        format!("/api/shares/{}", share["id"]),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status(base).await, 404);
+    s.db.drop().await;
+}
+
+#[tokio::test]
+async fn watchlist() {
+    let Some(s) = server(false).await else { return };
+    let dir = s.media.join("movies");
+    std::fs::create_dir_all(&dir).unwrap();
+    for name in ["One (2001).mp4", "Two (2002).mp4"] {
+        std::fs::write(dir.join(name), b"not a video").unwrap();
+    }
+    s.library("movies", "movies").await;
+    let list = s.get("/api/titles?category=movies").await;
+    let ids: Vec<i64> = list["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["id"].as_i64().unwrap())
+        .collect();
+    assert_eq!(ids.len(), 2);
+    for id in &ids {
+        s.ok(
+            "PUT",
+            &format!("/api/titles/{id}/watchlist"),
+            json!({"listed": true}),
+        )
+        .await;
+    }
+    let saved = s.get("/api/watchlist").await;
+    assert_eq!(
+        (&saved[0]["id"], &saved[1]["id"]),
+        (&json!(ids[1]), &json!(ids[0]))
+    );
+    assert_eq!(
+        s.get(&format!("/api/titles/{}", ids[0])).await["watchlist"],
+        true
+    );
+    // Once watched it stays in the list but no longer takes room at home.
+    s.ok(
+        "POST",
+        &format!("/api/titles/{}/watched", ids[0]),
+        json!({"watched": true}),
+    )
+    .await;
+    let home = s.get("/api/home").await;
+    assert_eq!(home["watchlist"].as_array().unwrap().len(), 1);
+    s.ok(
+        "PUT",
+        &format!("/api/titles/{}/watchlist", ids[1]),
+        json!({"listed": false}),
+    )
+    .await;
+    assert_eq!(s.get("/api/watchlist").await.as_array().unwrap().len(), 1);
+    let missing = s
+        .call("PUT", "/api/titles/9999/watchlist", json!({"listed": true}))
+        .await;
+    assert_eq!(missing.status, 404);
+    s.db.drop().await;
+}
