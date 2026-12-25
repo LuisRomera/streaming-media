@@ -72,6 +72,15 @@ responses. Don't forward the port directly on your router.
   their photos go to the end of the timeline as "No date", or are left out of it.
 - Photo dates can be corrected from the selection bar or a photo's details. Corrections are
   stored in the database; writing them into the files too requires `PHOTOS_MODE=rw`. So does copying photos from the iPhone app (see `apple/README.md`).
+- *Photos > Map* groups the photos by where they were taken. The browser asks OpenStreetMap for
+  the map itself, so its servers see your address and the area you look at. Your photos aren't sent.
+- *Photos > Duplicates* lists files with exactly the same content. You choose which copy stays;
+  nothing is deleted without asking. The server compares both files byte by byte before deleting
+  one, and the kept file inherits its albums and favorite. Requires `PHOTOS_MODE=rw`.
+- *Share with a link*, in the menu of an album, creates an address (`/s/...`) that shows only that
+  album, without a password, for the time you choose. You can stop it earlier. It uses the address
+  you have open, so to share it outside home open the web with your public one. Photos are sent
+  without their location; videos are the original files, with whatever date and place they have.
 - Camera RAW files are shown through their embedded preview.
 - Many folders can exceed the kernel's watch limit; Libraries then shows a warning. Raise it
   with `sudo sysctl fs.inotify.max_user_watches=524288`.

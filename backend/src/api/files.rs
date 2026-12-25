@@ -77,8 +77,10 @@ pub async fn list(State(app): State<AppState>, Query(q): Query<PathQuery>) -> Js
     let out = tokio::task::spawn_blocking(move || -> ApiResult<Value> {
         let dir = app.roots.existing_dir(&q.path)?;
         let parent = (!app.roots.is_root(&dir)).then(|| dir.parent().map(FsPath::to_path_buf));
-        Ok(json!({ "path": dir, "parent": parent.flatten(), "writable": can_write(&dir),
-                    "entries": fm::list_dir(&dir)? }))
+        Ok(
+            json!({ "path": dir, "parent": parent.flatten(), "writable": can_write(&dir),
+                    "entries": fm::list_dir(&dir)? }),
+        )
     })
     .await??;
     Ok(Json(out))

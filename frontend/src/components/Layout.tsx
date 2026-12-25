@@ -231,8 +231,9 @@ export function Layout({ authEnabled }: { authEnabled: boolean }) {
     window.location.assign("/");
   };
   // The bar at the bottom of phones has room for five; the rest is in the menu.
-  const main = sections.filter((s) => s.to !== "/documentaries");
-  const more = [...sections.filter((s) => s.to === "/documentaries"), ...MANAGE];
+  const extra = (s: Section) => s.to === "/documentaries" || s.to === "/watchlist";
+  const main = sections.filter((s) => !extra(s));
+  const more = [...sections.filter(extra), ...MANAGE];
   const menu = [
     ...more.map(({ to, label, icon }) => ({ label, icon, onSelect: () => void navigate(to) })),
     authEnabled && { label: "Sign out", icon: LogOut, separate: true, onSelect: () => void signOut() },

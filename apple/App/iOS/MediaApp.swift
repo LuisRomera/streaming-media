@@ -74,7 +74,7 @@ struct PhoneTabs: View {
             tab(.home, "Home", "house.fill") { HomeView().toolbar { SearchButton() } }
             tab(.music, "Music", "music.note") { MusicTab() }
             tab(.photos, "Photos", "photo.on.rectangle.angled") { PhotosTabView() }
-            tab(.video, "Video", "film.fill") { VideoTabView().toolbar { SearchButton() } }
+            tab(.video, "Video", "film.fill") { VideoTabView().toolbar { NavigationLink(value: Route.watchlist) { Label("My List", systemImage: "bookmark") }; SearchButton() } }
             tab(.more, "More", "ellipsis") { MoreView() }
         }
         .modifier(MiniPlayerAccessory(isVisible: app.audio.hasQueue))

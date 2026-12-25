@@ -41,6 +41,11 @@ struct RootView<Content: View>: View {
                 switch sheet {
                 case .addToPlaylist(let tracks): AddToPlaylistView(tracks: tracks)
                 case .addToAlbum(let ids): AddToAlbumView(ids: ids)
+                #if os(tvOS)
+                case .shareAlbum: EmptyView()
+                #else
+                case .shareAlbum(let album): ShareAlbumView(album: album)
+                #endif
                 case .server: NavigationStack { ServerForm() }
                 }
             }

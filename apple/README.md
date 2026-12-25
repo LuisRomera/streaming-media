@@ -82,6 +82,15 @@ The setup screen also lists servers announced with Bonjour. The backend doesn't 
 
 The rotate button of the photo viewer and of the video player turns a quarter to the right each time. The server saves it for every device; the file itself never changes. It needs a server with this feature: an older one shows a message and the picture goes back. It can't be changed offline.
 
+## My List, memories, map, duplicates and links
+
+They need a server with migration 0007. With an older one the app hides them or says that the server needs an update.
+
+- **My List:** the bookmark in the page of a movie or show, on every platform. The list is on Home and is the same on the web.
+- **On This Day:** a row on Home with the photos of today's date in earlier years, by the calendar of the device.
+- **Map** and **Duplicates** (iPhone, iPad and Mac): in the *Collections* menu of Photos, or in the sidebar. The map is Apple's, which sees the area on screen but not the photos. Deleting copies needs `PHOTOS_MODE=rw` on the server.
+- **Share Link…** (iPhone, iPad and Mac): in the menu of an album. If the server has a second address, the link uses the public one unless you change it.
+
 ## Photo backup
 
 Settings › Photo Backup copies the photos and videos of the iPhone or iPad to the server. It is off until you turn it on. You choose or create the folder first, and nothing is copied until then; folders outside photo libraries don't appear in Photos. Folders by year and month are optional.

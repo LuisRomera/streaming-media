@@ -36,6 +36,7 @@ public struct Resource<Value: Codable & Sendable>: Sendable, Hashable {
 }
 
 public extension Resource where Value == Home { static var home: Self { .init("/home") } }
+public extension Resource where Value == [TitleCard] { static var watchlist: Self { .init("/watchlist") } }
 public extension Resource where Value == SystemInfo { static var system: Self { .init("/system") } }
 public extension Resource where Value == [Library] { static var libraries: Self { .init("/libraries") } }
 public extension Resource where Value == TitleDetail { static func title(_ id: MediaID) -> Self { .init("/titles/\(id)") } }
@@ -57,6 +58,14 @@ public extension Resource where Value == [Photo] {
     static func photos(_ f: PhotoFilter, _ c: PhotoTimeline.Chunk) -> Self {
         .init("/photos/items", f.query + [.init(name: "from", value: c.from), .init(name: "to", value: c.to),
                                           .init(name: "offset", value: String(c.offset)), .init(name: "limit", value: String(c.limit))])
+    }
+}
+public extension Resource where Value == [Memory] {
+    static func memories(_ day: String) -> Self { .init("/photos/memories", [.init(name: "date", value: day)]) }
+}
+public extension Resource where Value == PhotoMap {
+    static func photoMap(_ area: GeoArea, zoom: Double) -> Self {
+        .init("/photos/map", [.init(name: "area", value: area.text), .init(name: "zoom", value: String(zoom))])
     }
 }
 public extension Resource where Value == PhotoDetail { static func photo(_ id: MediaID) -> Self { .init("/photos/\(id)") } }
@@ -108,6 +117,10 @@ public extension APIClient {
     nonisolated func setWatched(_ watched: Bool, title: MediaID, season: Int? = nil, episode: MediaID? = nil) async throws {
         struct Body: Encodable, Sendable { var watched: Bool; var season: Int?; var episodeId: MediaID? }
         try await send("POST", "/titles/\(title)/watched", Body(watched: watched, season: season, episodeId: episode), as: Acknowledged.self)
+    }
+    nonisolated func setListed(_ listed: Bool, title: MediaID) async throws {
+        struct Body: Encodable, Sendable { var listed: Bool }
+        try await send("PUT", "/titles/\(title)/watchlist", Body(listed: listed), as: Acknowledged.self)
     }
     /// The server answers when the first segments are ready, which can take a while.
     nonisolated func startHLS(_ file: MediaID, _ options: HLSRequest) async throws -> HLSSession {
@@ -162,6 +175,41 @@ public extension APIClient {
     }
     nonisolated func remove(_ ids: [MediaID], fromPhotoAlbum album: MediaID) async throws {
         try await send("DELETE", "/photos/albums/\(album)/items", IDs(ids: ids), as: Acknowledged.self)
+    }
+
+    // Links to albums
+    nonisolated func shares(of album: MediaID) async throws -> [Share] { try await get("/photos/albums/\(album)/shares") }
+    @discardableResult
+    nonisolated func share(_ album: MediaID, days: Int) async throws -> Share {
+        struct Body: Encodable, Sendable { var days: Int }
+        return try await send("POST", "/photos/albums/\(album)/shares", Body(days: days))
+    }
+    nonisolated func stopSharing(_ share: MediaID) async throws { try await delete("/shares/\(share)") }
+
+    // Duplicates
+    /// Compares in the background the files added since the last time.
+    nonisolated func findDuplicates() async throws -> Duplicates { try await send("POST", "/photos/duplicates/scan", Nothing()) }
+    nonisolated func duplicates() async throws -> Duplicates { try await get("/photos/duplicates") }
+    nonisolated func canDeletePhotos() async throws -> Bool {
+        struct Access: Decodable, Sendable { var writable: Bool }
+        return try await get("/photos/writable", as: Access.self).writable
+    }
+    struct DuplicateChoice: Encodable, Sendable {
+        var keep: MediaID, remove: [MediaID]
+        public init(keep: MediaID, remove: [MediaID]) {
+            self.keep = keep
+            self.remove = remove
+        }
+    }
+    struct DuplicateRemoval: Decodable, Sendable {
+        public struct Failure: Decodable, Sendable { public var id: MediaID; public var error: String }
+        public var removed: Int
+        public var failed: [Failure]
+    }
+    /// The server reads both files again before deleting one, which takes time with long videos.
+    nonisolated func removeDuplicates(_ groups: [DuplicateChoice]) async throws -> DuplicateRemoval {
+        struct Body: Encodable, Sendable { var groups: [DuplicateChoice] }
+        return try await send("POST", "/photos/duplicates/remove", Body(groups: groups), timeout: 600)
     }
 
     // Libraries

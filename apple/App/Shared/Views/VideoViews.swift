@@ -164,6 +164,7 @@ struct TitleView: View {
             }
             .labelStyle(.iconOnly).buttonStyle(.pill)
             .accessibilityLabel(title.isWatched ? "Mark as unwatched" : "Mark as watched")
+            if let listed = title.watchlist { WatchlistButton(title: title, isListed: listed) }
         }
     }
 

@@ -28,6 +28,71 @@ pub struct Filter {
     video: Option<bool>,
     /// Only photos without a meaningful date.
     undated: Option<bool>,
+    /// Photos of this day in earlier years.
+    memories: Option<NaiveDate>,
+    area: Option<Area>,
+}
+
+/// Part of the map, as `south,west,north,east`.
+#[derive(Debug, Deserialize, Serialize, Clone, Copy)]
+#[serde(try_from = "String", into = "String")]
+pub struct Area {
+    south: f64,
+    west: f64,
+    north: f64,
+    east: f64,
+}
+
+impl TryFrom<String> for Area {
+    type Error = &'static str;
+    fn try_from(s: String) -> Result<Self, Self::Error> {
+        let sides: Vec<f64> = s
+            .split(',')
+            .filter_map(|v| v.trim().parse().ok())
+            .filter(|v: &f64| v.is_finite())
+            .collect();
+        match sides[..] {
+            [south, west, north, east] => Ok(Self {
+                south,
+                west,
+                north,
+                east,
+            }),
+            _ => Err("invalid area"),
+        }
+    }
+}
+impl From<Area> for String {
+    fn from(a: Area) -> Self {
+        format!("{},{},{},{}", a.south, a.west, a.north, a.east)
+    }
+}
+
+impl Area {
+    fn push(&self, b: &mut QueryBuilder<Postgres>) {
+        b.push(" AND p.latitude BETWEEN ")
+            .push_bind(self.south)
+            .push(" AND ")
+            .push_bind(self.north);
+        // An area across the date line starts in the east and ends in the west.
+        let join = if self.west <= self.east { "AND" } else { "OR" };
+        b.push(" AND (p.longitude >= ")
+            .push_bind(self.west)
+            .push(format!(" {join} p.longitude <= "))
+            .push_bind(self.east)
+            // Written by cameras that don't know where they are.
+            .push(") AND (p.latitude <> 0 OR p.longitude <> 0)");
+    }
+}
+
+/// Months and days that are remembered on a date, as 1231 for December 31. The 29th of
+/// February has its turn every year.
+fn remembered(day: NaiveDate) -> Vec<i32> {
+    let mut days = vec![(day.month() * 100 + day.day()) as i32];
+    if days[0] == 228 && !day.leap_year() {
+        days.push(229);
+    }
+    days
 }
 
 impl Filter {
@@ -56,9 +121,23 @@ impl Filter {
             }
             b.push(")");
         }
+        if let Some(day) = self.memories {
+            b.push(" AND p.sort_at >= '0002-01-01' AND p.sort_at < make_date(")
+                .push_bind(day.year())
+                .push(", 1, 1) AND EXTRACT(MONTH FROM p.sort_day) * 100 + EXTRACT(DAY FROM p.sort_day) = ANY(")
+                .push_bind(remembered(day))
+                .push(")");
+        }
+        if let Some(a) = &self.area {
+            a.push(b);
+        }
         if self.undated == Some(true) {
             b.push(" AND p.sort_at < '0002-01-01'");
-        } else if self.album.is_none() && self.dir.is_none() && self.favorite != Some(true) {
+        } else if self.album.is_none()
+            && self.dir.is_none()
+            && self.area.is_none()
+            && self.favorite != Some(true)
+        {
             // Hiding only affects the timeline; they stay in their folders and albums.
             b.push(
                 " AND (p.sort_at >= '0002-01-01' OR NOT (SELECT undated_hidden FROM photo_settings))",
@@ -133,6 +212,77 @@ pub async fn ids(State(app): State<AppState>, Query(f): Query<Filter>) -> JsonRe
     b.push(" ORDER BY p.sort_at DESC, p.file_id DESC LIMIT 100000");
     let rows: Vec<(i64, bool, i16)> = b.build_query_as().fetch_all(&app.db).await?;
     Ok(Json(json!(rows)))
+}
+
+#[derive(Deserialize)]
+pub struct Today {
+    /// The client's day, which may not be the server's.
+    date: NaiveDate,
+}
+
+/// What was photographed on this day in earlier years, with a few items of each.
+pub async fn memories(State(app): State<AppState>, Query(q): Query<Today>) -> JsonResult {
+    if !(1..=9999).contains(&q.date.year()) {
+        return Err(AppError::bad("Invalid date"));
+    }
+    let filter = Filter {
+        memories: Some(q.date),
+        ..Default::default()
+    };
+    hot(&app, filter.key("memories"), async {
+        let mut b = QueryBuilder::new(format!(
+            "SELECT jsonb_build_object('year', year, 'count', max(n), 'items', jsonb_agg(item ORDER BY pos))
+             FROM (SELECT to_jsonb(i) - 'year' AS item, year, row_number() OVER w AS pos, count(*) OVER (PARTITION BY year) AS n
+                FROM (SELECT EXTRACT(YEAR FROM i.t::date)::int AS year, i.* FROM (SELECT {ITEM}"
+        ));
+        filter.push(&mut b);
+        b.push(
+            ") i) i WINDOW w AS (PARTITION BY year ORDER BY f DESC, t, id)) x WHERE pos <= 12
+             GROUP BY year ORDER BY year DESC",
+        );
+        let rows: Vec<Value> = b.build_query_scalar().fetch_all(&app.db).await?;
+        Ok(json!(rows))
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+pub struct MapView {
+    area: Area,
+    zoom: f64,
+}
+
+/// Photos of part of the map, grouped so that their pictures don't cover each other.
+pub async fn map(State(app): State<AppState>, Query(q): Query<MapView>) -> JsonResult {
+    if !q.zoom.is_finite() {
+        return Err(AppError::bad("Invalid zoom"));
+    }
+    // At each level the world is twice as wide, starting from 256 points; a picture takes 64.
+    let cell = 360.0 / 2f64.powf(q.zoom.clamp(0.0, 20.0)) / 4.0;
+    let mut b = QueryBuilder::new(
+        "SELECT jsonb_build_object('count', count(*), 'latitude', avg(p.latitude), 'longitude', avg(p.longitude),
+            'area', concat_ws(',', min(p.latitude), min(p.longitude), max(p.latitude), max(p.longitude)),
+            'cover', (array_agg(p.file_id ORDER BY p.sort_at DESC, p.file_id DESC))[1],
+            'rotation', (array_agg(f.rotation ORDER BY p.sort_at DESC, p.file_id DESC))[1])
+         FROM photos p JOIN files f ON f.id = p.file_id WHERE true",
+    );
+    q.area.push(&mut b);
+    b.push(" GROUP BY floor(p.latitude / ")
+        .push_bind(cell)
+        .push("), floor(p.longitude / ")
+        .push_bind(cell)
+        .push(") ORDER BY count(*) DESC LIMIT 1000");
+    let groups: Vec<Value> = b.build_query_scalar().fetch_all(&app.db).await?;
+    let all: Value = sqlx::query_scalar(
+        "SELECT jsonb_build_object('total', count(*),
+            'area', CASE WHEN count(*) > 0 THEN concat_ws(',', min(latitude), min(longitude), max(latitude), max(longitude)) END)
+         FROM photos WHERE latitude IS NOT NULL AND longitude IS NOT NULL AND (latitude <> 0 OR longitude <> 0)",
+    )
+    .fetch_one(&app.db)
+    .await?;
+    Ok(Json(
+        json!({ "total": all["total"], "area": all["area"], "groups": groups }),
+    ))
 }
 
 pub async fn detail(State(app): State<AppState>, Path(id): Path<i64>) -> JsonResult {

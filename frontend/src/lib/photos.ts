@@ -114,5 +114,14 @@ export async function setFavorite(source: LoadedSource | null, ids: number[], fa
   void queryClient.removeQueries({ queryKey: ["photos", "items", JSON.stringify({ favorite: true })], type: "inactive" });
 }
 
+/** Turns a photo or video a quarter to the right, for every device. */
+export async function rotate(source: LoadedSource, photo: Photo) {
+  const rotation = (photo.r + 90) % 360;
+  const ok = await attempt(() => api.put(`/files/${photo.id}/rotation`, { rotation }));
+  if (!ok) return;
+  source.update(new Set([photo.id]), { r: rotation, w: photo.h, h: photo.w });
+  for (const key of ["photo", "home", "search", "playback"]) void queryClient.invalidateQueries({ queryKey: [key] });
+}
+
 /** Ids of everything matching a filter, newest first. */
 export const allIds = (filter: PhotoFilter) => api.get<[number, boolean, number][]>("/photos/ids", { ...filter });

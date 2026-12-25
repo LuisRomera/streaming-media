@@ -180,3 +180,34 @@ video::cue {
     animation: none;
   }
 }
+
+/* Group of photos on the map. */
+.photo-pin {
+  cursor: pointer;
+}
+/* Leaflet has its own size for the pictures of its markers. */
+.leaflet-container .leaflet-marker-pane .photo-pin img {
+  width: 52px;
+  height: 52px;
+  max-width: none;
+  border: 2px solid #fff;
+  border-radius: 12px;
+  background: var(--color-raised);
+  object-fit: cover;
+  box-shadow: 0 4px 14px rgb(0 0 0 / 0.45);
+}
+.photo-pin span {
+  position: absolute;
+  top: -8px;
+  right: -8px;
+  min-width: 22px;
+  padding: 0 6px;
+  border-radius: 11px;
+  background: var(--color-accent);
+  color: var(--color-accent-ink);
+  font: 600 12px/22px var(--font-sans);
+  text-align: center;
+}
+.leaflet-container {
+  font: inherit;
+}

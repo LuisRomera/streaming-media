@@ -1,9 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
-import { CalendarOff, FolderOpen, Heart, Image, Images, MoreHorizontal, Pencil, Plus, Trash2, X } from "lucide-react";
+import { CalendarOff, FolderOpen, Heart, Image, Images, MoreHorizontal, Pencil, Plus, Share2, Trash2, X } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { SectionTabs, useUndated } from "../components/nav";
 import { createAlbum, PhotoGrid, usePhotoAlbums } from "../components/PhotoGrid";
+import { ShareAlbum } from "../components/ShareAlbum";
 import { VirtualGrid } from "../components/scroll";
 import { Button, Empty, Failure, IconButton, inputClass, Menu, Modal, PageHeader, Picture, Spinner } from "../components/ui";
 import { api, queryClient, thumb } from "../lib/api";
@@ -213,6 +214,7 @@ export function PhotoAlbumPage() {
   const id = Number(useParams().id);
   const { data } = usePhotoAlbums();
   const navigate = useNavigate();
+  const [sharing, setSharing] = useState(false);
   const album = data?.find((a) => a.id === id);
   if (data && !album) return <Empty icon={Images} title="This album doesn't exist" />;
   if (!album) return <Spinner />;
@@ -250,12 +252,14 @@ export function PhotoAlbumPage() {
             icon={MoreHorizontal}
             label="Album options"
             items={[
+              { label: "Share with a link", icon: Share2, onSelect: () => setSharing(true) },
               { label: "Rename", icon: Pencil, onSelect: () => void rename() },
               { label: "Delete album", icon: Trash2, danger: true, onSelect: () => void remove() },
             ]}
           />
         }
       />
+      {sharing && <ShareAlbum album={album} onClose={() => setSharing(false)} />}
     </>
   );
 }

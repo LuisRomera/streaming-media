@@ -5,8 +5,8 @@ import { Link } from "react-router";
 import { AlbumCard, PosterCard, ProgressCard, SectionTitle, Shelf } from "../components/cards";
 import { cx, Empty, Failure, Picture, Spinner } from "../components/ui";
 import { api, artwork, thumb } from "../lib/api";
-import { count, runtime } from "../lib/format";
-import type { Featured, Home as HomeData, Photo } from "../lib/types";
+import { count, runtime, today } from "../lib/format";
+import type { Featured, Home as HomeData, Memory, Photo } from "../lib/types";
 
 export function Home() {
   const { data, error, refetch } = useQuery({
@@ -41,6 +41,12 @@ export function Home() {
           <ProgressCard key={i.file_id} item={i} />
         ))}
       </Shelf>
+      <Shelf title="My list" to="/watchlist" width={136}>
+        {(data.watchlist ?? []).map((i) => (
+          <PosterCard key={i.id} item={i} />
+        ))}
+      </Shelf>
+      <Memories />
       <Shelf title="Recent movies" to="/movies" width={136}>
         {data.movies.map((i) => (
           <PosterCard key={i.id} item={i} />
@@ -137,6 +143,35 @@ export function Backdrop({ src }: { src: string }) {
       <div className="absolute inset-0 bg-linear-to-t from-bg via-bg/50 to-transparent max-sm:via-bg/75" />
       <div className="absolute inset-0 bg-linear-to-r from-bg/75 via-bg/20 to-transparent" />
     </div>
+  );
+}
+
+/** Photos of this day in earlier years. */
+function Memories() {
+  const date = today();
+  const { data } = useQuery({
+    queryKey: ["photos", "memories", date],
+    queryFn: () => api.get<Memory[]>("/photos/memories", { date }),
+  });
+  const year = Number(date.slice(0, 4));
+  return (
+    <Shelf title="On this day" to="/photos/memories" width={230}>
+      {(data ?? []).map((m) => (
+        <Link key={m.year} to="/photos/memories" className="group relative block overflow-hidden rounded-lg">
+          <Picture
+            src={thumb(m.items[0].id, "md", m.items[0].r)}
+            icon={Play}
+            className="aspect-4/3 transition-transform duration-500 ease-out group-hover:scale-[1.03]"
+          />
+          <span className="absolute inset-x-0 bottom-0 bg-linear-to-t from-black/80 to-transparent px-3 pt-10 pb-2.5 text-white">
+            <span className="display block text-lg">{m.year}</span>
+            <span className="block text-xs">
+              {count(year - m.year, "year")} ago · {count(m.count, "item")}
+            </span>
+          </span>
+        </Link>
+      ))}
+    </Shelf>
   );
 }
 

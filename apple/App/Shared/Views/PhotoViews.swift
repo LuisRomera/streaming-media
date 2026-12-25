@@ -190,6 +190,9 @@ struct PhotoGridView: View {
                     }
                     if let album {
                         downloadAll(.photoAlbum, "\(album.id)")
+                        #if !os(tvOS)
+                        Button("Share Link…", systemImage: "link") { nav.sheet = .shareAlbum(album) }
+                        #endif
                         Button("Rename…", systemImage: "pencil") { name = album.name; isRenaming = true }
                         Button("Delete Album", systemImage: "trash", role: .destructive) { isDeleting = true }
                     } else if let dir = model.filter.dir { downloadAll(.photoFolder, dir) }
@@ -497,6 +500,10 @@ struct PhotosTabView: View {
                         NavigationLink(value: Route.photoAlbums) { Label("Albums", systemImage: "rectangle.stack") }
                         NavigationLink(value: Route.photoFolders) { Label("Folders", systemImage: "folder") }
                         NavigationLink(value: Route.photoVideos) { Label("Videos", systemImage: "video") }
+                        #if !os(tvOS)
+                        NavigationLink(value: Route.photoMap) { Label("Map", systemImage: "map") }
+                        NavigationLink(value: Route.duplicates) { Label("Duplicates", systemImage: "square.on.square") }
+                        #endif
                     }
                 }
             }

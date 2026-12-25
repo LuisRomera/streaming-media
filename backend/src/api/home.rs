@@ -105,6 +105,12 @@ pub async fn home(State(app): State<AppState>) -> JsonResult {
         let sql_albums = as_json(&format!(
             "SELECT {} ORDER BY a.added_at DESC, a.id DESC LIMIT 20", super::music::ALBUM
         ));
+        // Without what has already been watched.
+        let sql_watchlist = as_json(&format!(
+            "SELECT {} FROM titles t {} WHERE t.watchlist_at IS NOT NULL AND c.watched < c.total
+             ORDER BY t.watchlist_at DESC, t.id DESC LIMIT 20",
+            titles::CARD, titles::CARD_JOIN
+        ));
         // A selection for the top of the page that changes every day.
         let sql_featured = as_json(&format!(
             "SELECT t.id, t.kind, t.title, t.year, t.rating, t.runtime, t.genres, t.overview, t.poster,
@@ -117,7 +123,7 @@ pub async fn home(State(app): State<AppState>) -> JsonResult {
         let sql_photos = as_json(&format!(
             "SELECT {} WHERE p.sort_at >= '0002-01-01' ORDER BY p.sort_at DESC, p.file_id DESC LIMIT 24", super::photos::ITEM
         ));
-        let (progress, next, movies, shows, docs, albums, photos, featured) = tokio::try_join!(
+        let (progress, next, movies, shows, docs, albums, photos, featured, watchlist) = tokio::try_join!(
             sqlx::query_scalar::<_, Value>(&progress).fetch_all(db),
             sqlx::query_scalar::<_, Value>(&next_up).fetch_all(db),
             sqlx::query_scalar::<_, Value>(&sql_movies).fetch_all(db),
@@ -126,9 +132,11 @@ pub async fn home(State(app): State<AppState>) -> JsonResult {
             sqlx::query_scalar::<_, Value>(&sql_albums).fetch_all(db),
             sqlx::query_scalar::<_, Value>(&sql_photos).fetch_all(db),
             sqlx::query_scalar::<_, Value>(&sql_featured).fetch_all(db),
+            sqlx::query_scalar::<_, Value>(&sql_watchlist).fetch_all(db),
         )?;
         Ok(json!({ "continue": progress, "next_up": next, "movies": movies, "shows": shows,
-                   "documentaries": docs, "albums": albums, "photos": photos, "featured": featured }))
+                   "documentaries": docs, "albums": albums, "photos": photos, "featured": featured,
+                   "watchlist": watchlist }))
     })
     .await
 }

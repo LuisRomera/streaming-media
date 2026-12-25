@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { ArrowLeft, ChevronLeft, ChevronRight, Download, Heart, Info, MapPin, Play, X, ZoomIn, ZoomOut } from "lucide-react";
+import { ArrowLeft, ChevronLeft, ChevronRight, Download, Heart, Info, MapPin, Play, RotateCw, X, ZoomIn, ZoomOut } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Link } from "react-router";
@@ -7,7 +7,7 @@ import { api, download, fsDownload, thumb } from "../lib/api";
 import { bytes, clock, dateTimeLabel } from "../lib/format";
 import { DateEditor } from "./DateEditor";
 import { music } from "../lib/music";
-import { setFavorite, type LoadedSource } from "../lib/photos";
+import { rotate, setFavorite, type LoadedSource } from "../lib/photos";
 import type { Photo } from "../lib/types";
 import { VideoClip } from "./VideoClip";
 import { cx, IconButton } from "./ui";
@@ -207,6 +207,14 @@ export function Lightbox({
     if (photo) void setFavorite(source, [photo.id], !photo.f);
   }, [photo, source]);
 
+  const [turning, setTurning] = useState(false);
+  const turn = useCallback(async () => {
+    if (!photo || turning) return;
+    setTurning(true);
+    await rotate(source, photo);
+    setTurning(false);
+  }, [photo, source, turning]);
+
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (e.ctrlKey || e.metaKey || e.altKey || (e.target as HTMLElement).closest("dialog, input, [popover]")) return;
@@ -215,6 +223,7 @@ export function Lightbox({
       else if (e.key === "Escape") onClose();
       else if (e.key === "i") setInfo((v) => !v);
       else if (e.key === "f") favorite();
+      else if (e.key === "r") void turn();
       else if (e.key === "+" || e.key === "=") setView((v) => ({ ...v, scale: Math.min(MAX_ZOOM, v.scale * 1.5) }));
       else if (e.key === "-") setView((v) => (v.scale <= 1.5 ? FIT : { ...v, scale: v.scale / 1.5 }));
       else if (e.key === "0") setView(FIT);
@@ -223,7 +232,7 @@ export function Lightbox({
     };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
-  }, [go, onClose, favorite]);
+  }, [go, onClose, favorite, turn]);
   useEffect(() => {
     const before = document.activeElement as HTMLElement | null;
     root.current?.focus();
@@ -271,6 +280,7 @@ export function Lightbox({
               className="max-sm:hidden"
             />
           )}
+          <IconButton icon={RotateCw} label="Rotate" disabled={!photo || turning} onClick={() => void turn()} />
           <IconButton icon={Play} label="Slideshow from here" onClick={() => onPlay(index)} />
           <IconButton icon={Download} label="Download original" onClick={() => void save()} />
           <button
