@@ -86,6 +86,8 @@ public struct Playlist: Codable, Sendable, Hashable, Identifiable {
     public var tracks: Int64
     public var durationMs: Int64
     public var cover: String?
+    /// The one that hearts add to. Older servers don't say it.
+    public var favorites: Bool?
 }
 
 /// The same track may appear several times, so entries have their own identity.

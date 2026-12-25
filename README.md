@@ -85,6 +85,8 @@ responses. Don't forward the port directly on your router.
   shown as one.
 - *Music > For you* has the history and the playlists that fill themselves, the same in the web and the
   apps. A song counts after 20 seconds, or half of it if it is shorter.
+- The heart of a song adds it to the playlist *Favorites*, which is made the first time and is the
+  same in the web and the apps.
 - *Music > Radio* plays stations live from the internet. It starts with thirty, most of them from Spain
   (RockFM, LOS40, Cadena 100…), and you can add, edit or remove them. An address must be the one of
   the sound itself, in MP3 or AAC, and start with `https://`. Each device connects directly to the station,

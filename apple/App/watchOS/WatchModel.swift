@@ -25,6 +25,7 @@ final class WatchModel: NSObject {
     private(set) var free: Int64 = 0
     /// The server, once the iPhone says which one it is. Without it, only what is on the watch is shown.
     private(set) var client: APIClient?
+    let favorites = Favorites()
     /// How much of each song that is on its way has arrived.
     private(set) var arriving: [MediaID: Double] = [:]
     @ObservationIgnored private var streamed: Set<MediaID> = []
@@ -97,6 +98,7 @@ final class WatchModel: NSObject {
             Task { await images.clear() }
         }
         using = direct
+        favorites.clear()
         guard let direct else {
             (client, connection) = (nil, nil)
             return
@@ -109,8 +111,10 @@ final class WatchModel: NSObject {
             // The model lasts as long as the app.
             await client.onConnectionChange { new in Task { @MainActor in if self.client === client { self.connection = new } } }
             await sendPlays()
+            await loadFavorites()
         }
     }
+    func loadFavorites() async { await favorites.load { try await fetch(.favoriteSongs) } }
 
     /// watchOS can't read WebP. Servers from before this send it anyway, and the pictures aren't seen.
     private static let jpeg = [URLQueryItem(name: "format", value: "jpeg")]

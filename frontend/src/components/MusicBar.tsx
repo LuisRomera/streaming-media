@@ -20,6 +20,7 @@ import { currentTrack, music, useMusic } from "../lib/music";
 import type { Track } from "../lib/types";
 import { ScrollContext } from "./scroll";
 import { Cover, Live } from "./station";
+import { FavoriteButton } from "./FavoriteButton";
 import { TrackRowQueue } from "./TrackRowQueue";
 import { Button, cx, IconButton } from "./ui";
 
@@ -99,6 +100,7 @@ export function MusicBar() {
             </span>
           </button>
           <div className="flex items-center gap-1">
+            <FavoriteButton track={track} size={18} />
             <IconButton icon={Shuffle} label="Shuffle" size={17} active={s.shuffled} onClick={music.toggleShuffle} className="max-md:hidden" />
             <IconButton icon={SkipBack} label="Previous" onClick={music.previous} className="max-sm:hidden" />
             <PlayPause />
@@ -106,7 +108,7 @@ export function MusicBar() {
             <IconButton icon={RepeatIcon} label={`Repeat: ${s.repeat}`} size={17} active={s.repeat !== "off"} onClick={music.cycleRepeat} className="max-md:hidden" />
           </div>
           <div className="hidden flex-1 items-center justify-end gap-2 md:flex">
-            <span className="hidden text-xs text-soft tabular-nums lg:block">
+            <span className="hidden text-xs whitespace-nowrap text-soft tabular-nums xl:block">
               {track.stream ? <Live /> : `${clock(s.time)} / ${clock(s.duration)}`}
             </span>
             <Volume className="flex" />
@@ -166,7 +168,10 @@ function NowPlaying({ track, onClose }: { track: Track; onClose: () => void }) {
       <div className="absolute inset-0 -z-10 bg-linear-to-b from-bg/45 to-bg/85" />
       <div className="flex items-center justify-between px-3 pt-3 lg:px-8 lg:pt-6">
         <IconButton icon={ChevronDown} size={26} label="Close the player" onClick={onClose} />
-        <IconButton icon={ListMusic} label="Queue" active={list} onClick={() => setList(!list)} className="lg:hidden" />
+        <div className="flex items-center gap-1">
+          <FavoriteButton track={track} size={24} />
+          <IconButton icon={ListMusic} label="Queue" active={list} onClick={() => setList(!list)} className="lg:hidden" />
+        </div>
       </div>
       <div className="flex min-h-0 flex-1 lg:gap-16 lg:px-[6vw] lg:pb-10">
         <div className={cx("min-w-0 flex-1 flex-col items-center justify-center gap-7 px-7 pb-8 lg:flex lg:px-0", list ? "hidden" : "flex")}>

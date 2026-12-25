@@ -338,11 +338,11 @@ pub async fn folders(State(app): State<AppState>, Query(q): Query<Folder>) -> Js
 
 pub async fn playlists(State(app): State<AppState>) -> JsonResult {
     let rows: Vec<Value> = sqlx::query_scalar(&as_json(
-        "SELECT p.id, p.name, count(i.id) AS tracks, COALESCE(sum(f.duration_ms), 0)::bigint AS duration_ms,
+        "SELECT p.id, p.name, p.favorites, count(i.id) AS tracks, COALESCE(sum(f.duration_ms), 0)::bigint AS duration_ms,
             (SELECT a.cover FROM playlist_items x JOIN tracks t ON t.file_id = x.file_id JOIN albums a ON a.id = t.album_id
              WHERE x.playlist_id = p.id AND a.cover IS NOT NULL ORDER BY x.position LIMIT 1) AS cover
          FROM playlists p LEFT JOIN playlist_items i ON i.playlist_id = p.id LEFT JOIN files f ON f.id = i.file_id
-         GROUP BY p.id ORDER BY p.name",
+         GROUP BY p.id ORDER BY p.favorites DESC, p.name",
     ))
     .fetch_all(&app.db)
     .await?;
@@ -467,6 +467,59 @@ pub async fn set_playlist(
         .bind(0)
         .execute(&mut *tx)
         .await?;
+    tx.commit().await?;
+    Ok(ok())
+}
+
+/// Songs with a heart, in the order of their playlist.
+pub async fn favorites(State(app): State<AppState>) -> JsonResult {
+    let ids: Vec<i64> = sqlx::query_scalar(
+        "SELECT i.file_id FROM playlist_items i JOIN playlists p ON p.id = i.playlist_id
+         WHERE p.favorites ORDER BY i.position, i.id",
+    )
+    .fetch_all(&app.db)
+    .await?;
+    Ok(Json(json!(ids)))
+}
+
+#[derive(Deserialize)]
+pub struct Favorite {
+    tracks: Vec<i64>,
+    favorite: bool,
+}
+
+/// Adds songs to the playlist of favorites or removes them. Each one is there only once.
+pub async fn favorite(State(app): State<AppState>, Json(b): Json<Favorite>) -> JsonResult {
+    if !b.favorite {
+        sqlx::query(
+            "DELETE FROM playlist_items i USING playlists p
+             WHERE p.id = i.playlist_id AND p.favorites AND i.file_id = ANY($1)",
+        )
+        .bind(&b.tracks)
+        .execute(&app.db)
+        .await?;
+        return Ok(ok());
+    }
+    let mut tx = app.db.begin().await?;
+    // The update locks it, so that the same song isn't added twice at once.
+    let id: i64 = sqlx::query_scalar(
+        "INSERT INTO playlists (name, favorites) VALUES ('Favorites', true)
+         ON CONFLICT (favorites) WHERE favorites DO UPDATE SET favorites = true RETURNING id",
+    )
+    .fetch_one(&mut *tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO playlist_items (playlist_id, file_id, position)
+         SELECT $1, n.file_id, last.position + n.n::int
+         FROM (SELECT file_id, min(n) AS n FROM unnest($2::bigint[]) WITH ORDINALITY AS u(file_id, n) GROUP BY file_id) n
+         JOIN tracks t ON t.file_id = n.file_id,
+         (SELECT COALESCE(max(position), 0) AS position FROM playlist_items WHERE playlist_id = $1) last
+         WHERE NOT EXISTS (SELECT 1 FROM playlist_items i WHERE i.playlist_id = $1 AND i.file_id = n.file_id)",
+    )
+    .bind(id)
+    .bind(&b.tracks)
+    .execute(&mut *tx)
+    .await?;
     tx.commit().await?;
     Ok(ok())
 }

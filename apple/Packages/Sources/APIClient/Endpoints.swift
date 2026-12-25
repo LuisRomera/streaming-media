@@ -48,6 +48,8 @@ public extension Resource where Value == ArtistDetail { static func artist(_ id:
 public extension Resource where Value == AlbumDetail { static func album(_ id: MediaID) -> Self { .init("/music/albums/\(id)") } }
 public extension Resource where Value == [Genre] { static var genres: Self { .init("/music/genres") } }
 public extension Resource where Value == [Playlist] { static var playlists: Self { .init("/music/playlists") } }
+/// Songs with a heart. Servers from before 1.5 don't have them.
+public extension Resource where Value == [MediaID] { static var favoriteSongs: Self { .init("/music/favorites") } }
 public extension Resource where Value == [Radio] { static var radios: Self { .init("/music/radios") } }
 public extension Resource where Value == PlaylistDetail { static func playlist(_ id: MediaID) -> Self { .init("/music/playlists/\(id)") } }
 public extension Resource where Value == MusicFolderListing {
@@ -182,6 +184,11 @@ public extension APIClient {
     }
     nonisolated func renamePlaylist(_ id: MediaID, _ name: String) async throws {
         try await send("PATCH", "/music/playlists/\(id)", Name(name: name), as: Acknowledged.self)
+    }
+    /// Adds songs to the playlist of favorites, or removes them.
+    nonisolated func setFavoriteSongs(_ tracks: [MediaID], _ favorite: Bool) async throws {
+        struct Body: Encodable, Sendable { var tracks: [MediaID]; var favorite: Bool }
+        try await send("POST", "/music/favorites", Body(tracks: tracks, favorite: favorite), as: Acknowledged.self)
     }
     nonisolated func deletePlaylist(_ id: MediaID) async throws { try await delete("/music/playlists/\(id)") }
 

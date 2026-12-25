@@ -1072,6 +1072,37 @@ async fn music_library() {
     )
     .await;
     assert_eq!(order(s.get(&uri).await), [tracks[0], tracks[4]]);
+    // The heart: the playlist is made by the first one, and has each song once.
+    assert_eq!(s.get("/api/music/favorites").await, json!([]));
+    let favorite = |ids: Vec<i64>, on: bool| {
+        let body = json!({"tracks": ids, "favorite": on});
+        let s = &s;
+        async move { s.ok("POST", "/api/music/favorites", body).await }
+    };
+    favorite(vec![tracks[3], tracks[1], tracks[3], 999_999], true).await;
+    favorite(vec![tracks[1], tracks[0]], true).await;
+    let expected = json!([tracks[3], tracks[1], tracks[0]]);
+    assert_eq!(s.get("/api/music/favorites").await, expected);
+    let lists = s.get("/api/music/playlists").await;
+    assert_eq!(
+        (
+            &lists[0]["name"],
+            &lists[0]["favorites"],
+            &lists[0]["tracks"]
+        ),
+        (&json!("Favorites"), &json!(true), &json!(3))
+    );
+    assert_eq!(lists[1]["favorites"], false);
+    favorite(vec![tracks[1]], false).await;
+    assert_eq!(
+        s.get("/api/music/favorites").await,
+        json!([tracks[3], tracks[0]])
+    );
+    // Without it, the next heart makes another.
+    let uri = format!("/api/music/playlists/{}", lists[0]["id"]);
+    s.ok("DELETE", &uri, Value::Null).await;
+    favorite(vec![tracks[2]], true).await;
+    assert_eq!(s.get("/api/music/favorites").await, json!([tracks[2]]));
     // What is listened to, sent twice after losing the answer.
     assert_eq!(s.get("/api/music/history").await["recent"], json!([]));
     let plays = json!({"plays": [

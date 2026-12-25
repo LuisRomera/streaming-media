@@ -104,6 +104,10 @@ They need a server with migration 0008. With an older one, deleting is permanent
 - **Made for You** and **Recently Played** come from the history of the server, the same on every device. What you play without a connection is sent when it returns. The history that each device already had is sent once.
 - **Live Photos** move when you hold the picture or press *LIVE*.
 
+## Favorite songs
+
+The heart in every player, the Apple Watch and CarPlay included, adds the song to the playlist *Favorites* of the server. It is also in the menu of each song, album and playlist. With an older server it says that it needs an update.
+
 ## Radio
 
 *Radio*, in Music, has live stations from the internet, on every platform and in CarPlay. The Apple Watch only shows the one that plays on the iPhone.

@@ -160,7 +160,7 @@ struct PlaylistCard: View {
     let playlist: Playlist
     var body: some View {
         MediaCard(art: Art.artwork(playlist.cover), title: playlist.name, subtitle: Formatting.count(playlist.tracks, "song"),
-                  size: CGSize(width: Theme.tile, height: Theme.tile), symbol: "music.note.list")
+                  size: CGSize(width: Theme.tile, height: Theme.tile), symbol: playlist.favorites == true ? "heart.fill" : "music.note.list")
     }
 }
 
@@ -618,6 +618,7 @@ struct PlaylistView: View {
         Task {
             await app.attempt(nil) { try await $0.setPlaylist(id, tracks: ids) }
             await loader.load(.playlist(id), app)
+            await app.loadFavorites()
         }
     }
 }

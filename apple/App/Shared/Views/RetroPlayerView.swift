@@ -65,6 +65,16 @@ struct RetroPlayerView: View {
             .buttonStyle(.touch)
             .accessibilityLabel("Switch to Modern Player")
 
+            if let track = app.audio.current, !track.isLive {
+                FavoriteButton(track: track)
+                    .font(.system(size: 10, weight: .black))
+                    .frame(width: 24, height: 20)
+                    .background(RetroStyle.key)
+                    .retroRaised()
+                    .buttonStyle(.touch)
+                    .environment(\.colorScheme, .light)
+            }
+
             RetroTitleBar(text: "STREAMING MEDIA")
 
             Button {

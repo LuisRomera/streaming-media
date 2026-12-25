@@ -162,6 +162,7 @@ struct PlaybackBar: View {
                 Image(systemName: "speaker.fill").font(.caption).foregroundStyle(.secondary)
                 Slider(value: $audio.volume, in: 0...1) { Text("Volume") }.labelsHidden().controlSize(.mini).frame(width: 78)
                 RoutePicker().frame(width: 20, height: 20).help("AirPlay")
+                if let track = audio.current, !track.isLive { FavoriteButton(track: track).help("Favorite") }
                 Button("Lyrics", systemImage: "quote.bubble") { nav.sidePanel = nav.sidePanel == .lyrics ? nil : .lyrics }.foregroundStyle(nav.sidePanel == .lyrics ? Theme.accent : .primary).help("Lyrics")
                 Button("Queue", systemImage: "list.bullet") { nav.sidePanel = nav.sidePanel == .queue ? nil : .queue }.foregroundStyle(nav.sidePanel == .queue ? Theme.accent : .primary).help("Queue")
             }
@@ -212,7 +213,7 @@ struct MiniWindow: View {
                     Text(track?.title ?? "Not Playing").font(.headline).lineLimit(1)
                     Text(app.audio.detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     if app.audio.isLive { OnAirBadge() } else { ClockScrubber(clock: app.audio.clock) { app.audio.seek(to: $0) } }
-                    HStack { Color.clear.frame(width: 26, height: 1); Spacer(); TransportButtons(size: 20, spacing: 26); Spacer()
+                    HStack { if let track, !track.isLive { FavoriteButton(track: track).buttonStyle(.icon(26, 26)) } else { Color.clear.frame(width: 26, height: 1) }; Spacer(); TransportButtons(size: 20, spacing: 26); Spacer()
                         Button("Lyrics", systemImage: showsLyrics ? "quote.bubble.fill" : "quote.bubble") { showsLyrics.toggle() }.buttonStyle(.icon(26, 26)) }
                 }
                 .padding(14).background(.ultraThinMaterial).transition(.opacity)
