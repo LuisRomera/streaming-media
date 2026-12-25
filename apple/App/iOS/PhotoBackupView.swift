@@ -7,6 +7,8 @@ struct PhotoBackupView: View {
     @Environment(AppModel.self) private var app
     @State private var libraries = Loader<[Library]>()
     @State private var isChoosing = false
+    /// The backup was turned on without a folder.
+    @State private var startsAfterChoosing = false
     @State private var asksToForget = false
     @Environment(\.openURL) private var openURL
 
@@ -16,33 +18,35 @@ struct PhotoBackupView: View {
         @Bindable var backup = app.backup
         List {
             Section {
-                Toggle("Back Up Photos", isOn: Binding { backup.settings.isOn } set: { turn($0) })
+                Button { isChoosing = true } label: {
+                    LabeledContent {
+                        Text(backup.settings.folder ?? "Choose").lineLimit(1).truncationMode(.head)
+                        Image(systemName: "folder")
+                    } label: { Text("Folder").foregroundStyle(Color.primary) }
+                }
+                Toggle("Year and Month Folders", isOn: $backup.settings.byMonth)
+            } header: { Text("Save In") } footer: { Text(place(backup)) }
+            Section {
+                Toggle("Back Up Photos", isOn: Binding { backup.settings.isOn && backup.settings.folder != nil } set: { turn($0) })
             } footer: {
-                Text("Copies the photos and videos of this \(UIDevice.current.model) to your server. Deleting them here doesn't delete them there, or the other way around.")
+                Text("Copies the photos and videos of this \(UIDevice.current.model) to that folder. Deleting them here doesn't delete them there, or the other way around.")
             }
-            if backup.settings.isOn {
+            if backup.settings.isOn, backup.settings.folder != nil {
                 if !backup.hasAccess || backup.access == .limited { access(backup) }
                 if backup.hasAccess { status(backup) }
-                Section {
-                    Button { isChoosing = true } label: {
-                        LabeledContent {
-                            Text(backup.settings.path ?? "Choose").lineLimit(1).truncationMode(.head)
-                            Image(systemName: "folder")
-                        } label: { Text("Folder").foregroundStyle(Color.primary) }
-                    }
-                    Toggle("Year and Month Folders", isOn: $backup.settings.byMonth)
-                } header: { Text("Save In") } footer: { Text(place(backup)) }
-                Section {
-                    Toggle("Replace Existing Photos", isOn: $backup.settings.replaces)
-                } footer: {
-                    Text(backup.settings.replaces
-                        ? "A photo in that folder with the same name is replaced, even if another device put it there. Photos you edit here are sent again. Two different photos of this \(UIDevice.current.model) with the same name are both kept."
-                        : "Nothing is replaced: if the name is in use, the new photo gets a number. Later edits aren't sent.")
-                }
-                Section {
-                    Toggle("Include Videos", isOn: $backup.settings.videos)
-                    Toggle("Wi-Fi Only", isOn: $backup.settings.wifiOnly)
-                }
+            }
+            Section {
+                Toggle("Replace Existing Photos", isOn: $backup.settings.replaces)
+            } footer: {
+                Text(backup.settings.replaces
+                    ? "A photo in that folder with the same name is replaced, even if another device put it there. Photos you edit here are sent again. Two different photos of this \(UIDevice.current.model) with the same name are both kept."
+                    : "Nothing is replaced: if the name is in use, the new photo gets a number. Later edits aren't sent.")
+            }
+            Section {
+                Toggle("Include Videos", isOn: $backup.settings.videos)
+                Toggle("Wi-Fi Only", isOn: $backup.settings.wifiOnly)
+            }
+            if backup.settings.isOn, backup.settings.folder != nil {
                 if !backup.failures.isEmpty {
                     Section("Could Not Be Copied") {
                         ForEach(backup.failures.prefix(50)) { f in
@@ -57,11 +61,13 @@ struct PhotoBackupView: View {
         }
         .navigationTitle("Photo Backup")
         .task(id: app.revision) { await libraries.load(.libraries, app) }
-        .sheet(isPresented: $isChoosing) {
-            FolderPicker(title: "Photo Backup", action: "Save") { folder in
+        .sheet(isPresented: $isChoosing, onDismiss: { startsAfterChoosing = false }) {
+            FolderPicker(title: "Folder for Your Photos", action: "Save") { folder in
                 var s = backup.settings
-                (s.folder, s.subfolder) = (folder, "")
+                s.folder = folder
+                if startsAfterChoosing { s.isOn = true }
                 backup.settings = s
+                if s.isOn { askForAccess() }
             }
         }
         .confirmationDialog("Check all photos again?", isPresented: $asksToForget, titleVisibility: .visible) {
@@ -70,7 +76,7 @@ struct PhotoBackupView: View {
     }
 
     private func place(_ backup: PhotoBackupModel) -> String {
-        guard let path = backup.settings.path else { return "Choose the folder of the server for your photos." }
+        guard let path = backup.settings.folder else { return "Choose first the folder of the server for your photos. Nothing is copied until then." }
         var text = backup.settings.byMonth ? "Photos go to folders like \(path.split(separator: "/").last ?? "")/2026/12." : "All photos go to the same folder."
         if libraries.value != nil, !folders.contains(where: { path == $0 || path.hasPrefix($0 + "/") }) {
             text += " This folder isn't in a photo library, so they won't appear in Photos."
@@ -78,12 +84,15 @@ struct PhotoBackupView: View {
         return text + " Photos already copied stay where they are."
     }
     private func turn(_ on: Bool) {
-        var s = app.backup.settings
-        s.isOn = on
-        if on, s.folder == nil { s.folder = folders.first }
-        app.backup.settings = s
-        if on, app.backup.access == .notDetermined { Task { await app.backup.requestAccess() } }
+        guard !on || app.backup.settings.folder != nil else {
+            startsAfterChoosing = true
+            isChoosing = true
+            return
+        }
+        app.backup.settings.isOn = on
+        if on { askForAccess() }
     }
+    private func askForAccess() { if app.backup.access == .notDetermined { Task { await app.backup.requestAccess() } } }
     @ViewBuilder private func access(_ backup: PhotoBackupModel) -> some View {
         Section {
             if backup.access == .notDetermined { Button("Allow Access to Photos") { Task { await backup.requestAccess() } } } else {

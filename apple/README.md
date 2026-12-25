@@ -84,14 +84,14 @@ The rotate button of the photo viewer and of the video player turns a quarter to
 
 ## Photo backup
 
-Settings › Photo Backup copies the photos and videos of the iPhone or iPad to the server. It is off until you turn it on. It proposes `<photo library>/<device>/`, and you can choose or create any other folder; the ones outside photo libraries don't appear in Photos. Folders by year and month are optional.
+Settings › Photo Backup copies the photos and videos of the iPhone or iPad to the server. It is off until you turn it on. You choose or create the folder first, and nothing is copied until then; folders outside photo libraries don't appear in Photos. Folders by year and month are optional.
 
 - One way: nothing is deleted on either side.
 - *Replace Existing Photos* (on by default) replaces a file of that folder with the same name, whoever put it there. Two photos of the device with the same name never replace each other: the second gets a number. Turned off, nothing is replaced.
 - Photos edited on the device are copied as edited. With replacement on, later edits are sent too; the copy keeps its favorites and albums. If the format changes (HEIC to JPG), the copy is renamed. Photos that are only in iCloud are downloaded for the copy.
 - Each device remembers what it sent, so photos deleted from the server aren't sent again unless you ask for it with *Check All Photos Again*. After reinstalling, it recognises what is already there by name and size (or name and date without replacement).
 - It runs while the app is open and for a short time after leaving it. iOS also lets it run now and then in the background, usually while charging, but decides when. Keep the app open for the first copy.
-- The server must be able to write in the photo folder. With Docker that is `PHOTOS_MODE=rw`.
+- The server must be able to write in the photo folder. With Docker that is `PHOTOS_MODE=rw`. The folder picker marks with a lock the folders it can only read.
 
 ## Known limits
 

@@ -162,6 +162,8 @@ public struct FileEntry: Codable, Sendable, Hashable, Identifiable {
 public struct FileListing: Codable, Sendable, Hashable {
     public var path: String
     public var parent: String?
+    /// Whether the server can create files in it. Older servers don't say.
+    public var writable: Bool?
     public var entries: [FileEntry]
 }
 
