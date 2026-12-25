@@ -20,7 +20,8 @@ final class PhotoBackupModel: NSObject {
         var motion = true
         var wifiOnly = true
         var byMonth = true
-        var replaces = true
+        /// What already exists on the server is skipped unless this is on. The name isn't the one of earlier versions, which replaced by default.
+        var replacesExisting = false
 
         init() {}
         /// Options added later are missing in what earlier versions saved.
@@ -35,7 +36,7 @@ final class PhotoBackupModel: NSObject {
             motion = try c.decodeIfPresent(Bool.self, forKey: .motion) ?? motion
             wifiOnly = try c.decodeIfPresent(Bool.self, forKey: .wifiOnly) ?? wifiOnly
             byMonth = try c.decodeIfPresent(Bool.self, forKey: .byMonth) ?? byMonth
-            replaces = try c.decodeIfPresent(Bool.self, forKey: .replaces) ?? replaces
+            replacesExisting = try c.decodeIfPresent(Bool.self, forKey: .replacesExisting) ?? replacesExisting
         }
         private enum OldKeys: CodingKey { case subfolder }
     }
@@ -145,7 +146,7 @@ final class PhotoBackupModel: NSObject {
         }
         guard worker == nil else { return again = true }
         guard let client = app.client else { return }
-        let destination = BackupDestination(folder: folder, subfolder: "", byMonth: settings.byMonth, replaces: settings.replaces)
+        let destination = BackupDestination(folder: folder, subfolder: "", byMonth: settings.byMonth, replaces: settings.replacesExisting)
         let backup = PhotoBackup(destination, log: logFile, server: BackupServer(client) { [weak self] value in Task { @MainActor in self?.current?.progress = value } })
         runID += 1
         let id = runID
@@ -188,7 +189,7 @@ final class PhotoBackupModel: NSObject {
         state = .checking
         failures = []
         try? FileManager.default.removeItem(at: PhotoLibrary.temporary)
-        let ids = await PhotoLibrary.ids(videos: settings.videos), replaces = settings.replaces
+        let ids = await PhotoLibrary.ids(videos: settings.videos), replaces = settings.replacesExisting
         let log = await backup.log
         // Servers from before Live Photos, which are also from before the trash, would show the clips as loose videos.
         let motion = settings.motion && ids.contains { $0.isLive } ? (try? await client.load(.trash)) != nil : false
