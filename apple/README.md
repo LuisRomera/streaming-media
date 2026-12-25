@@ -121,7 +121,7 @@ For the Home Screen of the iPhone and iPad. Hold the Home Screen, then *Edit* â€
 
 With iOS 27 or later, all of them also have an extra large portrait size, which takes most of a page of the iPhone.
 
-The app leaves what they show in an App Group, `group.` and the bundle identifier, without the session of the server. So they change when the app is opened or plays music, and signing out empties them. The memories of the next seven days are left in advance. The bars of the Retro Player are drawn at random: iOS doesn't let widgets listen to the sound or move all the time, so they change every few seconds.
+The app leaves what they show in an App Group, `group.` and the bundle identifier, without the session of the server. So they change when the app is opened or plays music, and signing out empties them. The memories of the next seven days are left in advance. The bars of the Retro Player are drawn at random: iOS doesn't let widgets listen to the sound or move all the time, so they and the position of the song change every ten seconds or more. The time does move, and so does all of Now Playing.
 
 ## Photo backup
 

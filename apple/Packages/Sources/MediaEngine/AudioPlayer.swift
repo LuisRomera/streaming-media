@@ -94,9 +94,12 @@ public final class AudioPlayer: NowPlayingSource {
         let mode = queue.repeatMode
         queue.replace(with: tracks, startAt: index, shuffled: shuffled)
         queue.repeatMode = mode
-        resumeAt = seconds > 0 ? seconds : nil
-        load(play: true)
+        load(play: true, from: seconds)
     }
+    /// Asks the system for the sound now. In the background it only grants it while it runs the action of a widget.
+    public func prepare() async { try? await Self.activateSession() }
+    /// Where the song is, or where it will start once it is loaded.
+    public var position: Double { resumeAt ?? clock.elapsed }
     public func playNext(_ tracks: [Track]) { edit { $0.playNext(tracks) } }
     public func playLast(_ tracks: [Track]) { edit { $0.append(tracks) } }
     public func remove(_ ids: Set<UUID>) { edit { $0.remove(ids) } }
@@ -185,8 +188,9 @@ public final class AudioPlayer: NowPlayingSource {
         #endif
     }
 
-    private func load(play: Bool, compatible: Bool = false) {
+    private func load(play: Bool, compatible: Bool = false, from seconds: Double = 0) {
         guard let entry = queue.current else { return }
+        resumeAt = seconds > 0 ? seconds : nil
         loading?.cancel()
         preloading?.cancel()
         error = nil

@@ -70,8 +70,8 @@ struct RetroPlayerContent: View {
                     timePanel.frame(width: isPage ? 146 : 112)
                     infoPanel
                 }
-                .frame(maxHeight: isPage ? 92 : showsList ? 66 : .infinity)
-                SeekBar(fraction: player?.fraction(at: date) ?? 0, isEnabled: player?.current != nil, height: isPage ? 16 : 11)
+                .frame(maxHeight: isPage ? 92 : showsList ? 66 : .infinity).invalidatableContent()
+                SeekBar(fraction: player?.fraction(at: date) ?? 0, isEnabled: player?.current != nil, height: isPage ? 22 : 17)
                 transport
             }
             .padding(.horizontal, 12).padding(.top, 9).padding(.bottom, showsList ? 8 : 11)
@@ -159,12 +159,12 @@ struct RetroPlayerContent: View {
                 toggle(.repeatMode, player?.repeatMode == "one" ? "REP 1" : "REP", (player?.repeatMode ?? "off") != "off", "Repeat")
             }
         }
-        .frame(height: isPage ? 38 : 27)
+        .frame(height: isPage ? 46 : 34)
     }
     private func key(_ button: PlayerButton, _ symbol: String, _ label: String) -> some View {
         Button(intent: ControlPlayerIntent(button)) {
             Image(systemName: symbol).font(.system(size: isPage ? 15 : 11, weight: .black)).foregroundStyle(Color(red: 0.12, green: 0.13, blue: 0.22))
-                .frame(maxWidth: isPage ? 44 : 36, maxHeight: .infinity).background(Retro.key).raised().contentShape(.rect)
+                .frame(maxWidth: isPage ? 48 : 42, maxHeight: .infinity).background(Retro.key).raised().contentShape(.rect)
         }
         .buttonStyle(.plain).accessibilityLabel(label)
     }
@@ -185,7 +185,7 @@ struct RetroPlayerContent: View {
         VStack(spacing: 6) {
             TitleBar(text: "PLAYLIST")
             GeometryReader { g in
-                let queue = player?.queue ?? [], index = player?.index ?? 0, height: CGFloat = isPage ? 24 : 18
+                let queue = player?.queue ?? [], index = player?.index ?? 0, height: CGFloat = isPage ? 30 : 23
                 let rows = max(1, Int((g.size.height - 6) / height)), first = max(0, min(index - 2, queue.count - rows))
                 VStack(spacing: 0) {
                     ForEach(Array(queue.enumerated()).dropFirst(first).prefix(rows), id: \.element.id) { i, entry in row(i, entry, i == index).frame(height: height) }
@@ -209,7 +209,7 @@ struct RetroPlayerContent: View {
                 Spacer(minLength: 0)
                 Text(Formatting.clock(entry.track.seconds)).fixedSize()
             }
-            .font(Retro.type(isPage ? 12 : 10.5, isCurrent ? .bold : .medium)).foregroundStyle(isCurrent ? .white : Retro.green)
+            .font(Retro.type(isPage ? 12.5 : 11, isCurrent ? .bold : .medium)).foregroundStyle(isCurrent ? .white : Retro.green)
             .padding(.horizontal, 4).frame(maxHeight: .infinity).background(isCurrent ? Color(red: 0.05, green: 0.12, blue: 0.62) : .clear).contentShape(.rect)
         }
         .buttonStyle(.plain).accessibilityAddTraits(isCurrent ? .isSelected : [])
@@ -241,7 +241,7 @@ private struct SeekBar: View {
     let fraction: Double
     let isEnabled: Bool
     let height: CGFloat
-    private let parts = 20
+    private let parts = 12
     var body: some View {
         GeometryReader { g in
             ZStack(alignment: .leading) {
@@ -252,7 +252,7 @@ private struct SeekBar: View {
                         .raised().frame(width: 28).offset(x: (g.size.width - 28) * fraction)
                     HStack(spacing: 0) {
                         ForEach(0..<parts, id: \.self) { i in
-                            Button(intent: SeekIntent(Double(i) / Double(parts))) { Color.clear.contentShape(.rect) }.buttonStyle(.plain)
+                            Button(intent: SeekIntent(i == 0 ? 0 : (Double(i) + 0.5) / Double(parts))) { Color.clear.contentShape(.rect) }.buttonStyle(.plain)
                         }
                     }
                     .accessibilityHidden(true)
@@ -271,18 +271,21 @@ private struct Spectrum: View {
     var body: some View {
         Canvas { context, size in
             let bars = 19, gap: CGFloat = 1, width = (size.width - gap * CGFloat(bars - 1)) / CGFloat(bars), cell: CGFloat = 2, cells = max(1, Int(size.height / cell))
+            // One path for each color, instead of hundreds of rectangles.
+            var rows = [Path](repeating: Path(), count: cells), peaks = Path()
             for bar in 0..<bars {
                 let x = CGFloat(bar) * (width + gap), level = step.map { height(bar, $0) } ?? 0, lit = Int((Double(cells) * level).rounded())
-                for c in 0..<max(1, lit) {
-                    let at = Double(c) / Double(cells)
-                    let color = step == nil ? Retro.green.opacity(0.35) : Color(hue: at < 0.45 ? 0.33 : max(0, 0.33 - (at - 0.45) * 0.62), saturation: 0.95, brightness: 0.95)
-                    context.fill(Path(CGRect(x: x, y: size.height - CGFloat(c + 1) * cell, width: width, height: cell - 0.6)), with: .color(color))
-                }
+                for c in 0..<min(cells, max(1, lit)) { rows[c].addRect(CGRect(x: x, y: size.height - CGFloat(c + 1) * cell, width: width, height: cell - 0.6)) }
                 if let step {
                     let peak = min(cells - 1, lit + 1 + Int(noise(bar, step &+ 7) * 3))
-                    context.fill(Path(CGRect(x: x, y: size.height - CGFloat(peak + 1) * cell, width: width, height: 1)), with: .color(.white.opacity(0.75)))
+                    peaks.addRect(CGRect(x: x, y: size.height - CGFloat(peak + 1) * cell, width: width, height: 1))
                 }
             }
+            for (c, row) in rows.enumerated() where !row.isEmpty {
+                let at = Double(c) / Double(cells)
+                context.fill(row, with: .color(step == nil ? Retro.green.opacity(0.35) : Color(hue: at < 0.45 ? 0.33 : max(0, 0.33 - (at - 0.45) * 0.62), saturation: 0.95, brightness: 0.95)))
+            }
+            context.fill(peaks, with: .color(.white.opacity(0.75)))
         }
         .accessibilityHidden(true)
     }
