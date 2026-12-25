@@ -2,15 +2,21 @@ import APIClient
 import CoreModels
 import Foundation
 
-/// Where the photos of a device go on the server.
+/// Where the photos of a device go on the server, and how.
 public struct BackupDestination: Sendable, Hashable {
-    /// Folder of a photo library.
+    /// Folder of the server. It must exist.
     public var folder: String
-    /// Folders inside it, one for each device.
+    /// Folders inside it that are created when needed.
     public var subfolder: String
-    public init(folder: String, subfolder: String) {
+    /// Adds folders like `2026/12`.
+    public var byMonth: Bool
+    /// Files with the same name are replaced. If not, the new one gets a number.
+    public var replaces: Bool
+    public init(folder: String, subfolder: String, byMonth: Bool = true, replaces: Bool = true) {
         self.folder = folder
         self.subfolder = Self.clean(subfolder)
+        self.byMonth = byMonth
+        self.replaces = replaces
     }
     /// Keeps only names that the server accepts and doesn't ignore.
     static func clean(_ path: String) -> String { path.split(separator: "/").map { cleanName(String($0)) }.filter { !$0.isEmpty }.joined(separator: "/") }
@@ -21,10 +27,10 @@ public struct BackupDestination: Sendable, Hashable {
         return String(String(String.UnicodeScalarView(text)).drop { ".@ ".contains($0) }.prefix(100)).trimmingCharacters(in: .whitespaces)
     }
 
-    /// Months keep the folders small: `iPhone/2026/12`.
-    func month(_ date: Date, _ calendar: Calendar) -> String {
+    /// Whole path of the folder for a photo of that date.
+    func path(_ date: Date, _ calendar: Calendar) -> String {
         let c = calendar.dateComponents([.year, .month], from: date)
-        return (subfolder.isEmpty ? "" : subfolder + "/") + String(format: "%04d/%02d", c.year ?? 1970, c.month ?? 1)
+        return ([folder, subfolder] + (byMonth ? [String(format: "%04d/%02d", c.year ?? 1970, c.month ?? 1)] : [])).filter { !$0.isEmpty }.joined(separator: "/")
     }
 }
 
@@ -34,9 +40,12 @@ public struct BackupItem: Sendable, Hashable {
     /// Name for the copy, with the extension of what will be sent.
     public var name: String
     public var date: Date
-    public init(id: String, original: String, ext: String, date: Date) {
+    /// Last change on the device.
+    public var changed: Date?
+    public init(id: String, original: String, ext: String, date: Date, changed: Date? = nil) {
         self.id = id
         self.date = date
+        self.changed = changed
         let base = BackupDestination.cleanName((original as NSString).deletingPathExtension), ext = BackupDestination.cleanName(ext)
         name = (base.isEmpty ? "Photo" : base) + (ext.isEmpty ? "" : "." + ext)
     }
@@ -46,94 +55,172 @@ public struct BackupItem: Sendable, Hashable {
 public struct BackupLog: Codable, Sendable {
     /// Path on the server of each photo.
     public private(set) var sent: [String: String] = [:]
+    /// Last change of the photo that was sent, as seconds since 1970.
+    private var changes: [String: Double] = [:]
     /// Lowercase, as some disks don't tell them apart.
     private var paths: Set<String> = []
-    private enum CodingKeys: CodingKey { case sent }
+    private enum CodingKeys: CodingKey { case sent, changes }
     public init() {}
     public init(from decoder: Decoder) throws {
-        sent = try decoder.container(keyedBy: CodingKeys.self).decode([String: String].self, forKey: .sent)
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        sent = try c.decode([String: String].self, forKey: .sent)
+        changes = try c.decodeIfPresent([String: Double].self, forKey: .changes) ?? [:]
         paths = Set(sent.values.map { $0.lowercased() })
     }
     public func contains(_ id: String) -> Bool { sent[id] != nil }
+    /// Never sent, or edited since then.
+    public func needs(_ id: String, changed: Date?, replaces: Bool) -> Bool {
+        guard contains(id) else { return true }
+        guard replaces, let changed else { return false }
+        return changes[id].map { changed.timeIntervalSince1970 > $0 + 0.01 } ?? true
+    }
     func isTaken(_ path: String) -> Bool { paths.contains(path.lowercased()) }
-    mutating func add(_ id: String, _ path: String) {
+    mutating func set(_ id: String, _ path: String) {
+        if let old = sent[id] { paths.remove(old.lowercased()) }
         sent[id] = path
         paths.insert(path.lowercased())
     }
+    mutating func add(_ item: BackupItem, _ path: String) {
+        set(item.id, path)
+        changes[item.id] = item.changed?.timeIntervalSince1970
+    }
 }
 
-/// Sends photos one by one and remembers them. It never replaces or deletes anything on the server.
+/// What the backup needs from the server.
+public struct BackupServer: Sendable {
+    public var list: @Sendable (_ folder: String) async throws -> [FileEntry]
+    /// `name` may have folders, which are created.
+    public var upload: @Sendable (_ file: URL, _ folder: String, _ name: String, _ date: Date, _ overwrite: Bool) async throws -> Void
+    public var rename: @Sendable (_ path: String, _ name: String) async throws -> Void
+    public init(list: @escaping @Sendable (String) async throws -> [FileEntry],
+                upload: @escaping @Sendable (URL, String, String, Date, Bool) async throws -> Void,
+                rename: @escaping @Sendable (String, String) async throws -> Void) {
+        self.list = list
+        self.upload = upload
+        self.rename = rename
+    }
+    public init(_ client: APIClient, progress: @escaping @Sendable (Double) -> Void) {
+        self.init(list: { try await client.get("/fs/list", [URLQueryItem(name: "path", value: $0)], as: FileListing.self).entries },
+                  upload: { try await client.upload($0, to: $1, name: $2, modified: $3, overwrite: $4, progress: progress) },
+                  rename: { try await client.renameFile($0, to: $1) })
+    }
+}
+
+/// Sends photos one by one and remembers them. It never deletes anything on the server.
 public actor PhotoBackup {
-    public enum Outcome: Sendable, Equatable { case sent, alreadyThere }
-    public typealias List = @Sendable (_ folder: String) async throws -> [FileEntry]
-    public typealias Upload = @Sendable (_ file: URL, _ folder: String, _ name: String, _ date: Date) async throws -> Void
+    public enum Outcome: Sendable, Equatable { case sent, replaced, alreadyThere }
 
     /// Read when it is first needed, outside the main thread.
     public private(set) lazy var log = (try? JSONDecoder().decode(BackupLog.self, from: Data(contentsOf: file))) ?? BackupLog()
     private let destination: BackupDestination
     private let file: URL
     private let calendar: Calendar
-    private let list: List
-    private let upload: Upload
-    /// Contents of the month being sent; most photos in a row share it.
+    private let server: BackupServer
+    /// Contents of the folder in use; most photos in a row share it.
     private var listing: (folder: String, entries: [String: FileEntry])?
     private var unsaved = 0
 
-    public init(_ destination: BackupDestination, log file: URL, calendar: Calendar = Calendar(identifier: .gregorian), list: @escaping List, upload: @escaping Upload) {
+    public init(_ destination: BackupDestination, log file: URL, calendar: Calendar = Calendar(identifier: .gregorian), server: BackupServer) {
         self.destination = destination
         self.file = file
         self.calendar = calendar
-        self.list = list
-        self.upload = upload
+        self.server = server
     }
 
     /// `export` writes the photo to a file. It may have to be downloaded from iCloud, so it is only called when needed.
     public func send(_ item: BackupItem, export: @Sendable () async throws -> URL) async throws -> Outcome {
-        if log.contains(item.id) { return .alreadyThere }
-        let month = destination.month(item.date, calendar)
+        guard log.needs(item.id, changed: item.changed, replaces: destination.replaces) else { return .alreadyThere }
+        if let path = log.sent[item.id] { return try await update(item, at: path, export) }
+        let folder = destination.path(item.date, calendar)
         var exported: (url: URL, size: Int64)?
-        var name = item.name, number = 1
+        var number = 1
         while true {
             try Task.checkCancellation()
-            let path = "\(destination.folder)/\(month)/\(name)"
-            if log.isTaken(path) {
-                // Another photo with the same name.
-            } else if let there = try await entries(month)[name.lowercased()] {
-                // Sent before, when this device had no record of it.
-                if let d = there.modifiedDate, abs(d.timeIntervalSince(item.date)) < 1 { return remember(item, path, .alreadyThere) }
-                if exported == nil { exported = try await measure(export()) }
-                if there.size == exported?.size { return remember(item, path, .alreadyThere) }
-            } else {
-                if exported == nil { exported = try await measure(export()) }
-                do {
-                    try await upload(exported!.url, destination.folder, "\(month)/\(name)", item.date)
-                    return remember(item, path, .sent)
-                } catch let error as APIError where error.status == 409 {
-                    // Something else put it there after the folder was read.
-                    listing = nil
-                    guard try await entries(month)[name.lowercased()] != nil else { throw error }
+            let name = Self.numbered(item.name, number)
+            if log.isTaken("\(folder)/\(name)") {
+                // Another photo of this device with the same name: it is never replaced.
+                number += 1
+                continue
+            }
+            let there = try await entries(folder)[name.lowercased()]
+            // The same photo, sent when this device had no record of it.
+            if !destination.replaces, let d = there?.modifiedDate, abs(d.timeIntervalSince(item.date)) < 1 { return remember(item, "\(folder)/\(name)", .alreadyThere) }
+            if exported == nil { exported = try await measure(export()) }
+            if let there {
+                if there.size == exported!.size, !there.isDir { return remember(item, "\(folder)/\(there.name)", .alreadyThere) }
+                guard destination.replaces, !there.isDir else {
+                    number += 1
                     continue
                 }
             }
-            number += 1
-            let base = (item.name as NSString).deletingPathExtension, ext = (item.name as NSString).pathExtension
-            name = "\(base) (\(number))" + (ext.isEmpty ? "" : ".\(ext)")
+            do {
+                // With the exact name that it has: on some disks another case would be another file.
+                let final = there?.name ?? name
+                try await upload(exported!.url, folder, final, item.date, overwrite: there != nil)
+                return remember(item, "\(folder)/\(final)", there == nil ? .sent : .replaced)
+            } catch let error as APIError where error.status == 409 && there == nil {
+                // Something else put it there after the folder was read.
+                listing = nil
+                guard try await entries(folder)[name.lowercased()] != nil else { throw error }
+            }
         }
     }
 
-    private func measure(_ url: URL) throws -> (URL, Int64) {
+    /// The photo was edited after sending it. Its copy keeps its place, favorites and albums.
+    private func update(_ item: BackupItem, at path: String, _ export: @Sendable () async throws -> URL) async throws -> Outcome {
+        let folder = (path as NSString).deletingLastPathComponent
+        var name = (path as NSString).lastPathComponent
+        if try await entries(folder)[name.lowercased()] == nil { listing = nil }
+        // Deleted there on purpose.
+        guard let there = try await entries(folder)[name.lowercased()] else { return remember(item, path, .alreadyThere) }
+        let exported = try await measure(export())
+        // Marking a photo as a favorite is a change too.
+        if there.size == exported.size { return remember(item, path, .alreadyThere) }
+        let ext = (item.name as NSString).pathExtension
+        if (name as NSString).pathExtension.lowercased() != ext.lowercased() {
+            // Edited photos often change from HEIC to JPG.
+            let base = ((name as NSString).deletingPathExtension as NSString).appendingPathExtension(ext) ?? name
+            var number = 1, new = base
+            while try await entries(folder)[new.lowercased()] != nil || log.isTaken("\(folder)/\(new)") {
+                number += 1
+                new = Self.numbered(base, number)
+            }
+            try await server.rename("\(folder)/\(there.name)", new)
+            listing = nil
+            name = new
+            log.set(item.id, "\(folder)/\(new)")
+            unsaved += 1
+        }
+        try await upload(exported.url, folder, name, item.date, overwrite: true)
+        listing = nil
+        return remember(item, "\(folder)/\(name)", .replaced)
+    }
+
+    /// Splits the path so that the folders below the chosen one are created.
+    private func upload(_ file: URL, _ folder: String, _ name: String, _ date: Date, overwrite: Bool) async throws {
+        let root = destination.folder
+        if folder.hasPrefix(root + "/") {
+            try await server.upload(file, root, folder.dropFirst(root.count + 1) + "/" + name, date, overwrite)
+        } else { try await server.upload(file, folder, name, date, overwrite) }
+    }
+    static func numbered(_ name: String, _ number: Int) -> String {
+        guard number > 1 else { return name }
+        let ext = (name as NSString).pathExtension
+        return "\((name as NSString).deletingPathExtension) (\(number))" + (ext.isEmpty ? "" : ".\(ext)")
+    }
+    private func measure(_ url: URL) throws -> (url: URL, size: Int64) {
         (url, Int64(try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0))
     }
-    private func entries(_ month: String) async throws -> [String: FileEntry] {
-        if let listing, listing.folder == month { return listing.entries }
+    private func entries(_ folder: String) async throws -> [String: FileEntry] {
+        if let listing, listing.folder == folder { return listing.entries }
         var found: [FileEntry] = []
-        do { found = try await list("\(destination.folder)/\(month)") } catch let error as APIError where error.status == 404 {}
+        do { found = try await server.list(folder) } catch let error as APIError where error.status == 404 {}
         let entries = Dictionary(found.map { ($0.name.precomposedStringWithCanonicalMapping.lowercased(), $0) }) { a, _ in a }
-        listing = (month, entries)
+        listing = (folder, entries)
         return entries
     }
     private func remember(_ item: BackupItem, _ path: String, _ outcome: Outcome) -> Outcome {
-        log.add(item.id, path)
+        log.add(item, path)
         unsaved += 1
         // The file is written whole, which with thousands of photos is slow. What is lost is found again on the server.
         if unsaved >= 25 { save() }

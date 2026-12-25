@@ -193,15 +193,15 @@ public extension APIClient {
 
     /// Sends a file in chunks, resuming where the server says after an interruption.
     /// `name` may have folders, which are created. `modified` is the date for the copy; older servers ignore it.
-    nonisolated func upload(_ file: URL, to dir: String, name: String, modified: Date? = nil, chunk: Int = 8 << 20,
+    nonisolated func upload(_ file: URL, to dir: String, name: String, modified: Date? = nil, overwrite: Bool = false, chunk: Int = 8 << 20,
                             progress: @escaping @Sendable (Double) -> Void) async throws {
-        struct Start: Encodable, Sendable { var dir, name: String; var size: Int64; var modified: String? }
+        struct Start: Encodable, Sendable { var dir, name: String; var size: Int64; var modified: String?; var overwrite: Bool }
         struct State: Decodable, Sendable { var id: String?; var offset: Int64; var done: Bool? }
         let handle = try FileHandle(forReadingFrom: file)
         defer { try? handle.close() }
         let size = Int64(try handle.seekToEnd())
         let created: State = try await send("POST", "/fs/uploads", Start(
-            dir: dir, name: name, size: size, modified: modified?.formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))))
+            dir: dir, name: name, size: size, modified: modified?.formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true)), overwrite: overwrite))
         guard let id = created.id, created.done != true else { return progress(1) }
         do {
             var offset = created.offset, failures = 0
