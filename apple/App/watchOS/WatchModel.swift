@@ -7,7 +7,7 @@ import Observation
 import ServerConfig
 import WatchConnectivity
 
-/// Songs and photos on the watch, and the link with the iPhone.
+/// Everything on the server, what is kept on the watch, and the link with the iPhone.
 @Observable
 final class WatchModel: NSObject {
     static let shared = WatchModel()
@@ -23,6 +23,14 @@ final class WatchModel: NSObject {
     private(set) var isReachable = false
     private(set) var used: Int64 = 0
     private(set) var free: Int64 = 0
+    /// The server, once the iPhone says which one it is. Without it, only what is on the watch is shown.
+    private(set) var client: APIClient?
+    /// How much of each song that is on its way has arrived.
+    private(set) var arriving: [MediaID: Double] = [:]
+    @ObservationIgnored private var streamed: Set<MediaID> = []
+    @ObservationIgnored private var fetching: [MediaID: Task<URL?, Never>] = [:]
+    @ObservationIgnored private var connection: Connection?
+    @ObservationIgnored private var using: WatchManifest.Direct?
 
     @ObservationIgnored private var removed: Set<String> = []
     @ObservationIgnored private var direct: Task<Void, Never>?
@@ -40,16 +48,30 @@ final class WatchModel: NSObject {
     private static let manifestFile = folder.appending(path: "manifest.json")
 
     private override init() {
-        images = ImagePipeline(configuration: .init(memoryLimit: 12 << 20, diskLimit: 10 << 20)) { key in
-            .file(WatchModel.folder.appending(path: key))
-        }
+        images = ImagePipeline(configuration: .init(memoryLimit: 16 << 20, diskLimit: 100 << 20)) { key in await WatchModel.shared.locate(key) }
         super.init()
         if let data = try? Data(contentsOf: Self.manifestFile), let saved = try? JSONDecoder().decode(WatchManifest.self, from: data) { manifest = saved }
         audio.autoplay = false
-        audio.source = { [weak self] track, _ in
-            guard let self, let entry = manifest.entries.first(where: { $0.kind == .audio && $0.file == track.id }), installed.contains(entry.id) else { return nil }
-            return MediaSource(url: Self.folder.appending(path: entry.fileName))
+        audio.source = { [weak self] track, isRetry in
+            guard let self else { return nil }
+            if let entry = manifest.entries.first(where: { $0.kind == .audio && $0.file == track.id }), installed.contains(entry.id) {
+                return MediaSource(url: Self.folder.appending(path: entry.fileName))
+            }
+            // What failed in pieces is fetched whole.
+            let failed = isRetry && streamed.contains(track.id)
+            if !failed, let source = await pieces(track) {
+                streamed.insert(track.id)
+                return source
+            }
+            streamed.remove(track.id)
+            return await song(track).map { MediaSource(url: $0) }
         }
+        audio.artwork = { [weak self] track in
+            guard let self, client != nil, let key = Art.artwork(track.cover) else { return nil }
+            return try? await images.image(for: ImageRequest(key: key, pixels: CGSize(width: 300, height: 300))).cgImage
+        }
+        audio.onPlay = { [weak self] in self?.played($0) }
+        connect()
         measure()
     }
 
@@ -59,7 +81,184 @@ final class WatchModel: NSObject {
         WCSession.default.activate()
     }
 
-    // Contents ------------------------------------------------------------------------
+    // Server ------------------------------------------------------------------------------
+
+    private nonisolated static let pages = URL.cachesDirectory.appending(path: "Pages", directoryHint: .isDirectory)
+
+    private func connect() {
+        var direct = manifest.direct
+        direct?.token = tokens.token(for: Self.tokenID)
+        guard direct != using else { return }
+        if let old = using, old.server != direct?.server {
+            // Nothing of the other server stays.
+            try? FileManager.default.removeItem(at: Self.pages)
+            try? FileManager.default.removeItem(at: Self.songs)
+            UserDefaults.standard.removeObject(forKey: "plays")
+            Task { await images.clear() }
+        }
+        using = direct
+        guard let direct else {
+            (client, connection) = (nil, nil)
+            return
+        }
+        let new = Connection(baseURL: direct.url, token: direct.token)
+        let client = APIClient(connection: new, alternatives: direct.others ?? [])
+        connection = new
+        self.client = client
+        Task {
+            // The model lasts as long as the app.
+            await client.onConnectionChange { new in Task { @MainActor in if self.client === client { self.connection = new } } }
+            await sendPlays()
+        }
+    }
+
+    /// watchOS can't read WebP. Servers from before this send it anyway, and the pictures aren't seen.
+    private static let jpeg = [URLQueryItem(name: "format", value: "jpeg")]
+
+    private func locate(_ key: String) -> ImageLocation? {
+        guard key.contains("/") else { return .file(Self.folder.appending(path: key)) }
+        let parts = key.split(separator: "/")
+        guard let connection, parts.count >= 2 else { return nil }
+        switch parts[0] {
+        case "artwork": return .remote(connection.request(connection.url("/" + key, Self.jpeg)))
+        case "thumb" where parts.count >= 3: return .remote(connection.request(connection.url("/files/\(parts[1])/thumb/\(parts[2])", Self.jpeg)))
+        default: return nil
+        }
+    }
+
+    /// Asks the server, and keeps the answer to show it at once the next time.
+    func fetch<T>(_ r: Resource<T>) async throws -> T {
+        guard let client else { throw APIError.offline }
+        let data = try await client.data("GET", r.path, query: r.query), file = Self.page(r.key)
+        return try await Task.detached {
+            let value = try APIClient.decode(T.self, data)
+            try? FileManager.default.createDirectory(at: Self.pages, withIntermediateDirectories: true)
+            try? data.write(to: file, options: .atomic)
+            return value
+        }.value
+    }
+    func cached<T>(_ r: Resource<T>) async -> T? {
+        guard client != nil else { return nil }
+        let file = Self.page(r.key)
+        return await Task.detached { (try? Data(contentsOf: file)).flatMap { try? APIClient.decode(T.self, $0) } }.value
+    }
+    private nonisolated static func page(_ key: String) -> URL {
+        // FNV-1a: the address may have characters that a file can't.
+        pages.appending(path: String(key.utf8.reduce(0xcbf2_9ce4_8422_2325 as UInt64) { ($0 ^ UInt64($1)) &* 0x100_0000_01b3 }, radix: 36))
+    }
+
+    /// Formats that a watch can receive comfortably. The server converts the others to AAC.
+    private static func isSmall(_ ext: String?) -> Bool { ["mp3", "m4a", "aac"].contains(ext?.lowercased() ?? "") }
+    /// The last songs played, so that they don't have to arrive again.
+    private nonisolated static let songs = URL.cachesDirectory.appending(path: "Songs", directoryHint: .isDirectory)
+    /// The song in pieces, which sounds at once. Older servers don't have it.
+    private func pieces(_ track: Track) async -> MediaSource? {
+        guard let connection, !FileManager.default.fileExists(atPath: Self.target(track).path) else { return nil }
+        let url = connection.song(track.id)
+        var request = connection.request(url)
+        // The first time, the server has to convert it.
+        request.timeoutInterval = 60
+        guard let (_, response) = try? await URLSession.shared.data(for: request), (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+        return MediaSource(url: url, cookies: connection.cookies)
+    }
+    private static func target(_ track: Track) -> URL { songs.appending(path: "\(track.id).\(isSmall(track.ext) ? track.ext!.lowercased() : "m4a")") }
+    /// The whole song, which is fetched before it sounds. The player of the watch often loses the connection
+    /// with files that aren't in pieces, while downloads go on. The next one arrives meanwhile.
+    private func song(_ track: Track) async -> URL? {
+        let isSmall = Self.isSmall(track.ext), target = Self.target(track)
+        if FileManager.default.fileExists(atPath: target.path) { return target }
+        // Those that were skipped would only delay this one.
+        for (id, task) in fetching where id != track.id && id != audio.current?.id { task.cancel() }
+        if let task = fetching[track.id], !task.isCancelled { return await task.value }
+        guard let connection else { return nil }
+        let request = connection.request(connection.stream(track.id, compatible: !isSmall))
+        let task = Task { () -> URL? in
+            // Lets it go on for a while if the wrist is lowered before it sounds.
+            let hold = DispatchSemaphore(value: 0)
+            ProcessInfo.processInfo.performExpiringActivity(withReason: "Song") { isExpired in if isExpired { hold.signal() } else { hold.wait() } }
+            defer { hold.signal() }
+            guard let file = await download(request, progress: { value in Task { @MainActor in if self.arriving[track.id] != nil { self.arriving[track.id] = value } } }) else { return nil }
+            Self.trimSongs()
+            try? FileManager.default.createDirectory(at: Self.songs, withIntermediateDirectories: true)
+            try? FileManager.default.removeItem(at: target)
+            return (try? FileManager.default.moveItem(at: file, to: target)) != nil ? target : nil
+        }
+        fetching[track.id] = task
+        arriving[track.id] = 0
+        let file = await task.value
+        if fetching[track.id] == task { (fetching[track.id], arriving[track.id]) = (nil, nil) }
+        return file
+    }
+    /// Goes on where it was if the connection is lost.
+    private func download(_ request: URLRequest, progress: @escaping @Sendable (Double) -> Void) async -> URL? {
+        var request = request, resume: Data?
+        // The server may have to convert the song first.
+        request.timeoutInterval = 90
+        for attempt in 0..<5 {
+            if attempt > 0 { try? await Task.sleep(for: .seconds(attempt)) }
+            guard !Task.isCancelled else { return nil }
+            do {
+                let delegate = ProgressDelegate(progress)
+                let (file, response) = if let resume { try await URLSession.shared.download(resumeFrom: resume, delegate: delegate) } else { try await URLSession.shared.download(for: request, delegate: delegate) }
+                return [200, 206].contains((response as? HTTPURLResponse)?.statusCode ?? 0) ? file : nil
+            } catch { resume = (error as? URLError)?.downloadTaskResumeData }
+        }
+        return nil
+    }
+    private static func trimSongs() {
+        let date = { (f: URL) in (try? f.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? .distantPast }
+        let files = (try? FileManager.default.contentsOfDirectory(at: songs, includingPropertiesForKeys: [.creationDateKey], options: .skipsHiddenFiles)) ?? []
+        for file in files.sorted(by: { date($0) > date($1) }).dropFirst(40) { try? FileManager.default.removeItem(at: file) }
+    }
+
+    /// Every song in a random order. A watch doesn't need more than some thousands.
+    func shuffleAll() async throws {
+        var all: [Track] = [], next: String?
+        repeat {
+            let page = try await fetch(.tracks(cursor: next, limit: 500))
+            all += page.items
+            next = page.next
+        } while next != nil && all.count < 5000
+        if !all.isEmpty { audio.play(all, startAt: 0, shuffled: true) }
+    }
+
+    /// For the history of the server. What is heard without a connection waits for the next time.
+    private func played(_ track: Track) {
+        guard !track.isLive else { return }
+        var waiting = UserDefaults.standard.dictionary(forKey: "plays") as? [String: Double] ?? [:]
+        waiting["\(track.id) \(UUID().uuidString)"] = Date.now.timeIntervalSince1970
+        if waiting.count <= 1000 { UserDefaults.standard.set(waiting, forKey: "plays") }
+        Task { await sendPlays() }
+    }
+    private func sendPlays() async {
+        let waiting = UserDefaults.standard.dictionary(forKey: "plays") as? [String: Double] ?? [:]
+        guard let client, !waiting.isEmpty else { return }
+        let plays = waiting.compactMap { key, at in key.split(separator: " ").first.flatMap { MediaID($0) }.map { APIClient.Play(id: $0, at: Date(timeIntervalSince1970: at)) } }
+        do { try await client.addPlays(plays) } catch let error as APIError where error.status == 404 {
+            // An older server doesn't have a history.
+        } catch { return }
+        let left = (UserDefaults.standard.dictionary(forKey: "plays") as? [String: Double] ?? [:]).filter { waiting[$0.key] == nil }
+        UserDefaults.standard.set(left, forKey: "plays")
+    }
+
+    /// Opens a video made small by the server.
+    func video(_ info: Playback, tracksProgress: Bool, isPortrait: Bool) -> VideoSession {
+        audio.pause()
+        return VideoSession(info, environment: .init(
+            client: client, connection: connection, local: { _ in nil },
+            subtitles: { [weak self] file, track in
+                guard let client = self?.client else { throw APIError.offline }
+                return try await client.subtitles(file, track: track)
+            },
+            report: { [weak self] info, position in
+                guard tracksProgress, let client = self?.client else { return }
+                Task { try? await client.reportProgress(info.id, positionMs: position, durationMs: info.durationMs) }
+            },
+            // The screen is at most 422 pixels wide.
+            height: isPortrait ? 480 : 240), startAt: tracksProgress ? nil : 0)
+    }
+
+    // Kept on the watch ----------------------------------------------------------------
 
     var songs: [WatchEntry] { manifest.entries.filter { $0.kind == .audio && installed.contains($0.id) }.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending } }
     var photos: [WatchEntry] { manifest.entries.filter { $0.kind == .photo && installed.contains($0.id) }.sorted { $0.file > $1.file } }
@@ -116,6 +315,7 @@ final class WatchModel: NSObject {
         }
         manifest = next
         save()
+        connect()
         measure()
         report()
         fetchDirectly()
@@ -140,22 +340,21 @@ final class WatchModel: NSObject {
     /// Fetches what is missing over Wi-Fi. Whatever fails still comes from the iPhone.
     private func fetchDirectly() {
         direct?.cancel()
-        guard let server = manifest.direct else { return }
-        let connection = Connection(baseURL: server.url, token: tokens.token(for: Self.tokenID))
+        guard let client, !waiting.isEmpty else { return }
         direct = Task { [weak self] in
-            guard let self, (try? await APIClient.probe(server.url, timeout: 4)) != nil else { return }
+            guard let self, await client.reconnect() != nil else { return }
+            let connection = await client.connection
             for entry in waiting {
                 guard !Task.isCancelled else { return }
-                let url = entry.kind == .photo ? connection.thumb(entry.file, .small) : connection.stream(entry.file, compatible: !(entry.track.map { ["mp3", "m4a", "aac"].contains($0.ext ?? "") } ?? false))
+                let url = entry.kind == .photo ? connection.url("/files/\(entry.file)/thumb/md", Self.jpeg) : connection.stream(entry.file, compatible: !Self.isSmall(entry.track?.ext))
                 downloading[entry.id] = 0
                 defer { downloading[entry.id] = nil }
                 guard let (file, response) = try? await URLSession.shared.download(for: connection.request(url), delegate: ProgressDelegate { value in
                     Task { @MainActor in if self.downloading[entry.id] != nil { self.downloading[entry.id] = value } }
-                }), (response as? HTTPURLResponse)?.statusCode == 200, manifest.entries.contains(where: { $0.id == entry.id }), !installed.contains(entry.id) else { continue }
+                }), (response as? HTTPURLResponse)?.statusCode == 200, entry.kind != .photo || response.mimeType == "image/jpeg", manifest.entries.contains(where: { $0.id == entry.id }), !installed.contains(entry.id) else { continue }
                 var final = entry
                 if let track = entry.track {
-                    let native = ["mp3", "m4a", "aac"].contains(track.ext ?? "")
-                    final = WatchEntry(track: track, ext: native ? track.ext! : "m4a")
+                    final = WatchEntry(track: track, ext: Self.isSmall(track.ext) ? track.ext!.lowercased() : "m4a")
                 }
                 let target = Self.folder.appending(path: final.fileName)
                 try? FileManager.default.removeItem(at: target)
@@ -178,13 +377,15 @@ final class WatchModel: NSObject {
     }
 }
 
-private final class ProgressDelegate: NSObject, URLSessionDownloadDelegate, Sendable {
+/// The methods for downloads aren't called when waiting for them with `await`.
+private final class ProgressDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     let action: @Sendable (Double) -> Void
+    /// Only written when the task is made, before it starts.
+    private nonisolated(unsafe) var observation: NSKeyValueObservation?
     init(_ action: @escaping @Sendable (Double) -> Void) { self.action = action }
-    nonisolated func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData: Int64, totalBytesWritten: Int64, totalBytesExpectedToWrite total: Int64) {
-        if total > 0 { action(Double(totalBytesWritten) / Double(total)) }
+    nonisolated func urlSession(_ session: URLSession, didCreateTask task: URLSessionTask) {
+        observation = task.progress.observe(\.fractionCompleted) { [action] p, _ in action(p.fractionCompleted) }
     }
-    nonisolated func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {}
 }
 
 extension WatchModel: WCSessionDelegate {

@@ -38,6 +38,10 @@ public final class AudioPlayer: NowPlayingSource {
     public private(set) var isPlaying = false
     public private(set) var isLoading = false
     public private(set) var error: String?
+    /// On the watch: there are no headphones, and the person didn't choose any.
+    public private(set) var needsOutput = false
+    /// On the watch: play on its speaker, if no headphones are connected.
+    @ObservationIgnored public var usesSpeaker = false
     /// Of the current song, once it is known.
     public private(set) var quality: AudioQuality?
     /// Song that a radio station says it is playing. Not all of them do.
@@ -107,7 +111,7 @@ public final class AudioPlayer: NowPlayingSource {
         load(play: true, from: seconds)
     }
     /// Asks the system for the sound now. In the background it only grants it while it runs the action of a widget.
-    public func prepare() async { try? await Self.activateSession() }
+    public func prepare() async { try? await activateSession() }
     /// Where the song is, or where it will start once it is loaded.
     public var position: Double { resumeAt ?? clock.elapsed }
     public func playNext(_ tracks: [Track]) { edit { $0.playNext(tracks) } }
@@ -191,26 +195,34 @@ public final class AudioPlayer: NowPlayingSource {
         willPlay()
         isPlaying = true
         Task {
-            do { try await Self.activateSession() } catch {
+            do { try await activateSession() } catch {
                 // On the watch: the person closed the headphone picker.
                 pause()
+                needsOutput = true
                 return
             }
+            needsOutput = false
             guard isPlaying else { return }
             player.play()
             NowPlayingCenter.shared.activate(self)
         }
     }
 
-    private static func activateSession() async throws {
+    private func activateSession() async throws {
         #if os(iOS) || os(tvOS)
         let session = AVAudioSession.sharedInstance()
         try? session.setCategory(.playback, mode: .default, policy: .longFormAudio)
         try? session.setActive(true)
         #elseif os(watchOS)
         let session = AVAudioSession.sharedInstance()
-        try session.setCategory(.playback, mode: .default, policy: .longFormAudio)
-        try await session.activate()
+        if usesSpeaker, session.currentRoute.outputs.allSatisfy({ $0.portType == .builtInSpeaker }) {
+            try session.setCategory(.playback, mode: .default, policy: .default)
+            try session.setActive(true)
+        } else {
+            // Shows the picker when no headphones are connected.
+            try session.setCategory(.playback, mode: .default, policy: .longFormAudio)
+            guard try await session.activate() else { throw CancellationError() }
+        }
         #endif
     }
 

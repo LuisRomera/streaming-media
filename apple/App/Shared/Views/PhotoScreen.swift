@@ -218,7 +218,7 @@ struct PhotoScreen: View {
                 LiveBadge(isPlaying: live.photo == photo.id)
                 #else
                 Button { live.toggle(photo, app) } label: { LiveBadge(isPlaying: live.photo == photo.id).frame(minHeight: 44).contentShape(.rect) }
-                    .buttonStyle(.plain).frame(maxWidth: .infinity, alignment: .leading)
+                    .buttonStyle(.touch).frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityLabel(live.photo == photo.id ? "Stop Live Photo" : "Play Live Photo")
                 #endif
             }
@@ -227,6 +227,7 @@ struct PhotoScreen: View {
             HStack(spacing: 4) {
                 Button(isFavorite ? "Remove from Favorites" : "Favorite", systemImage: isFavorite ? "heart.fill" : "heart") { favorite() }
                     .foregroundStyle(isFavorite ? Theme.favorite : .white).contentTransition(.symbolEffect(.replace))
+                    .symbolEffect(.bounce, value: isFavorite).animation(Theme.quick, value: isFavorite)
                 Button("Add to Album", systemImage: "rectangle.stack.badge.plus") { if let photo { nav.sheet = .addToAlbum([photo.id]) } }
                 Button("Rotate", systemImage: "rotate.right", action: rotate)
                 Button("Details", systemImage: "info.circle") { withAnimation(Theme.spring) { showsDetails.toggle() } }
@@ -457,7 +458,7 @@ private struct ClipControls: View {
                 #if os(tvOS)
                 symbol
                 #else
-                Button { clip.toggle(photo.id, app) } label: { symbol.contentShape(.circle) }.buttonStyle(.plain).accessibilityLabel("Play Video")
+                Button { clip.toggle(photo.id, app) } label: { symbol.contentShape(.circle) }.buttonStyle(.touch).accessibilityLabel("Play Video")
                 #endif
             }
             #if !os(tvOS)

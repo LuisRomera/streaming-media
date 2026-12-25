@@ -166,7 +166,7 @@ struct PlaybackBar: View {
                 Button("Queue", systemImage: "list.bullet") { nav.sidePanel = nav.sidePanel == .queue ? nil : .queue }.foregroundStyle(nav.sidePanel == .queue ? Theme.accent : .primary).help("Queue")
             }
         }
-        .labelStyle(.iconOnly).buttonStyle(.plain).padding(.horizontal, 12)
+        .buttonStyle(.icon(20, 24)).animation(Theme.quick, value: nav.sidePanel).padding(.horizontal, 12)
     }
 
     private struct Display: View {
@@ -213,7 +213,7 @@ struct MiniWindow: View {
                     Text(app.audio.detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     if app.audio.isLive { OnAirBadge() } else { ClockScrubber(clock: app.audio.clock) { app.audio.seek(to: $0) } }
                     HStack { Color.clear.frame(width: 26, height: 1); Spacer(); TransportButtons(size: 20, spacing: 26); Spacer()
-                        Button("Lyrics", systemImage: showsLyrics ? "quote.bubble.fill" : "quote.bubble") { showsLyrics.toggle() }.labelStyle(.iconOnly).buttonStyle(.plain).frame(width: 26) }
+                        Button("Lyrics", systemImage: showsLyrics ? "quote.bubble.fill" : "quote.bubble") { showsLyrics.toggle() }.buttonStyle(.icon(26, 26)) }
                 }
                 .padding(14).background(.ultraThinMaterial).transition(.opacity)
             }

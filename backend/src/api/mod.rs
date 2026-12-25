@@ -139,6 +139,7 @@ pub fn router(app: AppState) -> Router {
         // files
         .route("/files/{id}/playback", get(playback::info))
         .route("/files/{id}/stream", get(playback::stream))
+        .route("/files/{id}/song/{name}", get(playback::song))
         .route("/files/{id}/thumb/{size}", get(playback::thumb))
         .route("/files/{id}/subtitles", post(subtitles::download))
         .route("/files/{id}/subtitles/search", get(subtitles::search))

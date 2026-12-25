@@ -2,7 +2,10 @@
 use super::{media_path, ok, subtitles as downloads, JsonResult, Query};
 use crate::{
     error::{ApiResult, AppError},
-    media_processing::{ffmpeg::Stream, images::Size},
+    media_processing::{
+        ffmpeg::Stream,
+        images::{self, Size},
+    },
     metadata::{artwork as store, opensubtitles},
     scanner,
     state::AppState,
@@ -213,19 +216,64 @@ pub async fn stream(
     streaming::serve(&path, req, "private, no-cache").await
 }
 
+pub async fn song(
+    State(app): State<AppState>,
+    Path((id, name)): Path<(i64, String)>,
+    req: Request,
+) -> ApiResult<Response> {
+    let path = media_path(&app, id).await?;
+    let file = streaming::song(&app, id, &path, &name).await?;
+    streaming::serve(&file, req, "private, no-cache").await
+}
+
+#[derive(Deserialize)]
+pub struct Picture {
+    /// `jpeg` for the Apple Watch, which can't read WebP.
+    format: Option<String>,
+}
+
+impl Picture {
+    async fn serve(
+        self,
+        path: &std::path::Path,
+        req: Request,
+        cache: &'static str,
+    ) -> ApiResult<Response> {
+        if self.format.as_deref() != Some("jpeg") {
+            return streaming::serve(path, req, cache).await;
+        }
+        let data = tokio::fs::read(path)
+            .await
+            .map_err(|_| AppError::NotFound)?;
+        let jpeg = tokio::task::spawn_blocking(move || images::to_jpeg(&data))
+            .await
+            .map_err(anyhow::Error::from)??;
+        Ok((
+            [
+                (header::CONTENT_TYPE, "image/jpeg"),
+                (header::CACHE_CONTROL, cache),
+            ],
+            jpeg,
+        )
+            .into_response())
+    }
+}
+
 pub async fn thumb(
     State(app): State<AppState>,
     Path((id, size)): Path<(i64, String)>,
+    Query(picture): Query<Picture>,
     req: Request,
 ) -> ApiResult<Response> {
     let size = Size::parse(&size).ok_or(AppError::NotFound)?;
     let path = scanner::thumbnail(&app, id, size).await?;
-    streaming::serve(&path, req, PRIVATE_DAY).await
+    picture.serve(&path, req, PRIVATE_DAY).await
 }
 
 pub async fn artwork(
     State(app): State<AppState>,
     Path(name): Path<String>,
+    Query(picture): Query<Picture>,
     req: Request,
 ) -> ApiResult<Response> {
     if !store::valid_name(&name) {
@@ -237,7 +285,7 @@ pub async fn artwork(
     } else {
         IMMUTABLE
     };
-    streaming::serve(&store::path(&app, &name), req, cache).await
+    picture.serve(&store::path(&app, &name), req, cache).await
 }
 
 #[derive(Deserialize)]
@@ -368,6 +416,25 @@ pub async fn hls_file(
     req: Request,
 ) -> ApiResult<Response> {
     let path = app.hls.file(id, &file)?;
+    if file == "index.m3u8" {
+        let list = tokio::fs::read_to_string(&path)
+            .await
+            .map_err(|_| AppError::NotFound)?;
+        // Players take a list that is still growing for a live broadcast, and start at its end.
+        let list = list.replacen(
+            "#EXTM3U",
+            "#EXTM3U\n#EXT-X-START:TIME-OFFSET=0,PRECISE=YES",
+            1,
+        );
+        return Ok((
+            [
+                (header::CONTENT_TYPE, "application/vnd.apple.mpegurl"),
+                (header::CACHE_CONTROL, "no-store"),
+            ],
+            list,
+        )
+            .into_response());
+    }
     streaming::serve(&path, req, "no-store").await
 }
 

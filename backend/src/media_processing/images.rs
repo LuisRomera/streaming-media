@@ -242,6 +242,26 @@ pub fn encode_webp(img: &DynamicImage, quality: f32) -> Result<Vec<u8>> {
         .to_vec())
 }
 
+/// The same picture for devices that can't read WebP. What is transparent becomes black.
+pub fn to_jpeg(data: &[u8]) -> Result<Vec<u8>> {
+    let img = image::load_from_memory(data)?;
+    let rgb = if img.color().has_alpha() {
+        let mut flat = image::RgbImage::new(img.width(), img.height());
+        for (to, from) in flat.pixels_mut().zip(img.into_rgba8().pixels()) {
+            let alpha = u16::from(from[3]);
+            for i in 0..3 {
+                to[i] = (u16::from(from[i]) * alpha / 255) as u8;
+            }
+        }
+        flat
+    } else {
+        img.into_rgb8()
+    };
+    let mut out = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 80).encode_image(&rgb)?;
+    Ok(out)
+}
+
 /// Writes through a temporary file so readers never see partial data.
 pub fn write_atomic(path: &Path, data: &[u8]) -> Result<()> {
     let dir = path.parent().context("path without parent")?;

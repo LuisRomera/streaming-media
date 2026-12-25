@@ -69,7 +69,7 @@ struct MemoriesShelf: View {
                             .cardButton()
                         }
                     }
-                } more: { NavigationLink(value: Route.memories(day)) { ShelfLink("On This Day") }.buttonStyle(.plain) }
+                } more: { NavigationLink(value: Route.memories(day)) { ShelfLink("On This Day") }.buttonStyle(.touch) }
             } else { Color.clear.frame(height: 0).accessibilityHidden(true) }
         }
         .task(id: ReloadKey(key: day, revision: app.revision, offline: app.isOffline)) { await loader.load(.memories(day), app) }
@@ -110,7 +110,7 @@ struct PhotoMapView: View {
             Map(position: $position) {
                 ForEach(groups) { g in
                     Annotation("", coordinate: CLLocationCoordinate2D(latitude: g.latitude, longitude: g.longitude)) {
-                        Button { nav.push(.photoArea(g.area)) } label: { Pin(group: g) }.buttonStyle(.plain)
+                        Button { nav.push(.photoArea(g.area)) } label: { Pin(group: g) }.buttonStyle(.touch)
                     }
                 }
             }
@@ -241,7 +241,7 @@ struct DuplicatesView: View {
                     }
                     .contentShape(.rect)
                 }
-                .buttonStyle(.plain).accessibilityAddTraits(stays ? .isSelected : [])
+                .buttonStyle(.touch).accessibilityAddTraits(stays ? .isSelected : [])
             }
             Button(group.files.count > 2 ? "Delete the Others" : "Delete the Other", systemImage: "trash", role: .destructive) { confirm([group]) }
                 .disabled(!canDelete || isDeleting)

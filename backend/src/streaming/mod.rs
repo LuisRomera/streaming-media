@@ -87,3 +87,50 @@ pub async fn compatible_audio(app: &AppState, id: i64, src: &Path) -> ApiResult<
     tokio::fs::rename(&tmp, &dest).await?;
     Ok(dest)
 }
+
+/// A song in short pieces, as the player of the Apple Watch loses the connection with whole files.
+/// `name` is the playlist or the file that it points to.
+pub async fn song(app: &AppState, id: i64, src: &Path, name: &str) -> ApiResult<PathBuf> {
+    const NAMES: [&str; 2] = ["index.m3u8", "song.m4s"];
+    if !NAMES.contains(&name) {
+        return Err(AppError::NotFound);
+    }
+    let mtime = std::fs::metadata(src)?
+        .modified()
+        .map(|t| chrono::DateTime::<chrono::Utc>::from(t).timestamp())
+        .unwrap_or(0);
+    let dir = app
+        .cfg
+        .data_dir
+        .join("cache/audio")
+        .join(format!("{id}-{mtime}"));
+    let _guard = app.lock(format!("song-{id}")).await;
+    if NAMES.iter().all(|n| dir.join(n).is_file()) {
+        return Ok(dir.join(name));
+    }
+    let tmp = dir.with_extension("tmp");
+    let _ = tokio::fs::remove_dir_all(&tmp).await;
+    tokio::fs::create_dir_all(&tmp).await?;
+    let converted = crate::media_processing::ffmpeg::run(
+        tokio::process::Command::new(&app.cfg.ffmpeg)
+            .args(["-v", "error", "-nostdin", "-y", "-i"])
+            .arg(src)
+            .args(["-map", "0:a:0", "-map_metadata", "-1"])
+            .args(["-c:a", "aac", "-ac", "2", "-b:a", "128k"])
+            .args(["-f", "hls", "-hls_time", "6", "-hls_playlist_type", "vod"])
+            .args(["-hls_segment_type", "fmp4", "-hls_flags", "single_file"])
+            .arg("-hls_segment_filename")
+            .arg(tmp.join(NAMES[1]))
+            .arg(tmp.join(NAMES[0])),
+        std::time::Duration::from_secs(600),
+    )
+    .await;
+    if let Err(e) = converted {
+        let _ = tokio::fs::remove_dir_all(&tmp).await;
+        return Err(AppError::Upstream(format!("Audio conversion failed: {e}")));
+    }
+    // One of the two may have been removed to free space.
+    let _ = tokio::fs::remove_dir_all(&dir).await;
+    tokio::fs::rename(&tmp, &dir).await?;
+    Ok(dir.join(name))
+}

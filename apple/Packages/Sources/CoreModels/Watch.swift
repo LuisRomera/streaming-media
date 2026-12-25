@@ -44,13 +44,18 @@ public struct WatchCollection: Codable, Sendable, Hashable, Identifiable {
 
 /// Everything the watch should have. Sent by the iPhone whenever it changes; the watch deletes the rest.
 public struct WatchManifest: Codable, Sendable, Hashable {
-    /// Address and session for downloading straight from the server, when the owner allows it.
+    /// Address and session for using the server without the iPhone, when the owner allows it.
     public struct Direct: Codable, Sendable, Hashable {
         public var url: URL
         public var token: String?
-        public init(url: URL, token: String?) {
+        /// Every address of the server, the one for home and the one for elsewhere.
+        public var others: [URL]?
+        public var server: UUID?
+        public init(url: URL, token: String?, others: [URL]? = nil, server: UUID? = nil) {
             self.url = url
             self.token = token
+            self.others = others
+            self.server = server
         }
     }
     public var entries: [WatchEntry]

@@ -20,7 +20,7 @@ final class WatchLink: NSObject {
     private(set) var isReachable = false
     private(set) var report: WatchReport?
     private(set) var progress: [String: Double] = [:]
-    /// Lets the watch download by itself over Wi-Fi.
+    /// Lets the watch show and play everything on the server by itself.
     var allowsDirect: Bool {
         didSet {
             UserDefaults.standard.set(allowsDirect, forKey: "watchDirect")
@@ -38,7 +38,7 @@ final class WatchLink: NSObject {
 
     init(app: AppModel) {
         self.app = app
-        allowsDirect = UserDefaults.standard.bool(forKey: "watchDirect")
+        allowsDirect = UserDefaults.standard.object(forKey: "watchDirect") as? Bool ?? true
         super.init()
         collections = UserDefaults.standard.data(forKey: "watchCollections").flatMap { try? JSONDecoder().decode([WatchCollection].self, from: $0) } ?? []
     }
@@ -58,6 +58,7 @@ final class WatchLink: NSObject {
             work()
         }
         observePlayer()
+        observeServer()
     }
 
     // Choosing -------------------------------------------------------------------------
@@ -194,7 +195,7 @@ final class WatchLink: NSObject {
     private func sendManifest() {
         let session = WCSession.default
         guard session.activationState == .activated, isAvailable else { return }
-        let direct = allowsDirect ? app.connection.map { WatchManifest.Direct(url: $0.baseURL, token: $0.token) } : nil
+        let direct = allowsDirect ? app.connection.map { WatchManifest.Direct(url: $0.baseURL, token: $0.token, others: app.servers.active?.urls, server: app.serverID) } : nil
         let manifest = WatchManifest(entries: items.values.map(\.entry), collections: collections, direct: direct)
         let message = WatchMessage.pack(WatchMessage.manifest, manifest)
         // The context is limited to 64 KB; a long list goes as a file.
@@ -203,6 +204,19 @@ final class WatchLink: NSObject {
             try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             if (try? data.write(to: file)) != nil { session.transferFile(file, metadata: [WatchMessage.manifest: true]) }
         } else { try? session.updateApplicationContext(message) }
+    }
+
+    /// The watch follows the server and the session of the iPhone.
+    private func observeServer() {
+        withObservationTracking {
+            _ = app.connection
+            _ = app.servers.active?.urls
+        } onChange: { [weak self] in
+            Task { @MainActor in
+                self?.sendManifest()
+                self?.observeServer()
+            }
+        }
     }
 
     private func received(_ new: WatchReport) {

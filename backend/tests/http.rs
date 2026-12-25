@@ -543,6 +543,13 @@ async fn photo_library() {
             (r.status.as_u16(), &r.headers["content-type"]),
             (200, &"image/webp".parse().unwrap())
         );
+        // For the Apple Watch.
+        let uri = format!("/api/files/{a}/thumb/{size}?format=jpeg");
+        let jpeg = s.call("GET", &uri, Value::Null).await;
+        assert_eq!(jpeg.headers["content-type"], "image/jpeg");
+        let read = |b: &[u8]| image::load_from_memory(b).unwrap().into_rgb8();
+        assert!(jpeg.body.starts_with(&[0xff, 0xd8]));
+        assert_eq!(read(&jpeg.body).dimensions(), read(&r.body).dimensions());
     }
 
     s.ok(
@@ -857,6 +864,7 @@ async fn video_streaming_hls_and_subtitles() {
             (total - (20.0 - start)).abs() < 0.6,
             "{total} from {start}: {text}"
         );
+        assert!(text.starts_with("#EXTM3U\n#EXT-X-START:TIME-OFFSET=0,"));
         let seg = url.replace("index.m3u8", "seg00000.ts");
         assert_eq!(s.call("GET", &seg, Value::Null).await.body[0], 0x47);
         assert_eq!(
@@ -975,6 +983,24 @@ async fn music_library() {
         )
         .await;
     assert_eq!(r.headers["content-type"], "audio/mp4");
+    // In pieces, for the Apple Watch.
+    let song = |name: &'static str| {
+        let uri = format!("/api/files/{}/song/{name}", tracks[1]);
+        let s = &s;
+        async move { s.call("GET", &uri, Value::Null).await }
+    };
+    let list = song("index.m3u8").await;
+    assert_eq!(
+        list.headers["content-type"],
+        "application/vnd.apple.mpegurl"
+    );
+    let list = String::from_utf8(list.body.to_vec()).unwrap();
+    assert!(
+        list.contains("song.m4s") && list.contains("#EXT-X-ENDLIST"),
+        "{list}"
+    );
+    assert_eq!(&song("song.m4s").await.body[4..8], b"ftyp");
+    assert_eq!(song("other").await.status, 404);
     assert_eq!(
         s.get("/api/music/genres").await,
         json!([{"name": "Rock", "tracks": 5}])

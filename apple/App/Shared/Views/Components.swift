@@ -142,7 +142,7 @@ struct TrackRow: View {
             .opacity(unavailable ? 0.4 : 1)
         }
         #if !os(tvOS)
-        .buttonStyle(.plain)
+        .buttonStyle(.touch)
         #endif
         .disabled(unavailable)
         .contextMenu { TrackMenu(tracks: [track]) }

@@ -191,7 +191,7 @@ struct VideoScreen: View {
             if let previous = session.info.previous { Button("Previous Episode", systemImage: "backward.end.fill") { Task { await app.play(video: previous) } }.font(.title2) }
             Button("Back 15 Seconds", systemImage: "gobackward.15") { skip(-15) }
             Button(session.isPlaying ? "Pause" : "Play", systemImage: session.isPlaying ? "pause.fill" : "play.fill") { session.toggle(); touch() }
-                .contentTransition(.symbolEffect(.replace))
+                .contentTransition(.symbolEffect(.replace)).animation(Theme.quick, value: session.isPlaying)
                 #if os(tvOS)
                 .focused($focus, equals: .play)
                 #endif
@@ -301,7 +301,8 @@ private struct GlassCircle: ButtonStyle {
     let side: CGFloat
     func makeBody(configuration: Configuration) -> some View {
         configuration.label.frame(width: side, height: side).contentShape(.circle).floatingSurface(Circle(), interactive: true)
-            .scaleEffect(configuration.isPressed ? 0.93 : 1).animation(Theme.quick, value: configuration.isPressed)
+            .scaleEffect(configuration.isPressed ? 0.86 : 1)
+            .animation(configuration.isPressed ? .easeOut(duration: 0.08) : .spring(response: 0.34, dampingFraction: 0.55), value: configuration.isPressed)
     }
 }
 #endif
@@ -330,7 +331,7 @@ private struct SkipIntroButton: View {
                         #endif
                 }
                 #if !os(tvOS)
-                .buttonStyle(.plain)
+                .buttonStyle(.touch)
                 #endif
                 .transition(.opacity.combined(with: .offset(x: 24)))
             }
@@ -408,7 +409,7 @@ struct SubtitleSearchView: View {
             .contentShape(.rect)
         }
         #if !os(tvOS)
-        .buttonStyle(.plain)
+        .buttonStyle(.touch)
         #endif
         .disabled(busy != nil)
     }

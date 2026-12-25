@@ -42,6 +42,8 @@ public struct Connection: Sendable, Hashable, Codable {
     public func stream(_ file: MediaID, compatible: Bool = false) -> URL {
         url("/files/\(file)/stream", compatible ? [.init(name: "compatible", value: "true")] : [])
     }
+    /// Playlist of a song in short pieces. Servers from before 1.4 don't have it.
+    public func song(_ file: MediaID) -> URL { url("/files/\(file)/song/index.m3u8") }
     public func thumb(_ file: MediaID, _ size: ThumbSize) -> URL { url("/files/\(file)/thumb/\(size.rawValue)") }
     public func artwork(_ name: String) -> URL { url("/artwork/\(name)") }
     public func subtitles(_ file: MediaID, track: String) -> URL { url("/files/\(file)/subtitles/\(track)") }

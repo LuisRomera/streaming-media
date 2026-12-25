@@ -184,6 +184,7 @@ struct PlayerControls: View {
             .buttonStyle(.icon)
             #endif
             .background(.white.opacity(panel == target ? 0.22 : 0), in: .rect(cornerRadius: 9, style: .continuous))
+            .animation(Theme.quick, value: panel)
             .accessibilityAddTraits(panel == target ? .isSelected : [])
     }
 }
@@ -193,13 +194,14 @@ struct TransportButtons: View {
     var spacing: CGFloat = 40
     @Environment(AppModel.self) private var app
     @State private var skips = 0
+    @State private var backs = 0
     var body: some View {
         let audio = app.audio
         HStack(spacing: max(0, spacing - size * 0.6)) {
-            Button("Previous", systemImage: "backward.fill") { audio.previous(); skips += 1 }.font(.system(size: size * 0.8))
+            Button("Previous", systemImage: "backward.fill") { audio.previous(); skips += 1; backs += 1 }.font(.system(size: size * 0.8)).symbolEffect(.bounce, value: backs)
             Button(audio.isPlaying ? "Pause" : "Play", systemImage: audio.isPlaying ? "pause.fill" : "play.fill") { audio.toggle() }
-                .font(.system(size: size * 1.15)).contentTransition(.symbolEffect(.replace)).frame(width: size * 1.4, height: size * 1.4)
-            Button("Next", systemImage: "forward.fill") { audio.next(); skips += 1 }.font(.system(size: size * 0.8))
+                .font(.system(size: size * 1.15)).contentTransition(.symbolEffect(.replace)).animation(Theme.quick, value: audio.isPlaying).frame(width: size * 1.4, height: size * 1.4)
+            Button("Next", systemImage: "forward.fill") { audio.next(); skips += 1 }.font(.system(size: size * 0.8)).symbolEffect(.bounce, value: skips - backs)
         }
         .labelStyle(.iconOnly)
         #if !os(tvOS)
@@ -287,7 +289,7 @@ private struct SyncedLyrics: View {
                                 .scaleEffect(isCurrent ? 1 : 0.95, anchor: .leading)
                                 .frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
                         }
-                        .buttonStyle(.plain).id(line.id)
+                        .buttonStyle(.touch).id(line.id)
                     }
                 }
                 .padding(.vertical, 120)
@@ -354,18 +356,19 @@ struct QueueView: View {
                     ContentUnavailableView(audio.autoplay ? "Similar Music Will Follow" : "Nothing Up Next", systemImage: audio.autoplay ? "infinity" : "list.bullet")
                 } else if tab == .history, audio.queue.history.isEmpty { ContentUnavailableView("No History Yet", systemImage: "clock") }
             }
-            if tab == .upNext, !audio.queue.upNext.isEmpty { Button("Clear Up Next") { withAnimation { audio.clearUpNext() } }.font(.footnote.weight(.semibold)).buttonStyle(.plain).opacity(0.8) }
+            if tab == .upNext, !audio.queue.upNext.isEmpty { Button("Clear Up Next") { withAnimation { audio.clearUpNext() } }.font(.footnote.weight(.semibold)).buttonStyle(.touch).opacity(0.8) }
         }
     }
     private func toggle(_ name: String, _ symbol: String, _ on: Bool, _ action: @escaping () -> Void) -> some View {
         Button(name, systemImage: symbol, action: action).font(.body.weight(.semibold))
             #if os(tvOS)
-            .labelStyle(.iconOnly).frame(maxWidth: .infinity, minHeight: 36).buttonStyle(.plain)
+            .labelStyle(.iconOnly).frame(maxWidth: .infinity, minHeight: 36).buttonStyle(.touch)
             #else
             .buttonStyle(IconRowStyle())
             #endif
             .foregroundStyle(on ? AnyShapeStyle(.black) : AnyShapeStyle(.white))
             .background(.white.opacity(on ? 0.9 : 0.14), in: .rect(cornerRadius: 10, style: .continuous))
+            .contentTransition(.symbolEffect(.replace)).animation(Theme.quick, value: on).animation(Theme.quick, value: symbol)
             .accessibilityAddTraits(on ? .isSelected : [])
     }
     private func row(_ item: QueueItem) -> some View {
@@ -378,7 +381,7 @@ struct QueueView: View {
             .contentShape(.rect)
         }
         #if !os(tvOS)
-        .buttonStyle(.plain)
+        .buttonStyle(.touch)
         #endif
         .plainRow()
         .listRowInsets(EdgeInsets(top: 5, leading: 0, bottom: 5, trailing: 0))
@@ -409,7 +412,7 @@ struct MiniPlayer: View {
                 }
                 .offset(x: offset).opacity(1 - min(0.7, abs(offset) / 160)).clipped()
                 Button(app.audio.isPlaying ? "Pause" : "Play", systemImage: app.audio.isPlaying ? "pause.fill" : "play.fill") { app.audio.toggle() }
-                    .font(.title3).contentTransition(.symbolEffect(.replace))
+                    .font(.title3).contentTransition(.symbolEffect(.replace)).animation(Theme.quick, value: app.audio.isPlaying)
                 Button("Next", systemImage: "forward.fill") { app.audio.next() }
             }
             .buttonStyle(.icon(40, 44))
