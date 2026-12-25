@@ -45,6 +45,10 @@ fn space(p: &FsPath) -> Option<(u64, u64)> {
     Some((s.blocks_available() as u64 * unit, s.blocks() as u64 * unit))
 }
 
+fn can_write(p: &FsPath) -> bool {
+    nix::unistd::access(p, nix::unistd::AccessFlags::W_OK).is_ok()
+}
+
 pub async fn roots(State(app): State<AppState>) -> JsonResult {
     let roots: Vec<Value> = app
         .roots
@@ -57,7 +61,7 @@ pub async fn roots(State(app): State<AppState>) -> JsonResult {
                 "name": p.file_name().map_or_else(|| p.to_string_lossy(), |n| n.to_string_lossy()),
                 "free": space.map(|s| s.0),
                 "total": space.map(|s| s.1),
-                "writable": nix::unistd::access(p, nix::unistd::AccessFlags::W_OK).is_ok(),
+                "writable": can_write(p),
             })
         })
         .collect();
@@ -73,7 +77,8 @@ pub async fn list(State(app): State<AppState>, Query(q): Query<PathQuery>) -> Js
     let out = tokio::task::spawn_blocking(move || -> ApiResult<Value> {
         let dir = app.roots.existing_dir(&q.path)?;
         let parent = (!app.roots.is_root(&dir)).then(|| dir.parent().map(FsPath::to_path_buf));
-        Ok(json!({ "path": dir, "parent": parent.flatten(), "entries": fm::list_dir(&dir)? }))
+        Ok(json!({ "path": dir, "parent": parent.flatten(), "writable": can_write(&dir),
+                    "entries": fm::list_dir(&dir)? }))
     })
     .await??;
     Ok(Json(out))

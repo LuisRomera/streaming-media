@@ -221,21 +221,38 @@ struct FolderPicker: View {
     let title: String
     let action: String
     let onPick: (String) -> Void
+    fileprivate struct Step: Hashable {
+        var path: String
+        var isRoot = false
+        /// The root it is in can't be changed by the server.
+        var isLocked: Bool
+    }
     @Environment(\.dismiss) private var dismiss
-    @State private var path: [String] = []
+    @State private var path: [Step] = []
     var body: some View {
         NavigationStack(path: $path) {
             ResourceView(.fileRoots) { roots, _ in
-                List(roots.filter(\.writable)) { r in NavigationLink(value: r.path) { Label(r.name, systemImage: "externaldrive.fill") } }
+                List {
+                    ForEach(roots) { r in
+                        NavigationLink(value: Step(path: r.path, isRoot: true, isLocked: !r.writable)) {
+                            Label {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(r.name)
+                                    if !r.writable { Text("Read only").font(.footnote).foregroundStyle(.secondary) }
+                                }
+                            } icon: { Image(systemName: r.writable ? "externaldrive.fill" : "lock.fill") }
+                        }
+                    }
+                    if !roots.isEmpty, roots.allSatisfy({ !$0.writable }) { ReadOnlyNote() }
+                }
+                .overlay { if roots.isEmpty { ContentUnavailableView("No Shared Folders", systemImage: "externaldrive.badge.xmark") } }
             }
             .navigationTitle(title).inlineTitle()
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
-            .navigationDestination(for: String.self) { folder in
-                PickerFolder(folder: folder) {
-                    Button("\(action) Here") {
-                        onPick(folder)
-                        dismiss()
-                    }
+            .navigationDestination(for: Step.self) { step in
+                PickerFolder(step: step, action: "\(action) Here") {
+                    onPick(step.path)
+                    dismiss()
                 }
             }
         }
@@ -245,28 +262,47 @@ struct FolderPicker: View {
     }
 }
 
+private struct ReadOnlyNote: View {
+    var body: some View {
+        Section {
+            Label("The server can only read this folder, so nothing can be saved in it. With Docker, set PHOTOS_MODE=rw (only photos) or MEDIA_MODE=rw (everything) in the server's .env file and start it again.", systemImage: "lock.fill")
+                .font(.footnote).foregroundStyle(.secondary)
+        }
+    }
+}
+
 /// One level of the picker.
-private struct PickerFolder<Confirm: View>: View {
-    let folder: String
-    @ViewBuilder let confirm: Confirm
+private struct PickerFolder: View {
+    let step: FolderPicker.Step
+    let action: String
+    let onPick: () -> Void
     @Environment(AppModel.self) private var app
     @State private var isNaming = false
     @State private var name = ""
+    @State private var canWrite: Bool?
+
+    /// Older servers only say it of the roots. Below them it isn't certain, so it can be tried.
+    private var isForbidden: Bool { canWrite.map { !$0 } ?? (step.isRoot && step.isLocked) }
+
     var body: some View {
-        ResourceView(.files(folder)) { listing, _ in
+        ResourceView(.files(step.path)) { listing, _ in
             let folders = listing.entries.filter { $0.isDir && !$0.isSystem }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-            List(folders) { f in NavigationLink(value: f.path) { Label(f.name, systemImage: "folder.fill") } }
-                .overlay { if folders.isEmpty { ContentUnavailableView("No Subfolders", systemImage: "folder") } }
+            List {
+                ForEach(folders) { f in NavigationLink(value: FolderPicker.Step(path: f.path, isLocked: step.isLocked)) { Label(f.name, systemImage: "folder.fill") } }
+                if folders.isEmpty { Text("No subfolders").foregroundStyle(.secondary) }
+                if isForbidden || (canWrite == nil && step.isLocked) { ReadOnlyNote() }
+            }
+            .onChange(of: listing.writable, initial: true) { canWrite = listing.writable }
         }
-        .navigationTitle(folder.split(separator: "/").last.map(String.init) ?? folder).inlineTitle()
+        .navigationTitle(step.path.split(separator: "/").last.map(String.init) ?? step.path).inlineTitle()
         .toolbar {
-            ToolbarItem { Button("New Folder", systemImage: "folder.badge.plus") { name = ""; isNaming = true } }
-            ToolbarItem(placement: .confirmationAction) { confirm }
+            ToolbarItem { Button("New Folder", systemImage: "folder.badge.plus") { name = ""; isNaming = true }.disabled(isForbidden) }
+            ToolbarItem(placement: .confirmationAction) { Button(action, action: onPick).disabled(isForbidden) }
         }
         .alert("New Folder", isPresented: $isNaming) {
             TextField("Name", text: $name)
             Button("Cancel", role: .cancel) {}
-            Button("Create") { Task { if await app.attempt(nil, { try await $0.makeFolder(in: folder, named: name) }) { app.contentsChanged() } } }
+            Button("Create") { Task { if await app.attempt(nil, { try await $0.makeFolder(in: step.path, named: name) }) { app.contentsChanged() } } }
         }
     }
 }

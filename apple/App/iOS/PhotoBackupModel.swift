@@ -13,9 +13,8 @@ final class PhotoBackupModel: NSObject {
     /// Each server has its own.
     struct Settings: Codable, Equatable {
         var isOn = false
+        /// Always chosen by the person: nothing is sent before.
         var folder: String?
-        /// Only of the place proposed at first. A folder chosen by hand is used as it is.
-        var subfolder = UIDevice.current.model
         var videos = true
         var wifiOnly = true
         var byMonth = true
@@ -27,13 +26,15 @@ final class PhotoBackupModel: NSObject {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             isOn = try c.decodeIfPresent(Bool.self, forKey: .isOn) ?? isOn
             folder = try c.decodeIfPresent(String.self, forKey: .folder)
-            subfolder = try c.decodeIfPresent(String.self, forKey: .subfolder) ?? subfolder
+            // The first version chose a folder by itself, always with a subfolder.
+            let old = try decoder.container(keyedBy: OldKeys.self)
+            if let sub = try old.decodeIfPresent(String.self, forKey: .subfolder), !sub.isEmpty { (folder, isOn) = (nil, false) }
             videos = try c.decodeIfPresent(Bool.self, forKey: .videos) ?? videos
             wifiOnly = try c.decodeIfPresent(Bool.self, forKey: .wifiOnly) ?? wifiOnly
             byMonth = try c.decodeIfPresent(Bool.self, forKey: .byMonth) ?? byMonth
             replaces = try c.decodeIfPresent(Bool.self, forKey: .replaces) ?? replaces
         }
-        var path: String? { folder.map { subfolder.isEmpty ? $0 : "\($0)/\(subfolder)" } }
+        private enum OldKeys: CodingKey { case subfolder }
     }
     enum State: Equatable {
         case idle, checking, sending
@@ -73,6 +74,7 @@ final class PhotoBackupModel: NSObject {
     var hasAccess: Bool { access == .authorized || access == .limited }
     var summary: String {
         guard settings.isOn else { return "Off" }
+        guard settings.folder != nil else { return "Choose Folder" }
         switch state {
         case .checking: return "Checking…"
         case .sending: return "\(max(0, total - saved)) left"
@@ -140,7 +142,7 @@ final class PhotoBackupModel: NSObject {
         }
         guard worker == nil else { return again = true }
         guard let client = app.client else { return }
-        let destination = BackupDestination(folder: folder, subfolder: settings.subfolder, byMonth: settings.byMonth, replaces: settings.replaces)
+        let destination = BackupDestination(folder: folder, subfolder: "", byMonth: settings.byMonth, replaces: settings.replaces)
         let backup = PhotoBackup(destination, log: logFile, server: BackupServer(client) { [weak self] value in Task { @MainActor in self?.current?.progress = value } })
         runID += 1
         let id = runID

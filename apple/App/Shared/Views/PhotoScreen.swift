@@ -25,6 +25,7 @@ struct PhotoScreen: View {
     @State private var showsDetails = false
     @State private var favorites: [MediaID: Bool] = [:]
     @State private var size = CGSize.zero
+    @State private var clip = ClipPlayer()
 
     private var photo: Photo? { photo(at: viewer.index) }
     private func photo(at index: Int) -> Photo? { viewer.photo(index).map(app.rotator.photo) }
@@ -33,7 +34,7 @@ struct PhotoScreen: View {
         GeometryReader { g in
             ZStack {
                 ForEach([viewer.index - 1, viewer.index, viewer.index + 1].filter { (0..<viewer.count).contains($0) }, id: \.self) { i in
-                    PhotoPage(photo: photo(at: i), size: g.size, isCurrent: i == viewer.index, zoom: i == viewer.index ? zoom : 1)
+                    PhotoPage(photo: photo(at: i), size: g.size, clip: clip, zoom: i == viewer.index ? zoom : 1)
                         .scaleEffect(i == viewer.index ? zoom : 1)
                         .offset(i == viewer.index ? pan : .zero)
                         .offset(x: CGFloat(i - viewer.index) * (g.size.width + 24) + drag.width, y: i == viewer.index ? drag.height : 0)
@@ -47,14 +48,18 @@ struct PhotoScreen: View {
         }
         .ignoresSafeArea()
         .background { Color.black.opacity(1 - min(0.6, drag.height / 600)).ignoresSafeArea() }
+        // Outside the picture: its gestures would take the taps of these buttons.
+        .overlay { if let photo, photo.isVideo, drag == .zero { ClipControls(clip: clip, photo: photo, showsAll: showsChrome) } }
         .overlay { if showsChrome, drag == .zero { chrome.transition(.opacity) } }
         .background { KeyActions(actions: [(.leftArrow, { step(-1) }), (.rightArrow, { step(1) }), (.escape, close), ("i", { showsDetails.toggle() })]) }
         .environment(\.colorScheme, .dark).foregroundStyle(.white)
         .onChange(of: viewer.index, initial: true) { _, index in
             resetZoom()
+            clip.close()
             for i in [index, index + 1, index - 1] where (0..<viewer.count).contains(i) { viewer.appeared(i) }
             prefetch(index)
         }
+        .onDisappear { clip.close() }
         #if os(iOS)
         .statusBarHidden(!showsChrome)
         #endif
@@ -62,6 +67,7 @@ struct PhotoScreen: View {
         .focusable()
         .onMoveCommand { switch $0 { case .left: step(-1); case .right: step(1); case .up, .down: showsDetails.toggle(); default: break } }
         .onTapGesture { withAnimation { showsChrome.toggle() } }
+        .onPlayPauseCommand { if let photo, photo.isVideo { clip.toggle(photo.id, app) } }
         .onExitCommand { if showsDetails { showsDetails = false } else { close() } }
         .overlay(alignment: .trailing) { if showsDetails, let photo { PhotoDetails(id: photo.id).frame(width: 620).background(.regularMaterial) } }
         #elseif os(macOS)
@@ -229,13 +235,13 @@ struct PhotoScreen: View {
 private struct PhotoPage: View {
     let photo: Photo?
     let size: CGSize
-    let isCurrent: Bool
+    let clip: ClipPlayer
     let zoom: CGFloat
     @Environment(AppModel.self) private var app
     var body: some View {
         if let photo {
             let turn = app.rotator.pending[photo.id] ?? 0
-            if photo.isVideo { InlineVideo(photo: photo, isCurrent: isCurrent, size: size, turn: turn) } else {
+            if photo.isVideo { InlineVideo(photo: photo, clip: clip, size: size, turn: turn) } else {
                 let fitted = Self.fit(photo.aspect, size, turn: turn)
                 ZStack {
                     // The thumbnail of the grid is usually ready while the large one loads.
@@ -280,64 +286,100 @@ struct LoadedImage: View {
     }
 }
 
+/// Plays one of the videos of the viewer.
+@Observable
+private final class ClipPlayer {
+    private(set) var id: MediaID?
+    private(set) var session: VideoSession?
+
+    func toggle(_ photo: MediaID, _ app: AppModel) {
+        if id == photo {
+            if let session { session.error == nil ? session.toggle() : session.retry() }
+            return
+        }
+        close()
+        id = photo
+        Task {
+            do {
+                let info = try await app.fetchOrCached(.playback(photo))
+                // Another photo, or the viewer was closed.
+                guard id == photo, session == nil else { return }
+                app.audio.pause()
+                session = VideoSession(info, environment: app.videoEnvironment(tracksProgress: false), startAt: 0)
+            } catch {
+                guard id == photo else { return }
+                id = nil
+                app.show(error)
+            }
+        }
+    }
+    func close() {
+        session?.close()
+        session = nil
+        id = nil
+    }
+}
+
 /// A video among the photos, played in place.
 private struct InlineVideo: View {
     let photo: Photo
-    let isCurrent: Bool
+    let clip: ClipPlayer
     let size: CGSize
     let turn: Int
-    @Environment(AppModel.self) private var app
-    @State private var session: VideoSession?
-    @State private var isOpening = false
-
     var body: some View {
         let fitted = PhotoPage.fit(photo.aspect, size, turn: turn)
         ZStack {
             Artwork(Art.thumb(photo, .large), points: fitted, symbol: "video", preview: photo.placeholder).frame(width: fitted.width, height: fitted.height).rotationEffect(.degrees(Double(turn)))
-            if let session {
+            if clip.id == photo.id, let session = clip.session {
                 PlayerSurface(player: session.player, rotation: (photo.rotation ?? 0) + turn).frame(width: size.width, height: size.height)
-                if let error = session.error { Text(error).padding().background(.black.opacity(0.6), in: .rect(cornerRadius: 10)) }
-                #if !os(tvOS)
+            }
+        }
+        .frame(width: size.width, height: size.height)
+        .accessibilityElement().accessibilityLabel("Video")
+    }
+}
+
+private struct ClipControls: View {
+    let clip: ClipPlayer
+    let photo: Photo
+    let showsAll: Bool
+    @Environment(AppModel.self) private var app
+    var body: some View {
+        let session = clip.id == photo.id ? clip.session : nil
+        let isLoading = clip.id == photo.id && session?.isLoading != false && session?.error == nil
+        ZStack {
+            if let error = session?.error {
+                VStack(spacing: 12) {
+                    Text(error).multilineTextAlignment(.center)
+                    #if !os(tvOS)
+                    Button("Try Again") { session?.retry() }.buttonStyle(.bordered)
+                    #endif
+                }
+                .padding().background(.black.opacity(0.6), in: .rect(cornerRadius: 10)).padding(.horizontal, 30)
+            } else if isLoading {
+                ProgressView().tint(.white).frame(width: 76, height: 76).floatingSurface(Circle()).allowsHitTesting(false)
+            } else if session?.isPlaying != true {
+                #if os(tvOS)
+                symbol
+                #else
+                Button { clip.toggle(photo.id, app) } label: { symbol.contentShape(.circle) }.buttonStyle(.plain).accessibilityLabel("Play Video")
+                #endif
+            }
+            #if !os(tvOS)
+            if showsAll, let session, session.error == nil {
                 VStack {
                     Spacer()
                     HStack(spacing: 14) {
                         Button(session.isPlaying ? "Pause" : "Play", systemImage: session.isPlaying ? "pause.fill" : "play.fill") { session.toggle() }.font(.title2).buttonStyle(.icon)
                         ClockScrubber(clock: session.clock) { session.seek(to: $0) }
                     }
-                    .padding(.horizontal, 24).padding(.bottom, 110).frame(maxWidth: 640)
+                    .padding(.horizontal, 24).padding(.bottom, 76).frame(maxWidth: 640)
                 }
-                #endif
-            } else {
-                Button { open() } label: {
-                    Group { if isOpening { ProgressView().tint(.white) } else { Image(systemName: "play.fill").font(.system(size: 30)) } }
-                        .frame(width: 76, height: 76).floatingSurface(Circle(), interactive: true)
-                }
-                .buttonStyle(.plain).accessibilityLabel("Play Video")
             }
-        }
-        .frame(width: size.width, height: size.height)
-        #if os(tvOS)
-        .onPlayPauseCommand { if let session { session.toggle() } else { open() } }
-        #endif
-        .onChange(of: isCurrent) { _, current in if !current { close() } }
-        .onDisappear(perform: close)
-    }
-    private func open() {
-        isOpening = true
-        Task {
-            defer { isOpening = false }
-            do {
-                let info = try await app.fetchOrCached(.playback(photo.id))
-                guard isCurrent else { return }
-                app.audio.pause()
-                session = VideoSession(info, environment: app.videoEnvironment(tracksProgress: false), startAt: 0)
-            } catch { app.show(error) }
+            #endif
         }
     }
-    private func close() {
-        session?.close()
-        session = nil
-    }
+    private var symbol: some View { Image(systemName: "play.fill").font(.system(size: 30)).frame(width: 76, height: 76).floatingSurface(Circle(), interactive: true) }
 }
 
 struct PhotoDetails: View {
