@@ -72,6 +72,16 @@ pub enum Mode {
     Thumbnails,
 }
 
+/// Which of the files that are already indexed are processed again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Recheck {
+    /// Those that changed on disk or were left unfinished.
+    Changed,
+    /// Also those that failed: the cause may have been temporary.
+    Errors,
+    All,
+}
+
 struct Job {
     cancel: CancellationToken,
     state: JobState,
@@ -330,10 +340,9 @@ async fn run(
     let generation = Utc::now().timestamp_millis();
     let mut skipped = Vec::new();
     // Photos and music rebuild everything from the files themselves.
-    let force = match lib.kind.as_str() {
-        "music" => mode == Mode::Metadata,
-        "photos" => mode != Mode::Scan,
-        _ => false,
+    let recheck = match (lib.kind.as_str(), mode) {
+        ("music", Mode::Metadata) | ("photos", Mode::Metadata | Mode::Thumbnails) => Recheck::All,
+        _ => Recheck::Errors,
     };
 
     for folder in &lib.folders {
@@ -350,7 +359,7 @@ async fn run(
         while let Some(batch) = rx.recv().await {
             found += batch.len() as u64;
             progress.state.total += batch.len() as u64;
-            index(app, lib, batch, generation, force, cancel, progress).await?;
+            index(app, lib, batch, generation, recheck, cancel, progress).await?;
             if cancel.is_cancelled() {
                 return Ok(None);
             }
@@ -474,12 +483,12 @@ async fn enrich_titles(
     .bind(lib.id)
     .fetch_all(&app.db)
     .await?;
-    // Matched shows that gained episodes since the last scan.
+    // Matched shows that gained episodes since they were last looked up.
     ids.extend(
         sqlx::query_scalar::<_, i64>(
             "SELECT DISTINCT t.id FROM titles t JOIN episodes e ON e.title_id = t.id
              WHERE t.library_id = $1 AND t.match_state = 'matched' AND t.tmdb_id IS NOT NULL AND NOT t.locked
-               AND NOT EXISTS (SELECT 1 FROM seasons s WHERE s.title_id = t.id AND s.number = e.season)",
+               AND NOT e.looked_up",
         )
         .bind(lib.id)
         .fetch_all(&app.db)
@@ -524,7 +533,7 @@ async fn index(
     lib: &Library,
     batch: Vec<Found>,
     generation: i64,
-    force: bool,
+    recheck: Recheck,
     cancel: &CancellationToken,
     progress: &mut Progress,
 ) -> Result<()> {
@@ -545,8 +554,9 @@ async fn index(
     for f in batch {
         match f.path.to_str().and_then(|p| known.get(p)) {
             Some((id, size, mtime, status))
-                if !force
+                if recheck != Recheck::All
                     && status != "pending"
+                    && (status != "error" || recheck == Recheck::Changed)
                     && *size == f.size
                     && mtime.timestamp_millis() == f.mtime.timestamp_millis() =>
             {
@@ -555,7 +565,9 @@ async fn index(
             _ => todo.push(f),
         }
     }
-    sqlx::query("UPDATE files SET scan_gen = $1 WHERE id = ANY($2)")
+    // A full scan deletes what has an older generation than its own, so an update that began
+    // before it must never lower the generation of a file.
+    sqlx::query("UPDATE files SET scan_gen = GREATEST(scan_gen, $1) WHERE id = ANY($2)")
         .bind(generation)
         .bind(&unchanged)
         .execute(&app.db)
@@ -617,7 +629,7 @@ async fn process(app: &AppState, lib: &Library, f: &Found, generation: i64) -> R
         "INSERT INTO files (library_id, path, dir, name, kind, size, mtime, scan_gen, added_at)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8, LEAST($7, now()))
          ON CONFLICT (library_id, path) DO UPDATE SET size = EXCLUDED.size, mtime = EXCLUDED.mtime,
-             scan_gen = EXCLUDED.scan_gen, scan_status = 'pending', scan_error = NULL
+             scan_gen = GREATEST(files.scan_gen, EXCLUDED.scan_gen), scan_status = 'pending', scan_error = NULL
          RETURNING id",
     )
     .bind(lib.id)
@@ -651,7 +663,87 @@ async fn process(app: &AppState, lib: &Library, f: &Found, generation: i64) -> R
     result
 }
 
+/// Turn chosen by the user, in degrees.
+async fn rotation(db: &PgPool, id: i64) -> sqlx::Result<i16> {
+    sqlx::query_scalar("SELECT rotation FROM files WHERE id = $1")
+        .bind(id)
+        .fetch_one(db)
+        .await
+}
+
+/// Changes how a photo or video is turned. The file itself isn't modified.
+pub async fn rotate(app: &AppState, id: i64, degrees: i16) -> ApiResult<()> {
+    let _guard = app.lock(format!("thumb-{id}")).await;
+    let (path, kind, duration, before): (String, String, i64, i16) =
+        sqlx::query_as("SELECT path, kind, duration_ms, rotation FROM files WHERE id = $1")
+            .bind(id)
+            .fetch_one(&app.db)
+            .await?;
+    if kind == "audio" {
+        return Err(AppError::bad("Only photos and videos can be rotated"));
+    }
+    if before == degrees {
+        return Ok(());
+    }
+    let path = app.roots.existing(&path)?;
+    let mut tx = app.db.begin().await?;
+    sqlx::query("UPDATE files SET rotation = $2 WHERE id = $1")
+        .bind(id)
+        .bind(degrees)
+        .execute(&mut *tx)
+        .await?;
+    if (before - degrees) % 180 != 0 {
+        sqlx::query("UPDATE photos SET width = height, height = width WHERE file_id = $1")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
+    images::remove_thumbs(&app.cfg.data_dir, id);
+    let generated = if kind == "video" {
+        video_thumbs(app, id, &path, duration).await
+    } else {
+        photo_thumbs(app, id, &path, &[images::Size::Small, images::Size::Medium]).await
+    };
+    match generated {
+        Ok(g) => {
+            sqlx::query("UPDATE photos SET placeholder = $2 WHERE file_id = $1")
+                .bind(id)
+                .bind(g.placeholder)
+                .execute(&app.db)
+                .await?;
+        }
+        // The turn is saved; a video whose frame can't be extracted has no thumbnail anyway.
+        Err(e) => tracing::debug!("thumbnail for file {id}: {e:#}"),
+    }
+    app.invalidate();
+    Ok(())
+}
+
+async fn photo_thumbs(
+    app: &AppState,
+    id: i64,
+    path: &Path,
+    sizes: &'static [images::Size],
+) -> Result<images::Generated> {
+    let degrees = rotation(&app.db, id).await?;
+    let permit = app.cpu.clone().acquire_owned().await?;
+    let (path, data_dir, bin) = (
+        path.to_path_buf(),
+        app.cfg.data_dir.clone(),
+        app.cfg.ffmpeg.clone(),
+    );
+    tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        let img = images::rotate(images::load(&path, &bin)?, degrees);
+        images::generate(img, &data_dir, id, sizes)
+    })
+    .await?
+}
+
 async fn index_photo(app: &AppState, lib: &Library, id: i64, f: &Found) -> Result<()> {
+    let _guard = app.lock(format!("thumb-{id}")).await;
+    let degrees = rotation(&app.db, id).await?;
     let permit = app.cpu.clone().acquire_owned().await?;
     let (path, data_dir, bin) = (
         f.path.clone(),
@@ -664,7 +756,7 @@ async fn index_photo(app: &AppState, lib: &Library, id: i64, f: &Found) -> Resul
         let _ = std::fs::remove_file(images::thumb_path(&data_dir, id, images::Size::Large));
         let thumbs = images::load(&path, &bin).and_then(|img| {
             images::generate(
-                img,
+                images::rotate(img, degrees),
                 &data_dir,
                 id,
                 &[images::Size::Small, images::Size::Medium],
@@ -765,6 +857,13 @@ async fn index_clip(app: &AppState, lib: &Library, id: i64, f: &Found) -> Result
         longitude: p.location.map(|l| l.1),
         ..Default::default()
     };
+    let _guard = app.lock(format!("thumb-{id}")).await;
+    let (width, height) = p.dimensions();
+    let dimensions = if rotation(&app.db, id).await? % 180 == 0 {
+        (width, height)
+    } else {
+        (height, width)
+    };
     images::remove_thumbs(&app.cfg.data_dir, id);
     // A clip whose frame can't be extracted still belongs in the timeline.
     let g = video_thumbs(app, id, &f.path, p.duration_ms).await;
@@ -775,7 +874,7 @@ async fn index_clip(app: &AppState, lib: &Library, id: i64, f: &Found) -> Result
         lib.id,
         taken,
         true,
-        p.dimensions(),
+        dimensions,
         placeholder,
         &meta,
     )
@@ -789,6 +888,7 @@ async fn video_thumbs(
     path: &Path,
     duration_ms: i64,
 ) -> Result<images::Generated> {
+    let degrees = rotation(&app.db, id).await?;
     let permit = app.cpu.clone().acquire_owned().await?;
     // Past the opening logos of a film, early in a short clip.
     let at = if duration_ms > 600_000 {
@@ -801,7 +901,7 @@ async fn video_thumbs(
     tokio::task::spawn_blocking(move || {
         let _permit = permit;
         images::generate(
-            images::load_bytes(&jpeg)?,
+            images::rotate(images::load_bytes(&jpeg)?, degrees),
             &data_dir,
             id,
             &[
@@ -833,18 +933,12 @@ pub async fn thumbnail(app: &AppState, id: i64, size: images::Size) -> ApiResult
     let result = match kind.as_str() {
         "video" => video_thumbs(app, id, &path, duration).await.map(|_| ()),
         "photo" => {
-            let permit = app
-                .cpu
-                .clone()
-                .acquire_owned()
-                .await
-                .map_err(anyhow::Error::from)?;
-            let (data_dir, bin) = (app.cfg.data_dir.clone(), app.cfg.ffmpeg.clone());
-            tokio::task::spawn_blocking(move || {
-                let _permit = permit;
-                images::generate(images::load(&path, &bin)?, &data_dir, id, &[size]).map(|_| ())
-            })
-            .await?
+            let sizes: &[images::Size] = match size {
+                images::Size::Small => &[images::Size::Small],
+                images::Size::Medium => &[images::Size::Medium],
+                images::Size::Large => &[images::Size::Large],
+            };
+            photo_thumbs(app, id, &path, sizes).await.map(|_| ())
         }
         _ => return Err(AppError::NotFound),
     };
@@ -1308,7 +1402,7 @@ pub async fn refresh_paths(app: &AppState, paths: Vec<PathBuf>) -> Result<()> {
                 &lib,
                 chunk.to_vec(),
                 generation,
-                false,
+                Recheck::Changed,
                 &cancel,
                 &mut progress,
             )

@@ -1,0 +1,397 @@
+import CoreModels
+import DesignSystem
+import ImagePipeline
+import MediaEngine
+import OfflineStore
+import SwiftUI
+
+extension View {
+    /// Style of the cards of a shelf or a grid.
+    @ViewBuilder func cardButton() -> some View {
+        #if os(tvOS)
+        buttonStyle(.borderless)
+        #else
+        buttonStyle(.pressable)
+        #endif
+    }
+    /// Lifts the artwork with parallax on Apple TV.
+    @ViewBuilder func cardHighlight() -> some View {
+        #if os(tvOS)
+        hoverEffect(.highlight)
+        #else
+        self
+        #endif
+    }
+    @ViewBuilder func inlineTitle() -> some View {
+        #if os(iOS)
+        navigationBarTitleDisplayMode(.inline)
+        #else
+        self
+        #endif
+    }
+}
+
+/// Image with a title and a subtitle under it.
+struct MediaCard<Overlay: View>: View {
+    let art: String?
+    let title: String
+    let subtitle: String?
+    let size: CGSize
+    var symbol = "photo"
+    var circular = false
+    @ViewBuilder var overlay: Overlay
+
+    var body: some View {
+        VStack(alignment: circular ? .center : .leading, spacing: 7) {
+            Artwork(art, points: size, symbol: symbol)
+                .overlay { overlay }
+                .aspectRatio(size.width / size.height, contentMode: .fit)
+                .clipShape(circular ? AnyShape(Circle()) : AnyShape(.rect(cornerRadius: Theme.Radius.card, style: .continuous)))
+                .cardHighlight()
+            VStack(alignment: circular ? .center : .leading, spacing: 1) {
+                Text(title).font(.subheadline.weight(.medium)).foregroundStyle(.primary)
+                if let subtitle, !subtitle.isEmpty { Text(subtitle).font(.footnote).foregroundStyle(.secondary) }
+            }
+            .lineLimit(1)
+        }
+        .contentShape(.rect)
+        .accessibilityElement(children: .combine)
+    }
+}
+extension MediaCard where Overlay == EmptyView {
+    init(art: String?, title: String, subtitle: String?, size: CGSize, symbol: String = "photo", circular: Bool = false) {
+        self.init(art: art, title: title, subtitle: subtitle, size: size, symbol: symbol, circular: circular) { EmptyView() }
+    }
+}
+
+struct AlbumCard: View {
+    let album: Album
+    var width = Theme.tile
+    var showsYear = false
+    var body: some View {
+        MediaCard(art: Art.artwork(album.cover), title: album.title, subtitle: showsYear && album.year > 0 ? String(album.year) : album.artist,
+                  size: CGSize(width: width, height: width), symbol: "music.note")
+    }
+}
+
+struct PosterCard: View {
+    let card: TitleCard
+    var width = Theme.tile * 0.86
+    var body: some View {
+        MediaCard(art: Art.artwork(card.poster) ?? Art.thumb(card.thumbFile, .medium), title: card.title,
+                  subtitle: card.kind == .show ? Formatting.count(card.total, "episode") : card.year > 0 ? String(card.year) : nil,
+                  size: CGSize(width: width, height: width * 1.5), symbol: card.category.symbol) {
+            if card.isWatched {
+                Image(systemName: "checkmark.circle.fill").symbolRenderingMode(.palette).foregroundStyle(.white, Theme.accent)
+                    .font(.title3).padding(8).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                    .accessibilityLabel("Watched")
+            }
+        }
+    }
+}
+
+struct PlayableCard: View {
+    let item: Playable
+    var width = Theme.tile * 1.6
+    var body: some View {
+        MediaCard(art: Art.artwork(item.still ?? item.backdrop) ?? Art.thumb(item.fileId, .medium), title: item.title, subtitle: item.subtitle,
+                  size: CGSize(width: width, height: width * 9 / 16), symbol: "play.rectangle") {
+            ZStack(alignment: .bottom) {
+                Image(systemName: "play.fill").font(.title2).foregroundStyle(.white).padding(14)
+                    .background(.black.opacity(0.35), in: .circle).frame(maxHeight: .infinity)
+                if item.positionMs > 0 { ProgressLine(item.fraction).padding(10) }
+            }
+        }
+    }
+}
+
+struct TrackRow: View {
+    enum Leading { case number, artwork }
+    let track: Track
+    var leading = Leading.artwork
+    var showsArtist = true
+    var action: () -> Void
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        let isCurrent = app.audio.current?.id == track.id
+        let download = app.downloads.item(track.id)
+        let unavailable = app.isOffline && download?.state != .finished
+        Button(action: action) {
+            HStack(spacing: 12) {
+                switch leading {
+                case .number:
+                    Group { if isCurrent { PlayingIndicator(isPlaying: app.audio.isPlaying) } else { Text(track.trackNo > 0 ? "\(track.trackNo)" : "–").foregroundStyle(.secondary).monospacedDigit() } }
+                        .frame(width: 28)
+                case .artwork:
+                    Artwork(Art.artwork(track.cover), side: 46).frame(width: 46, height: 46).artworkShape(Theme.Radius.small)
+                        .overlay { if isCurrent { RoundedRectangle(cornerRadius: Theme.Radius.small).fill(.black.opacity(0.5)).overlay { PlayingIndicator(isPlaying: app.audio.isPlaying) } } }
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(track.title).foregroundStyle(isCurrent ? Theme.accent : .primary)
+                    if showsArtist { Text(track.artist).font(.footnote).foregroundStyle(.secondary) }
+                }
+                .lineLimit(1)
+                Spacer(minLength: 8)
+                if let download { DownloadBadge(item: download) }
+                Text(Formatting.clock(track.seconds)).font(.time).foregroundStyle(.secondary)
+            }
+            .contentShape(.rect)
+            .opacity(unavailable ? 0.4 : 1)
+        }
+        #if !os(tvOS)
+        .buttonStyle(.plain)
+        #endif
+        .disabled(unavailable)
+        .contextMenu { TrackMenu(tracks: [track]) }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
+    }
+}
+
+/// State of a download next to its row.
+struct DownloadBadge: View {
+    let item: DownloadItem
+    @Environment(AppModel.self) private var app
+    var body: some View {
+        switch item.state {
+        case .finished: Image(systemName: "arrow.down.circle.fill").font(.footnote).foregroundStyle(.secondary).accessibilityLabel("Downloaded")
+        case .failed: Image(systemName: "exclamationmark.circle").font(.footnote).foregroundStyle(.orange).accessibilityLabel("Download failed")
+        case .paused: Image(systemName: "pause.circle").font(.footnote).foregroundStyle(.secondary).accessibilityLabel("Download paused")
+        case .queued, .downloading: ProgressRing(progress: app.downloads.progress(of: item.id)).frame(width: 16, height: 16)
+        }
+    }
+}
+struct ProgressRing: View {
+    let progress: DownloadProgress
+    var body: some View {
+        Circle().stroke(.quaternary, lineWidth: 2.5)
+            .overlay { Circle().trim(from: 0, to: max(0.03, progress.fraction)).stroke(Theme.accent, style: .init(lineWidth: 2.5, lineCap: .round)).rotationEffect(.degrees(-90)) }
+            .accessibilityLabel("Downloading").accessibilityValue(progress.fraction.formatted(.percent.precision(.fractionLength(0))))
+    }
+}
+
+struct TrackMenu: View {
+    let tracks: [Track]
+    @Environment(AppModel.self) private var app
+    @Environment(Navigator.self) private var nav
+    var body: some View {
+        Button("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward") { app.audio.playNext(tracks) }
+        Button("Play Last", systemImage: "text.line.last.and.arrowtriangle.forward") { app.audio.playLast(tracks) }
+        Button("Add to Playlist…", systemImage: "text.badge.plus") { nav.sheet = .addToPlaylist(tracks) }
+        if let track = tracks.first, tracks.count == 1 {
+            Divider()
+            if DownloadManager.isSupported {
+                if let item = app.downloads.item(track.id) {
+                    Button("Remove Download", systemImage: "trash", role: .destructive) { Task { await app.downloads.remove([item.id]) } }
+                } else {
+                    Button("Download", systemImage: "arrow.down.circle") { Task { await app.download(track: track) } }.disabled(app.isOffline)
+                }
+            }
+            #if os(iOS)
+            SendToWatchButton { app.watch.send(tracks: [track], collection: nil) }
+            #endif
+            Divider()
+            Button("Go to Album", systemImage: "square.stack") { nav.push(.album(track.albumId)) }
+            Button("Go to Artist", systemImage: "music.mic") { nav.push(.artist(track.artistId)) }
+        }
+    }
+}
+
+/// Starts, shows or removes the download of a whole album, playlist, season...
+struct GroupDownloadButton: View {
+    let kind: DownloadGroup.Kind
+    let key: String
+    var compact = true
+    let start: () async -> Void
+    @Environment(AppModel.self) private var app
+    @State private var confirms = false
+
+    var body: some View {
+        if DownloadManager.isSupported {
+            let group = app.group(kind, key), items = group.map(app.downloads.items(in:)) ?? []
+            let done = !items.isEmpty && items.allSatisfy { $0.state == .finished }, active = items.contains { $0.state.isActive }
+            Button {
+                if done || active { confirms = true } else { Task { await start() } }
+            } label: {
+                Label {
+                    Text(done ? "Downloaded" : active ? "Downloading" : "Download")
+                } icon: {
+                    if active {
+                        ProgressView(value: Double(items.count { $0.state == .finished }) + items.filter(\.state.isActive).reduce(0) { $0 + app.downloads.progress(of: $1.id).fraction }, total: Double(max(1, items.count)))
+                            .progressViewStyle(.circular).controlSize(.small)
+                    } else { Image(systemName: done ? "checkmark.circle.fill" : "arrow.down.circle") }
+                }
+            }
+            .disabled(!done && !active && app.isOffline)
+            .confirmationDialog("Remove this download?", isPresented: $confirms, titleVisibility: .visible) {
+                Button("Remove Download", role: .destructive) { if let group { Task { await app.downloads.remove(group) } } }
+            } message: { Text("It stays on your server.") }
+        }
+    }
+}
+
+struct PlayButtons: View {
+    let tracks: [Track]
+    @Environment(AppModel.self) private var app
+    private var playable: [Track] { app.isOffline ? tracks.filter { app.downloads.isDownloaded($0.id) } : tracks }
+    var body: some View {
+        HStack(spacing: 14) {
+            Button { app.audio.play(playable) } label: { Label("Play", systemImage: "play.fill").frame(maxWidth: .infinity) }.buttonStyle(.prominentPill)
+            Button { app.audio.play(playable, shuffled: true) } label: { Label("Shuffle", systemImage: "shuffle").frame(maxWidth: .infinity) }.buttonStyle(.pill)
+        }
+        .disabled(playable.isEmpty)
+        .frame(maxWidth: 460)
+    }
+}
+
+/// Small notices at the top of the window.
+struct ToastOverlay: View {
+    @Environment(AppModel.self) private var app
+    var body: some View {
+        VStack {
+            if let toast = app.toast {
+                Label(toast.message, systemImage: toast.symbol)
+                    .font(.subheadline.weight(.medium)).lineLimit(3)
+                    .foregroundStyle(toast.isError ? AnyShapeStyle(.orange) : AnyShapeStyle(.primary))
+                    .padding(.horizontal, 18).padding(.vertical, 12)
+                    .floatingSurface(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                    .padding(.horizontal, 20).padding(.top, 8)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                    .onTapGesture { app.toast = nil }
+                    .task(id: toast.id) {
+                        AccessibilityNotification.Announcement(toast.message).post()
+                        try? await Task.sleep(for: .seconds(toast.isError ? 5 : 2.5))
+                        if !Task.isCancelled, app.toast?.id == toast.id { app.toast = nil }
+                    }
+            }
+            Spacer()
+        }
+        .animation(Theme.spring, value: app.toast)
+        .allowsHitTesting(app.toast != nil)
+    }
+}
+
+/// Reminds that only saved content is available.
+struct OfflineBanner: View {
+    @Environment(AppModel.self) private var app
+    var body: some View {
+        if app.isOffline {
+            HStack(spacing: 8) {
+                Image(systemName: "wifi.slash")
+                Text(app.offlineMode ? "Offline Mode" : "Server not reachable").fontWeight(.medium)
+                if app.pendingChanges > 0 { Text("· \(app.pendingChanges) to sync").foregroundStyle(.secondary) }
+                Spacer()
+                if app.offlineMode { Button("Go Online") { app.offlineMode = false } } else { Button("Retry") { Task { await app.checkServer() } } }
+            }
+            .font(.footnote)
+            .padding(.horizontal, 14).padding(.vertical, 10)
+            .background(.quaternary, in: .rect(cornerRadius: 12, style: .continuous))
+            .padding(.horizontal, Theme.margin)
+        }
+    }
+}
+
+/// Grid of cards that fits the width.
+struct CardGrid<Content: View>: View {
+    var minimum: CGFloat = Theme.tile
+    @ViewBuilder let content: Content
+    var body: some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: minimum), spacing: Theme.gutter, alignment: .top)], spacing: Theme.gutter * 1.5) { content }
+            .padding(.horizontal, Theme.margin)
+    }
+}
+
+/// Destination of every route.
+struct RouteView: View {
+    let route: Route
+    var body: some View {
+        switch route {
+        case .title(let id): TitleView(id: id)
+        case .titles(let c): TitlesView(category: c)
+        case .album(let id): AlbumView(id: id)
+        case .artist(let id): ArtistView(id: id)
+        case .playlist(let id): PlaylistView(id: id)
+        case .genre(let name): GenreView(name: name)
+        case .musicFolder(let path, let name): MusicFolderView(path: path, name: name)
+        case .albums: AlbumsView()
+        case .artists: ArtistsView()
+        case .songs: SongsView()
+        case .genres: GenresView()
+        case .playlists: PlaylistsView()
+        case .photoAlbum(let a): PhotoGridView(title: a.name, filter: PhotoFilter(album: a.id), album: a).id(a.id)
+        case .photoFolder(let f): PhotoFolderView(folder: f)
+        case .photoAlbums: PhotoAlbumsView()
+        case .photoFolders: PhotoFoldersView()
+        case .photoFavorites: PhotoGridView(title: "Favorites", filter: .favorites)
+        case .photoVideos: PhotoGridView(title: "Videos", filter: PhotoFilter(video: true))
+        case .settings: SettingsView()
+        case .servers: ServersView()
+        case .search: SearchView()
+        case .downloads: DownloadsView()
+        case .downloadGroup(let id): DownloadGroupView(id: id)
+        case .storage: StorageView()
+        case .libraries: LibrariesView()
+        #if os(tvOS)
+        case .files, .watchSync, .photoBackup: ContentUnavailableView("Not Available on Apple TV", systemImage: "appletv")
+        #else
+        case .files(let path): FilesView(path: path)
+        case .photoBackup:
+            #if os(iOS)
+            PhotoBackupView()
+            #else
+            ContentUnavailableView("Use Your iPhone", systemImage: "iphone", description: Text("Photos are backed up from the iPhone and iPad app."))
+            #endif
+        case .watchSync:
+            #if os(iOS)
+            WatchSyncView()
+            #else
+            ContentUnavailableView("Use Your iPhone", systemImage: "applewatch", description: Text("Apple Watch syncs with the iPhone app."))
+            #endif
+        #endif
+        }
+    }
+}
+
+/// A navigation stack that remembers its own path.
+struct PlaceStack<Root: View>: View {
+    let place: Place
+    @ViewBuilder let root: Root
+    @Environment(Navigator.self) private var nav
+    var body: some View {
+        NavigationStack(path: nav.path(place)) {
+            root.navigationDestination(for: Route.self) { RouteView(route: $0) }
+        }
+    }
+}
+
+/// First screen of each section.
+struct PlaceRoot: View {
+    let place: Place
+    var body: some View {
+        switch place {
+        case .home: HomeView()
+        case .search: SearchView()
+        case .movies: TitlesView(category: .movies)
+        case .shows: TitlesView(category: .shows)
+        case .documentaries: TitlesView(category: .documentaries)
+        case .listenNow: ListenNowView()
+        case .recentlyAdded: AlbumsView(sort: .added)
+        case .artists: ArtistsView()
+        case .albums: AlbumsView()
+        case .songs: SongsView()
+        case .genres: GenresView()
+        case .playlists: PlaylistsView()
+        case .musicFolders: MusicFolderView(path: nil, name: "Folders")
+        case .photos: PhotoGridView(title: "Photos", filter: .all)
+        case .photoAlbums: PhotoAlbumsView()
+        case .photoFolders: PhotoFoldersView()
+        case .favorites: PhotoGridView(title: "Favorites", filter: .favorites)
+        case .downloads: DownloadsView()
+        case .files: RouteView(route: .files(path: nil))
+        case .libraries: LibrariesView()
+        case .watchSync: RouteView(route: .watchSync)
+        case .settings: SettingsView()
+        }
+    }
+}

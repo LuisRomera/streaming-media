@@ -34,9 +34,9 @@ const ANIMATION: Record<Transition, string> = {
 };
 
 /** Loads and decodes an image so that a transition never starts half painted. */
-const ready = async (id: number) => {
+const ready = async ([id, , rotation]: Slide) => {
   const img = new Image();
-  img.src = thumb(id, "lg");
+  img.src = thumb(id, "lg", rotation);
   await img.decode();
 };
 
@@ -52,7 +52,7 @@ function Player({ slides }: { slides: Slide[] }) {
   const track = useMusic(currentTrack);
   const musicPlaying = useMusic((s) => s.playing);
   const index = Math.min(shown.index, list.length - 1);
-  const [id, isVideo] = list[index];
+  const isVideo = list[index][1];
   const target = useRef(0);
 
   useEffect(() => {
@@ -68,8 +68,7 @@ function Player({ slides }: { slides: Slide[] }) {
         next = (next + list.length) % list.length;
       }
       target.current = next;
-      const [nextId, video] = list[next];
-      if (!video) await ready(nextId).catch(() => undefined);
+      if (!list[next][1]) await ready(list[next]).catch(() => undefined);
       // Another change happened while loading.
       if (target.current !== next) return;
       setShown((s) => ({ index: next, turn: s.turn + 1, previous: list[Math.min(s.index, list.length - 1)] }));
@@ -86,7 +85,7 @@ function Player({ slides }: { slides: Slide[] }) {
   // Fetch the next one while this one is on screen.
   useEffect(() => {
     const next = list[(index + 1) % list.length];
-    if (next && !next[1]) void ready(next[0]).catch(() => undefined);
+    if (next && !next[1]) void ready(next).catch(() => undefined);
   }, [index, list]);
 
   useEffect(() => {
@@ -137,12 +136,13 @@ function Player({ slides }: { slides: Slide[] }) {
   const hidden = idle && !stopped;
 
   const layer = (s: Slide, entering: boolean) => {
-    const [sid, video] = s;
+    const [sid, video, rotation] = s;
     return (
       <div className="absolute inset-0 bg-black" style={{ animation: entering && shown.turn > 0 ? ANIMATION[settings.transition] : undefined }}>
         {video && entering ? (
           <VideoClip
             id={sid}
+            rotation={rotation}
             className="size-full object-contain"
             muted={musicPlaying}
             onEnded={() => void go(1, true)}
@@ -150,7 +150,7 @@ function Player({ slides }: { slides: Slide[] }) {
           />
         ) : (
           <img
-            src={thumb(sid, "lg")}
+            src={thumb(sid, "lg", rotation)}
             alt=""
             className="size-full object-contain"
             style={
@@ -178,7 +178,7 @@ function Player({ slides }: { slides: Slide[] }) {
       className={cx("fixed inset-0 z-45 overflow-hidden bg-black outline-none", hidden && "cursor-none")}
     >
       {shown.previous && <div key={`p${shown.turn - 1}`}>{layer(shown.previous, false)}</div>}
-      <div key={`s${shown.turn}`}>{layer([id, isVideo], true)}</div>
+      <div key={`s${shown.turn}`}>{layer(list[index], true)}</div>
 
       <div
         className={cx(

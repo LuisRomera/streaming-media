@@ -75,7 +75,7 @@ const Cell = memo(function Cell({
         }}
       >
         <img
-          src={thumb(photo.id, size * window.devicePixelRatio > 340 ? "md" : "sm")}
+          src={thumb(photo.id, size * window.devicePixelRatio > 340 ? "md" : "sm", photo.r)}
           alt=""
           loading="lazy"
           decoding="async"
@@ -498,7 +498,7 @@ function SelectionBar({
   const ids = [...photos.keys()];
   const allFavorite = [...photos.values()].every((p) => p.f);
   const play = () => {
-    const slides = [...photos.values()].sort((a, b) => (b.t ?? "").localeCompare(a.t ?? "") || b.id - a.id).map((p): Slide => [p.id, p.v]);
+    const slides = [...photos.values()].sort((a, b) => (b.t ?? "").localeCompare(a.t ?? "") || b.id - a.id).map((p): Slide => [p.id, p.v, p.r]);
     startSlideshow(slides);
   };
   const remove = async () => {

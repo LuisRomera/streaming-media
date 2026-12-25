@@ -25,6 +25,7 @@ import { Button, cx, Failure, IconButton, menuItem, Spinner } from "../component
 import { api, errorText, qs, queryClient, thumb } from "../lib/api";
 import { clock, episodeCode, language } from "../lib/format";
 import { music } from "../lib/music";
+import { turned } from "../lib/rotation";
 import { canPlayDirectly, startHls, type HlsSession } from "../lib/stream";
 import type { MediaStream, Playback } from "../lib/types";
 
@@ -312,14 +313,16 @@ function Player({ info, start }: { info: Playback; start: number }) {
     <div
       ref={root}
       className={cx("relative h-full overflow-hidden bg-black", !visible && "cursor-none")}
+      style={{ containerType: "size" }}
       onPointerMove={wake}
       onPointerDown={wake}
     >
       <video
         ref={video}
         playsInline
-        poster={thumb(info.id, "md")}
+        poster={info.rotation ? undefined : thumb(info.id, "md")}
         className="absolute inset-0 size-full"
+        style={turned(info.rotation)}
         onClick={(e) => {
           if (menu) setMenu(null);
           else if ((e.nativeEvent as PointerEvent).pointerType !== "touch") toggle();

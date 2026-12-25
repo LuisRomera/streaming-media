@@ -1,0 +1,232 @@
+import CoreModels
+import Foundation
+
+public struct Acknowledged: Decodable, Sendable {}
+public struct Created: Decodable, Sendable { public var id: MediaID }
+private struct Nothing: Encodable, Sendable {}
+private struct IDs: Encodable, Sendable { var ids: [MediaID] }
+private struct TrackIDs: Encodable, Sendable { var tracks: [MediaID] }
+private struct Name: Encodable, Sendable { var name: String }
+
+public enum TitleSort: String, Sendable, CaseIterable, Codable, Identifiable {
+    case title, added, year, rating
+    public var id: String { rawValue }
+    public var label: String {
+        switch self { case .title: "Title"; case .added: "Recently Added"; case .year: "Year"; case .rating: "Rating" }
+    }
+}
+public enum AlbumSort: String, Sendable, CaseIterable, Codable, Identifiable {
+    case title, added, year
+    public var id: String { rawValue }
+    public var label: String { switch self { case .title: "Title"; case .added: "Recently Added"; case .year: "Year" } }
+}
+
+/// A GET whose answer can be kept to show it instantly next time, or offline.
+public struct Resource<Value: Codable & Sendable>: Sendable, Hashable {
+    public var path: String
+    public var query: [URLQueryItem]
+    public init(_ path: String, _ query: [URLQueryItem] = []) {
+        self.path = path
+        self.query = query
+    }
+    /// Stable identifier for caches.
+    public var key: String {
+        query.isEmpty ? path : path + "?" + query.map { "\($0.name)=\($0.value ?? "")" }.sorted().joined(separator: "&")
+    }
+}
+
+public extension Resource where Value == Home { static var home: Self { .init("/home") } }
+public extension Resource where Value == SystemInfo { static var system: Self { .init("/system") } }
+public extension Resource where Value == [Library] { static var libraries: Self { .init("/libraries") } }
+public extension Resource where Value == TitleDetail { static func title(_ id: MediaID) -> Self { .init("/titles/\(id)") } }
+public extension Resource where Value == [String] {
+    static func titleGenres(_ c: CoreModels.Category) -> Self { .init("/titles/genres", [.init(name: "category", value: c.rawValue)]) }
+}
+public extension Resource where Value == Playback { static func playback(_ file: MediaID) -> Self { .init("/files/\(file)/playback") } }
+public extension Resource where Value == ArtistDetail { static func artist(_ id: MediaID) -> Self { .init("/music/artists/\(id)") } }
+public extension Resource where Value == AlbumDetail { static func album(_ id: MediaID) -> Self { .init("/music/albums/\(id)") } }
+public extension Resource where Value == [Genre] { static var genres: Self { .init("/music/genres") } }
+public extension Resource where Value == [Playlist] { static var playlists: Self { .init("/music/playlists") } }
+public extension Resource where Value == PlaylistDetail { static func playlist(_ id: MediaID) -> Self { .init("/music/playlists/\(id)") } }
+public extension Resource where Value == MusicFolderListing {
+    static func musicFolder(_ path: String?) -> Self { .init("/music/folders", path.map { [.init(name: "path", value: $0)] } ?? []) }
+}
+public extension Resource where Value == [PhotoBucket] { static func buckets(_ f: PhotoFilter) -> Self { .init("/photos/buckets", f.query) } }
+public extension Resource where Value == [PhotoReference] { static func photoIDs(_ f: PhotoFilter) -> Self { .init("/photos/ids", f.query) } }
+public extension Resource where Value == [Photo] {
+    static func photos(_ f: PhotoFilter, _ c: PhotoTimeline.Chunk) -> Self {
+        .init("/photos/items", f.query + [.init(name: "from", value: c.from), .init(name: "to", value: c.to),
+                                          .init(name: "offset", value: String(c.offset)), .init(name: "limit", value: String(c.limit))])
+    }
+}
+public extension Resource where Value == PhotoDetail { static func photo(_ id: MediaID) -> Self { .init("/photos/\(id)") } }
+public extension Resource where Value == [PhotoAlbum] { static var photoAlbums: Self { .init("/photos/albums") } }
+public extension Resource where Value == [MediaFolder] {
+    static func photoFolders(_ path: String?) -> Self { .init("/photos/folders", path.map { [.init(name: "path", value: $0)] } ?? []) }
+}
+public extension Resource where Value == [FileRoot] { static var fileRoots: Self { .init("/fs/roots") } }
+public extension Resource where Value == FileListing { static func files(_ path: String) -> Self { .init("/fs/list", [.init(name: "path", value: path)]) } }
+
+private func paging(_ cursor: String?, _ limit: Int, _ rest: [URLQueryItem]) -> [URLQueryItem] {
+    rest + [.init(name: "limit", value: String(limit))] + (cursor.map { [.init(name: "cursor", value: $0)] } ?? [])
+}
+public extension Resource where Value == Page<TitleCard> {
+    static func titles(_ c: CoreModels.Category, sort: TitleSort = .title, genre: String? = nil, unwatched: Bool = false,
+                       cursor: String? = nil, limit: Int = 60) -> Self {
+        var q: [URLQueryItem] = [.init(name: "category", value: c.rawValue), .init(name: "sort", value: sort.rawValue)]
+        if let genre { q.append(.init(name: "genre", value: genre)) }
+        if unwatched { q.append(.init(name: "unwatched", value: "true")) }
+        return .init("/titles", paging(cursor, limit, q))
+    }
+}
+public extension Resource where Value == Page<Artist> {
+    static func artists(cursor: String? = nil, limit: Int = 100) -> Self { .init("/music/artists", paging(cursor, limit, [])) }
+}
+public extension Resource where Value == Page<Album> {
+    static func albums(sort: AlbumSort = .title, genre: String? = nil, cursor: String? = nil, limit: Int = 60) -> Self {
+        .init("/music/albums", paging(cursor, limit, [.init(name: "sort", value: sort.rawValue)] + (genre.map { [.init(name: "genre", value: $0)] } ?? [])))
+    }
+}
+public extension Resource where Value == Page<Track> {
+    static func tracks(genre: String? = nil, cursor: String? = nil, limit: Int = 100) -> Self {
+        .init("/music/tracks", paging(cursor, limit, genre.map { [.init(name: "genre", value: $0)] } ?? []))
+    }
+}
+
+public extension APIClient {
+    nonisolated func load<T>(_ r: Resource<T>) async throws -> T { try await get(r.path, r.query) }
+
+    nonisolated func search(_ text: String) async throws -> SearchResults { try await get("/search", [.init(name: "q", value: text)]) }
+
+    // Playback
+    struct ProgressResult: Decodable, Sendable { public var watched: Bool }
+    @discardableResult
+    nonisolated func reportProgress(_ file: MediaID, positionMs: Int64, durationMs: Int64) async throws -> ProgressResult {
+        struct Body: Encodable, Sendable { var positionMs, durationMs: Int64 }
+        return try await send("PUT", "/files/\(file)/progress", Body(positionMs: positionMs, durationMs: durationMs))
+    }
+    nonisolated func setWatched(_ watched: Bool, title: MediaID, season: Int? = nil, episode: MediaID? = nil) async throws {
+        struct Body: Encodable, Sendable { var watched: Bool; var season: Int?; var episodeId: MediaID? }
+        try await send("POST", "/titles/\(title)/watched", Body(watched: watched, season: season, episodeId: episode), as: Acknowledged.self)
+    }
+    /// The server answers when the first segments are ready, which can take a while.
+    nonisolated func startHLS(_ file: MediaID, _ options: HLSRequest) async throws -> HLSSession {
+        try await send("POST", "/files/\(file)/hls", options, timeout: 60)
+    }
+    nonisolated func keepHLS(_ id: String) async throws { try await send("POST", "/hls/\(id)", Nothing(), as: Acknowledged.self) }
+    nonisolated func stopHLS(_ id: String) async { try? await delete("/hls/\(id)") }
+    nonisolated func subtitles(_ file: MediaID, track: String) async throws -> String {
+        // Extracting them from a large file takes the server some time.
+        String(decoding: try await data("GET", "/files/\(file)/subtitles/\(track)", timeout: 120), as: UTF8.self)
+    }
+
+    // Music
+    nonisolated func createPlaylist(_ name: String, tracks: [MediaID] = []) async throws -> MediaID {
+        let id: Created = try await send("POST", "/music/playlists", Name(name: name))
+        if !tracks.isEmpty { try await add(tracks, toPlaylist: id.id) }
+        return id.id
+    }
+    nonisolated func add(_ tracks: [MediaID], toPlaylist id: MediaID) async throws {
+        try await send("POST", "/music/playlists/\(id)/items", TrackIDs(tracks: tracks), as: Acknowledged.self)
+    }
+    nonisolated func setPlaylist(_ id: MediaID, tracks: [MediaID]) async throws {
+        try await send("PUT", "/music/playlists/\(id)/items", TrackIDs(tracks: tracks), as: Acknowledged.self)
+    }
+    nonisolated func renamePlaylist(_ id: MediaID, _ name: String) async throws {
+        try await send("PATCH", "/music/playlists/\(id)", Name(name: name), as: Acknowledged.self)
+    }
+    nonisolated func deletePlaylist(_ id: MediaID) async throws { try await delete("/music/playlists/\(id)") }
+
+    /// The file itself doesn't change.
+    nonisolated func rotate(_ file: MediaID, to degrees: Int) async throws {
+        struct Body: Encodable, Sendable { var rotation: Int }
+        // The server makes the thumbnails again before answering.
+        try await send("PUT", "/files/\(file)/rotation", Body(rotation: degrees), timeout: 60, as: Acknowledged.self)
+    }
+
+    // Photos
+    nonisolated func setFavorite(_ ids: [MediaID], _ favorite: Bool) async throws {
+        struct Body: Encodable, Sendable { var ids: [MediaID]; var favorite: Bool }
+        try await send("POST", "/photos/favorite", Body(ids: ids, favorite: favorite), as: Acknowledged.self)
+    }
+    nonisolated func createPhotoAlbum(_ name: String, ids: [MediaID]) async throws -> MediaID {
+        struct Body: Encodable, Sendable { var name: String; var ids: [MediaID] }
+        return try await send("POST", "/photos/albums", Body(name: name, ids: ids), as: Created.self).id
+    }
+    nonisolated func renamePhotoAlbum(_ id: MediaID, _ name: String) async throws {
+        try await send("PATCH", "/photos/albums/\(id)", Name(name: name), as: Acknowledged.self)
+    }
+    nonisolated func deletePhotoAlbum(_ id: MediaID) async throws { try await delete("/photos/albums/\(id)") }
+    nonisolated func add(_ ids: [MediaID], toPhotoAlbum album: MediaID) async throws {
+        try await send("POST", "/photos/albums/\(album)/items", IDs(ids: ids), as: Acknowledged.self)
+    }
+    nonisolated func remove(_ ids: [MediaID], fromPhotoAlbum album: MediaID) async throws {
+        try await send("DELETE", "/photos/albums/\(album)/items", IDs(ids: ids), as: Acknowledged.self)
+    }
+
+    // Libraries
+    nonisolated func scan(_ library: MediaID, _ mode: ScanMode = .scan) async throws {
+        struct Body: Encodable, Sendable { var mode: ScanMode }
+        try await send("POST", "/libraries/\(library)/scan", Body(mode: mode), as: Acknowledged.self)
+    }
+    nonisolated func cancelScan(_ library: MediaID) async throws { try await delete("/libraries/\(library)/scan") }
+
+    // Files. Copying, moving and deleting run in the background and report through `events()`.
+    struct Operation: Decodable, Sendable { public var op: String }
+    nonisolated func makeFolder(in dir: String, named name: String) async throws {
+        struct Body: Encodable, Sendable { var dir, name: String }
+        try await send("POST", "/fs/mkdir", Body(dir: dir, name: name), as: Acknowledged.self)
+    }
+    nonisolated func renameFile(_ path: String, to name: String) async throws {
+        struct Body: Encodable, Sendable { var path, name: String }
+        try await send("POST", "/fs/rename", Body(path: path, name: name), as: Acknowledged.self)
+    }
+    nonisolated func transfer(_ paths: [String], to dest: String, move: Bool) async throws -> String {
+        struct Body: Encodable, Sendable { var paths: [String]; var dest: String; var move: Bool }
+        return try await send("POST", "/fs/transfer", Body(paths: paths, dest: dest, move: move), as: Operation.self).op
+    }
+    nonisolated func deleteFiles(_ paths: [String]) async throws -> String {
+        struct Body: Encodable, Sendable { var paths: [String] }
+        return try await send("POST", "/fs/delete", Body(paths: paths), as: Operation.self).op
+    }
+    nonisolated func cancelOperation(_ id: String) async throws { try await delete("/fs/ops/\(id)") }
+
+    /// Sends a file in chunks, resuming where the server says after an interruption.
+    /// `name` may have folders, which are created. `modified` is the date for the copy; older servers ignore it.
+    nonisolated func upload(_ file: URL, to dir: String, name: String, modified: Date? = nil, chunk: Int = 8 << 20,
+                            progress: @escaping @Sendable (Double) -> Void) async throws {
+        struct Start: Encodable, Sendable { var dir, name: String; var size: Int64; var modified: String? }
+        struct State: Decodable, Sendable { var id: String?; var offset: Int64; var done: Bool? }
+        let handle = try FileHandle(forReadingFrom: file)
+        defer { try? handle.close() }
+        let size = Int64(try handle.seekToEnd())
+        let created: State = try await send("POST", "/fs/uploads", Start(
+            dir: dir, name: name, size: size, modified: modified?.formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))))
+        guard let id = created.id, created.done != true else { return progress(1) }
+        do {
+            var offset = created.offset, failures = 0
+            while offset < size {
+                try Task.checkCancellation()
+                try handle.seek(toOffset: UInt64(offset))
+                guard let part = try handle.read(upToCount: chunk), !part.isEmpty else { throw APIError.badResponse("the file changed") }
+                do {
+                    let query = [URLQueryItem(name: "offset", value: String(offset))]
+                    let state: State = try Self.decode(State.self, await data(
+                        "PUT", "/fs/uploads/\(id)", query: query, body: part, type: "application/octet-stream", timeout: 120))
+                    offset = state.offset
+                    failures = 0
+                } catch let error as APIError where error.status == 409 || error == .offline {
+                    failures += 1
+                    guard failures < 5 else { throw error }
+                    try await Task.sleep(for: .seconds(failures))
+                    offset = try await get("/fs/uploads/\(id)", as: State.self).offset
+                }
+                progress(Double(offset) / Double(max(1, size)))
+            }
+        } catch {
+            // Not awaited by a cancelled task, which couldn't send anything.
+            Task { try? await self.delete("/fs/uploads/\(id)") }
+            throw error
+        }
+    }
+}

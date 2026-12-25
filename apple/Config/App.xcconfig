@@ -1,0 +1,7 @@
+// Shared build settings. To run on your own devices copy Local.xcconfig.example to Local.xcconfig.
+BUNDLE_PREFIX = com.example.streamingmedia
+DEVELOPMENT_TEAM =
+// Lets the Mac app run without a developer account.
+CODE_SIGN_IDENTITY[sdk=macosx*] = -
+
+#include? "Local.xcconfig"

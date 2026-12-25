@@ -14,7 +14,7 @@ use sqlx::{Postgres, QueryBuilder};
 /// (see `photo_undated_rules`) have no `t` and sort as day 0001-01-01.
 pub const ITEM: &str =
     "p.file_id AS id, CASE WHEN p.sort_at >= '0002-01-01' THEN p.sort_at END AS t, p.width AS w, p.height AS h, p.placeholder AS p,
-    p.is_video AS v, f.duration_ms AS d, p.favorite AS f
+    p.is_video AS v, f.duration_ms AS d, p.favorite AS f, f.rotation AS r
     FROM photos p JOIN files f ON f.id = p.file_id";
 
 #[derive(Debug, Deserialize, Serialize, Default)]
@@ -127,11 +127,11 @@ pub async fn items(
 /// Ids of a whole selection, for slideshows and downloads.
 pub async fn ids(State(app): State<AppState>, Query(f): Query<Filter>) -> JsonResult {
     let mut b = QueryBuilder::new(
-        "SELECT p.file_id, p.is_video FROM photos p JOIN files f ON f.id = p.file_id",
+        "SELECT p.file_id, p.is_video, f.rotation FROM photos p JOIN files f ON f.id = p.file_id",
     );
     f.push(&mut b);
     b.push(" ORDER BY p.sort_at DESC, p.file_id DESC LIMIT 100000");
-    let rows: Vec<(i64, bool)> = b.build_query_as().fetch_all(&app.db).await?;
+    let rows: Vec<(i64, bool, i16)> = b.build_query_as().fetch_all(&app.db).await?;
     Ok(Json(json!(rows)))
 }
 
@@ -140,7 +140,7 @@ pub async fn detail(State(app): State<AppState>, Path(id): Path<i64>) -> JsonRes
         "SELECT p.file_id AS id, f.name, f.path, f.dir, f.size, f.mtime, f.duration_ms, p.taken_at, p.corrected_at,
             p.sort_at < '0002-01-01' AS undated, p.is_video,
             p.width, p.height, p.camera_make, p.camera_model, p.lens, p.iso, p.aperture, p.exposure,
-            p.focal_length, p.latitude, p.longitude, p.favorite,
+            p.focal_length, p.latitude, p.longitude, p.favorite, f.rotation,
             (SELECT COALESCE(jsonb_agg(jsonb_build_object('id', a.id, 'name', a.name)), '[]')
              FROM photo_album_items i JOIN photo_albums a ON a.id = i.album_id WHERE i.file_id = p.file_id) AS albums
          FROM photos p JOIN files f ON f.id = p.file_id WHERE p.file_id = $1",

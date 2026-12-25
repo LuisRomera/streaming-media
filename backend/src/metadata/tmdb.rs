@@ -346,9 +346,18 @@ async fn apply_seasons(app: &AppState, title_id: i64, tmdb_id: i64) -> ApiResult
             .fetch_all(&app.db)
             .await?;
     for number in seasons {
+        let local: Vec<i32> =
+            sqlx::query_scalar("SELECT number FROM episodes WHERE title_id = $1 AND season = $2")
+                .bind(title_id)
+                .bind(number)
+                .fetch_all(&app.db)
+                .await?;
         let s = match get(app, &format!("/tv/{tmdb_id}/season/{number}"), &[]).await {
             Ok(s) => s,
-            Err(AppError::NotFound) => continue,
+            Err(AppError::NotFound) => {
+                looked_up(app, title_id, number, &local).await?;
+                continue;
+            }
             Err(e) => return Err(e),
         };
         let poster = image(app, text(&s["poster_path"]), "w342", 342).await;
@@ -365,12 +374,6 @@ async fn apply_seasons(app: &AppState, title_id: i64, tmdb_id: i64) -> ApiResult
         .execute(&app.db)
         .await?;
 
-        let local: Vec<i32> =
-            sqlx::query_scalar("SELECT number FROM episodes WHERE title_id = $1 AND season = $2")
-                .bind(title_id)
-                .bind(number)
-                .fetch_all(&app.db)
-                .await?;
         let episodes: Vec<Value> = s["episodes"]
             .as_array()
             .into_iter()
@@ -404,7 +407,22 @@ async fn apply_seasons(app: &AppState, title_id: i64, tmdb_id: i64) -> ApiResult
         for r in updates.buffer_unordered(5).collect::<Vec<_>>().await {
             r?;
         }
+        looked_up(app, title_id, number, &local).await?;
     }
+    Ok(())
+}
+
+/// Remembers which episodes were looked up, whether or not TMDB has them.
+async fn looked_up(app: &AppState, title_id: i64, season: i32, numbers: &[i32]) -> ApiResult<()> {
+    sqlx::query(
+        "UPDATE episodes SET looked_up = true
+         WHERE title_id = $1 AND season = $2 AND number = ANY($3)",
+    )
+    .bind(title_id)
+    .bind(season)
+    .bind(numbers)
+    .execute(&app.db)
+    .await?;
     Ok(())
 }
 

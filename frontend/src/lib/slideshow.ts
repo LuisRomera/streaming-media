@@ -1,6 +1,6 @@
 import { create } from "zustand";
 
-export type Slide = [id: number, isVideo: boolean];
+export type Slide = [id: number, isVideo: boolean, rotation: number];
 export type Transition = "fade" | "push" | "zoom" | "none";
 
 export interface SlideshowSettings {

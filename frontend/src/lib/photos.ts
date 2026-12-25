@@ -115,4 +115,4 @@ export async function setFavorite(source: LoadedSource | null, ids: number[], fa
 }
 
 /** Ids of everything matching a filter, newest first. */
-export const allIds = (filter: PhotoFilter) => api.get<[number, boolean][]>("/photos/ids", { ...filter });
+export const allIds = (filter: PhotoFilter) => api.get<[number, boolean, number][]>("/photos/ids", { ...filter });

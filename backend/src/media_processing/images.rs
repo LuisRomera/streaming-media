@@ -101,6 +101,16 @@ fn decode<R: std::io::BufRead + std::io::Seek>(reader: ImageReader<R>) -> Result
     Ok(img)
 }
 
+/// Turns an image clockwise by a multiple of 90 degrees.
+pub fn rotate(img: DynamicImage, degrees: i16) -> DynamicImage {
+    match degrees {
+        90 => img.rotate90(),
+        180 => img.rotate180(),
+        270 => img.rotate270(),
+        _ => img,
+    }
+}
+
 /// Uses libheif's command line converter, which handles tiled iPhone images.
 fn load_heif(path: &Path) -> Result<DynamicImage> {
     let out = std::env::temp_dir().join(format!("{}.jpg", uuid::Uuid::new_v4()));

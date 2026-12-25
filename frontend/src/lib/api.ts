@@ -64,7 +64,9 @@ export const queryClient = new QueryClient({
 });
 
 export const artwork = (name: string) => `/api/artwork/${name}`;
-export const thumb = (id: number, size: "sm" | "md" | "lg") => `/api/files/${id}/thumb/${size}`;
+/** The server turns the image itself; `rotation` only tells its versions apart in the browser's cache. */
+export const thumb = (id: number, size: "sm" | "md" | "lg", rotation?: number) =>
+  `/api/files/${id}/thumb/${size}${rotation === undefined ? "" : `?r=${rotation}`}`;
 export const fsDownload = (path: string) => `/api/fs/download${qs({ path })}`;
 
 export function errorText(e: unknown): string {
