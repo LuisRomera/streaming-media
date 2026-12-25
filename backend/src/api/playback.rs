@@ -59,11 +59,12 @@ fn audio_codec(s: &Stream) -> String {
 /// Everything the player needs. `mime` lets the browser itself decide on direct play.
 pub async fn info(State(app): State<AppState>, Path(id): Path<i64>) -> JsonResult {
     let path = media_path(&app, id).await?;
-    let (name, size, duration, streams): (String, i64, i64, Value) =
-        sqlx::query_as("SELECT name, size, duration_ms, streams FROM files WHERE id = $1")
-            .bind(id)
-            .fetch_one(&app.db)
-            .await?;
+    let (name, size, duration, streams, rotation): (String, i64, i64, Value, i16) = sqlx::query_as(
+        "SELECT name, size, duration_ms, streams, rotation FROM files WHERE id = $1",
+    )
+    .bind(id)
+    .fetch_one(&app.db)
+    .await?;
     let streams: Vec<Stream> = serde_json::from_value(streams).unwrap_or_default();
     let (position, watched): (i64, bool) =
         sqlx::query_as("SELECT position_ms, watched FROM playback_progress WHERE file_id = $1")
@@ -147,7 +148,26 @@ pub async fn info(State(app): State<AppState>, Path(id): Path<i64>) -> JsonResul
         "mime": format!("{container}; codecs=\"{}\"", codecs.join(", ")),
         "video": video.first(), "audio": audio, "subtitles": subtitles,
         "position_ms": position, "watched": watched, "previous": neighbours[0], "next": neighbours[1],
+        "rotation": rotation,
     })))
+}
+
+#[derive(Deserialize)]
+pub struct Rotation {
+    rotation: i16,
+}
+
+/// How a photo or video is turned clockwise, in every client. The file isn't modified.
+pub async fn rotate(
+    State(app): State<AppState>,
+    Path(id): Path<i64>,
+    Json(b): Json<Rotation>,
+) -> JsonResult {
+    if ![0, 90, 180, 270].contains(&b.rotation) {
+        return Err(AppError::bad("The rotation must be 0, 90, 180 or 270"));
+    }
+    scanner::rotate(&app, id, b.rotation).await?;
+    Ok(ok())
 }
 
 #[derive(Deserialize)]

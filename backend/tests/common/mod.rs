@@ -64,7 +64,8 @@ pub const PASSWORD: &str = "correct horse";
 
 pub const TMDB_KEY: &str = "0123456789abcdef0123456789abcdef";
 
-/// Stands in for TMDB: knows one key and one movie, whose title is the requested language.
+/// Stands in for TMDB: knows one key, one movie, whose title is the requested language, and
+/// one show with a single season.
 async fn fake_tmdb() -> String {
     use axum::{extract::Query, response::IntoResponse, Json};
     use std::collections::HashMap;
@@ -82,6 +83,16 @@ async fn fake_tmdb() -> String {
             "/configuration" => Json(serde_json::json!({})).into_response(),
             "/search/movie" => Json(serde_json::json!({ "results": [movie] })).into_response(),
             "/movie/7" => Json(movie).into_response(),
+            "/search/tv" => {
+                Json(serde_json::json!({ "results": [{ "id": 9, "name": "Some Show" }] }))
+                    .into_response()
+            }
+            "/tv/9" => Json(serde_json::json!({ "id": 9, "name": "Some Show" })).into_response(),
+            "/tv/9/season/1" => Json(serde_json::json!({ "name": "Season 1", "episodes": [
+                { "episode_number": 1, "name": "One", "overview": "Plot 1" },
+                { "episode_number": 2, "name": "Two", "overview": "Plot 2" },
+            ]}))
+            .into_response(),
             _ => StatusCode::NOT_FOUND.into_response(),
         }
     };

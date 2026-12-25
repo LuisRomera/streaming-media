@@ -4,6 +4,7 @@ use axum::{body::Body, http::Request};
 use common::{enc, ffmpeg, jpeg, server, TMDB_KEY};
 use serde_json::{json, Value};
 use std::time::Duration;
+use streaming_media::scanner;
 
 #[tokio::test]
 async fn authentication() {
@@ -249,7 +250,8 @@ async fn file_manager_is_confined() {
 async fn chunked_upload_range_download_and_operations() {
     let Some(s) = server(false).await else { return };
     let m = s.media.to_str().unwrap().to_string();
-    let create = json!({"dir": m, "name": "new/sub/v.bin", "size": 10});
+    let create =
+        json!({"dir": m, "name": "new/sub/v.bin", "size": 10, "modified": "2019-03-04T05:06:07Z"});
     let id = s.ok("POST", "/api/fs/uploads", create.clone()).await["id"]
         .as_str()
         .unwrap()
@@ -277,6 +279,9 @@ async fn chunked_upload_range_download_and_operations() {
     assert_eq!(put(5, "56789").await.json()["done"], true);
     let file = s.media.join("new/sub/v.bin");
     assert_eq!(std::fs::read(&file).unwrap(), b"0123456789");
+    let modified: chrono::DateTime<chrono::Utc> =
+        std::fs::metadata(&file).unwrap().modified().unwrap().into();
+    assert_eq!(modified.to_rfc3339(), "2019-03-04T05:06:07+00:00");
     assert_eq!(
         s.call("POST", "/api/fs/uploads", create).await.status,
         409,
@@ -548,7 +553,7 @@ async fn photo_library() {
     .await;
     assert_eq!(
         s.get("/api/photos/ids?favorite=true").await,
-        json!([[a, false]])
+        json!([[a, false, 0]])
     );
     let album = s
         .ok(
@@ -598,7 +603,7 @@ async fn photo_library() {
     s.scan(lib).await;
     assert_eq!(
         s.get("/api/photos/ids?favorite=true").await,
-        json!([[a, false]])
+        json!([[a, false, 0]])
     );
     // Deleted on disk: gone after a scan. Folder unavailable: nothing is lost.
     std::fs::remove_file(dir.join("2021/c.jpg")).unwrap();
@@ -864,6 +869,28 @@ async fn video_streaming_hls_and_subtitles() {
             .await;
         assert_eq!(s.call("GET", url, Value::Null).await.status, 404);
     }
+
+    // Seeking quickly starts conversions faster than they can be stopped. Those of one player
+    // replace each other instead of using up the limit, which is 2 here.
+    let start = |player: &str, order: u64| {
+        let body = json!({"height": 144, "player": player, "order": order});
+        let (s, uri) = (&s, format!("/api/files/{file}/hls"));
+        async move { s.call("POST", &uri, body).await }
+    };
+    let seeks = futures::future::join_all((1..=5).map(|n| start("a", n))).await;
+    let count = |code: u16| seeks.iter().filter(|r| r.status == code).count();
+    assert_eq!(seeks[4].status, 200, "the last one wins");
+    assert_eq!(count(200) + count(409), 5);
+    let first = start("a", 6).await.json()["url"].clone();
+    let second = start("a", 7).await.json()["url"].clone();
+    assert_eq!(start("a", 6).await.status, 409, "late request");
+    for (url, status) in [(&first, 404), (&second, 200)] {
+        let r = s.call("GET", url.as_str().unwrap(), Value::Null).await;
+        assert_eq!(r.status, status);
+    }
+    assert_eq!(start("b", 1).await.status, 200);
+    assert_eq!(start("c", 1).await.status, 429);
+    assert_eq!(start(&"x".repeat(65), 1).await.status, 400);
 
     s.ok(
         "POST",
@@ -1136,5 +1163,214 @@ async fn tmdb_settings() {
     let r = s.ok("DELETE", uri, Value::Null).await;
     assert_eq!(r["tmdb"]["configured"], false);
     assert_eq!(title().await, "Movie es-ES");
+    s.db.drop().await;
+}
+
+#[tokio::test]
+async fn new_episodes_get_metadata() {
+    let Some(s) = server(false).await else { return };
+    let dir = s.media.join("tv/Some Show");
+    std::fs::create_dir_all(&dir).unwrap();
+    // Not real videos, but they are listed all the same.
+    let add = |name: &str| std::fs::write(dir.join(name), "x").unwrap();
+    s.ok("PUT", "/api/settings/tmdb", json!({ "key": TMDB_KEY }))
+        .await;
+    add("Some Show S01E01.mkv");
+    let lib = s.library("shows", "tv").await;
+    let id = s.get("/api/titles?category=shows").await["items"][0]["id"].clone();
+    let plots = || async {
+        let show = s.get(&format!("/api/titles/{id}")).await;
+        let list = show["episodes"].as_array().unwrap().clone();
+        list.into_iter()
+            .map(|mut e| e["overview"].take())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(plots().await, [json!("Plot 1")]);
+
+    // Another episode of a season that is already known.
+    add("Some Show S01E02.mkv");
+    s.scan(lib).await;
+    assert_eq!(plots().await, [json!("Plot 1"), json!("Plot 2")]);
+    // A season TMDB doesn't have.
+    add("Some Show S02E01.mkv");
+    s.scan(lib).await;
+    assert_eq!(
+        plots().await,
+        [json!("Plot 1"), json!("Plot 2"), Value::Null]
+    );
+    let pending: i64 = sqlx::query_scalar("SELECT count(*) FROM episodes WHERE NOT looked_up")
+        .fetch_one(&s.db.pool)
+        .await
+        .unwrap();
+    assert_eq!(pending, 0, "unknown seasons aren't requested in every scan");
+    s.db.drop().await;
+}
+
+#[tokio::test]
+async fn full_scans_retry_failed_files() {
+    let Some(s) = server(false).await else { return };
+    let path = s.media.join("photos/a.jpg");
+    jpeg(&path, 50, 50, None, 1);
+    let lib = s.library("photos", "photos").await;
+    let status = || async {
+        sqlx::query_scalar::<_, String>("SELECT scan_status FROM files")
+            .fetch_one(&s.db.pool)
+            .await
+            .unwrap()
+    };
+    assert_eq!(status().await, "ok");
+    // As left by a passing failure: the file itself doesn't change afterwards.
+    sqlx::query("UPDATE files SET scan_status = 'error', scan_error = 'timed out'")
+        .execute(&s.db.pool)
+        .await
+        .unwrap();
+    scanner::refresh_paths(&s.app, vec![path]).await.unwrap();
+    assert_eq!(status().await, "error");
+    s.scan(lib).await;
+    assert_eq!(status().await, "ok");
+    s.db.drop().await;
+}
+
+/// A full scan deletes the files whose generation is older than its own, so an update that
+/// began before it must not take them back.
+#[tokio::test]
+async fn updates_keep_the_generation_of_a_newer_scan() {
+    let Some(s) = server(false).await else { return };
+    let path = s.media.join("photos/a.jpg");
+    jpeg(&path, 50, 50, None, 1);
+    s.library("photos", "photos").await;
+    let newer = i64::MAX;
+    sqlx::query("UPDATE files SET scan_gen = $1")
+        .bind(newer)
+        .execute(&s.db.pool)
+        .await
+        .unwrap();
+    // First unchanged, then with new content.
+    for size in [None, Some(80)] {
+        if let Some(size) = size {
+            jpeg(&path, size, size, None, 1);
+        }
+        scanner::refresh_paths(&s.app, vec![path.clone()])
+            .await
+            .unwrap();
+        let generation: i64 = sqlx::query_scalar("SELECT scan_gen FROM files")
+            .fetch_one(&s.db.pool)
+            .await
+            .unwrap();
+        assert_eq!(generation, newer, "{size:?}");
+    }
+    s.db.drop().await;
+}
+
+#[tokio::test]
+async fn rotation_is_saved() {
+    let Some(s) = server(false).await else { return };
+    let dir = s.media.join("photos");
+    std::fs::create_dir_all(&dir).unwrap();
+    let photo = dir.join("a.png");
+    let paint = |w: u32, h: u32| {
+        image::RgbImage::from_fn(w, h, |x, _| {
+            image::Rgb(if x < w / 2 { [250, 0, 0] } else { [0, 0, 250] })
+        })
+        .save(&photo)
+        .unwrap()
+    };
+    paint(640, 320);
+    let clip = dir.join("b.mp4");
+    let has_clip = ffmpeg(&[
+        "-f",
+        "lavfi",
+        "-i",
+        "testsrc=duration=1:size=320x240:rate=10",
+        "-pix_fmt",
+        "yuv420p",
+        clip.to_str().unwrap(),
+    ]);
+    let lib = s.library("photos", "photos").await;
+    let original = std::fs::read(&photo).unwrap();
+
+    let item = |name: &'static str| {
+        let s = &s;
+        async move {
+            let id: i64 = sqlx::query_scalar("SELECT id FROM files WHERE name = $1")
+                .bind(name)
+                .fetch_one(&s.db.pool)
+                .await
+                .unwrap();
+            let items = s
+                .get("/api/photos/items?from=1900-01-01&to=2900-01-01")
+                .await;
+            let item = items.as_array().unwrap().iter().find(|i| i["id"] == id);
+            (id, item.unwrap().clone())
+        }
+    };
+    let thumb = |id: i64, size: &'static str| {
+        let s = &s;
+        async move {
+            let uri = format!("/api/files/{id}/thumb/{size}");
+            let r = s.call("GET", &uri, Value::Null).await;
+            assert_eq!(r.status, 200, "{uri}");
+            image::load_from_memory(&r.body).unwrap().into_rgb8()
+        }
+    };
+    let (id, before) = item("a.png").await;
+    assert_eq!((&before["w"], &before["r"]), (&json!(640), &json!(0)));
+    let uri = format!("/api/files/{id}/rotation");
+    thumb(id, "lg").await;
+
+    s.ok("PUT", &uri, json!({"rotation": 90})).await;
+    let (_, turned) = item("a.png").await;
+    assert_eq!(turned["r"], 90);
+    assert_eq!((&turned["w"], &turned["h"]), (&json!(320), &json!(640)));
+    assert_ne!(turned["p"], before["p"]);
+    for size in ["sm", "md", "lg"] {
+        let t = thumb(id, size).await;
+        assert!(t.height() > t.width(), "{size}");
+        // Clockwise: what was on the left is now at the top.
+        let (top, bottom) = (t.get_pixel(20, 5), t.get_pixel(20, t.height() - 5));
+        assert!(top[0] > 200 && bottom[2] > 200, "{size} {top:?} {bottom:?}");
+    }
+    assert_eq!(std::fs::read(&photo).unwrap(), original);
+    let detail = s.get(&format!("/api/photos/{id}")).await;
+    assert_eq!(
+        (&detail["rotation"], &detail["width"]),
+        (&json!(90), &json!(320))
+    );
+    let ids = s.get("/api/photos/ids").await;
+    assert!(ids.as_array().unwrap().contains(&json!([id, false, 90])));
+
+    // It is kept when the file changes and is indexed again.
+    paint(800, 200);
+    s.scan(lib).await;
+    let (_, again) = item("a.png").await;
+    assert_eq!(
+        (&again["w"], &again["h"], &again["r"]),
+        (&json!(200), &json!(800), &json!(90))
+    );
+    s.ok("PUT", &uri, json!({"rotation": 270})).await;
+    assert_eq!(item("a.png").await.1["w"], 200);
+    assert!(thumb(id, "sm").await.get_pixel(20, 5)[2] > 200);
+    s.ok("PUT", &uri, json!({"rotation": 0})).await;
+    assert_eq!(item("a.png").await.1["w"], 800);
+
+    for bad in [json!({"rotation": 45}), json!({"rotation": 360})] {
+        assert_eq!(s.call("PUT", &uri, bad).await.status, 400);
+    }
+    let missing = s
+        .call("PUT", "/api/files/999999/rotation", json!({"rotation": 90}))
+        .await;
+    assert_eq!(missing.status, 404);
+
+    if has_clip {
+        let (id, _) = item("b.mp4").await;
+        let uri = format!("/api/files/{id}/rotation");
+        s.ok("PUT", &uri, json!({"rotation": 270})).await;
+        let (_, clip) = item("b.mp4").await;
+        assert_eq!((&clip["w"], &clip["h"]), (&json!(240), &json!(320)));
+        let t = thumb(id, "md").await;
+        assert!(t.height() > t.width());
+        let info = s.get(&format!("/api/files/{id}/playback")).await;
+        assert_eq!(info["rotation"], 270);
+    }
     s.db.drop().await;
 }

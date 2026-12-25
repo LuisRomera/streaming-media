@@ -1,0 +1,6 @@
+// Copy this file to Local.xcconfig, which git ignores.
+// Your team: Xcode › Settings › Accounts › Team ID.
+DEVELOPMENT_TEAM = ABCDE12345
+// Must be unique to you. The watch app uses it too.
+BUNDLE_PREFIX = com.yourname.streamingmedia
+CODE_SIGN_IDENTITY[sdk=macosx*] = Apple Development

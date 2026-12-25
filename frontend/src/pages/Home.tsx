@@ -154,7 +154,7 @@ function PhotoWall({ photos }: { photos: Photo[] }) {
             className={cx("group relative aspect-square overflow-hidden rounded-md", i >= 8 && "max-md:hidden", i >= 16 && "max-xl:hidden")}
           >
             <Picture
-              src={thumb(p.id, "sm")}
+              src={thumb(p.id, "sm", p.r)}
               icon={Play}
               className="size-full transition-transform duration-500 ease-out group-hover:scale-[1.03]"
             />

@@ -147,9 +147,9 @@ function ZoomImage({
         style={{ transform: `translate(${view.x + drag.x}px, ${view.y + drag.y}px) scale(${view.scale})` }}
       >
         {/* The grid thumbnail paints immediately; the large version replaces it when decoded. */}
-        <img src={thumb(photo.id, "md")} alt="" draggable={false} className="absolute size-full object-contain" />
+        <img src={thumb(photo.id, "md", photo.r)} alt="" draggable={false} className="absolute size-full object-contain" />
         <img
-          src={thumb(photo.id, "lg")}
+          src={thumb(photo.id, "lg", photo.r)}
           alt=""
           draggable={false}
           onLoad={() => setSharp(true)}
@@ -190,7 +190,7 @@ export function Lightbox({
     const t = setTimeout(() => {
       for (const i of [index + 1, index - 1, index + 2]) {
         const p = get(i);
-        if (p) new Image().src = thumb(p.id, p.v ? "md" : "lg");
+        if (p) new Image().src = thumb(p.id, p.v ? "md" : "lg", p.r);
       }
     }, 60);
     return () => clearTimeout(t);
@@ -249,10 +249,10 @@ export function Lightbox({
         }}
       >
         {photo?.v ? (
-          <VideoClip key={photo.id} id={photo.id} controls className="absolute inset-0 size-full object-contain" />
+          <VideoClip key={photo.id} id={photo.id} rotation={photo.r} controls className="absolute inset-0 size-full object-contain" />
         ) : (
           photo && (
-            <ZoomImage key={photo.id} photo={photo} view={view} setView={setView} onSwipe={go} onClose={onClose} />
+            <ZoomImage key={`${photo.id}-${photo.r}`} photo={photo} view={view} setView={setView} onSwipe={go} onClose={onClose} />
           )
         )}
         <div

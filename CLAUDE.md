@@ -1,0 +1,63 @@
+# Notes for working on this repository
+
+- `AGENT.md`: original specification. `README.md`: installation and use. `apple/README.md`: apps for iPhone, iPad, Mac, Apple TV and Apple Watch.
+- `backend/` is Rust (axum, sqlx), `frontend/` is React and `apple/` is SwiftUI. The three share the HTTP API under `/api`.
+
+## PostgreSQL
+
+**Nothing has to be changed by hand.** The server applies the pending files of `backend/migrations/` when it starts and records them in the table `_sqlx_migrations`. Updating is only:
+
+```bash
+docker compose --profile with-db up -d --build   # without the profile if PostgreSQL is your own
+```
+
+Make a copy first. With the bundled database:
+
+```bash
+docker compose exec -T postgres sh -c 'pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB"' > backup.sql
+```
+
+### Migrations
+
+| File | Change | Why |
+| --- | --- | --- |
+| `0001_init.sql` | All the initial tables. Extensions `pg_trgm` and `unaccent` | |
+| `0002_undated_photos.sql` | Photos without a reliable date | |
+| `0003_settings.sql` | Settings saved from the web | |
+| `0004_episode_lookup.sql` | `episodes.looked_up boolean NOT NULL DEFAULT false`; set to `true` where there already is a plot, date or image | Look up in TMDB the episodes added later to a known season |
+| `0005_rotation.sql` | `files.rotation smallint NOT NULL DEFAULT 0`, only 0, 90, 180 or 270 | Turn chosen by the user for photos and videos |
+| `0006_upload_date.sql` | `uploads.modified timestamptz`, may be null | Keep the date of the original file, for photo backup |
+
+0004 to 0006 arrive together with the Apple apps. They only add columns: no existing data is deleted. After updating, the next full scan looks up the pending episodes if there is a TMDB key.
+
+The database user must own the tables (or be allowed to alter them), which is so when the same user created them.
+
+### Check that they were applied
+
+```sql
+SELECT version, description, success FROM _sqlx_migrations ORDER BY version;  -- up to 6, all true
+```
+
+With the bundled database, open the console with `docker compose exec postgres psql -U media media`.
+
+### Go back to the previous version
+
+An older server refuses to start if the database has migrations it doesn't know. Restore the copy, or stop the server and undo 0004 to 0006. **This loses the saved rotations:**
+
+```sql
+BEGIN;
+ALTER TABLE uploads DROP COLUMN modified;
+ALTER TABLE files DROP COLUMN rotation;
+ALTER TABLE episodes DROP COLUMN looked_up;
+DELETE FROM _sqlx_migrations WHERE version IN (4, 5, 6);
+COMMIT;
+```
+
+Photos that were turned keep their turned thumbnails until they are made again.
+
+### Rules for new migrations
+
+- Add a file with the next number. Never edit one that was already applied: sqlx compares checksums and the server wouldn't start.
+- They are embedded in the binary, so build again after adding one.
+- Keep them compatible with existing data (new columns with a default or nullable), and add them to the table above.
+- Tests need a PostgreSQL user that can create databases: `TEST_DATABASE_URL=postgres://... cargo test`. Without that variable the database tests are skipped without failing.

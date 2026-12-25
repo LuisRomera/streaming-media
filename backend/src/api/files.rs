@@ -37,18 +37,26 @@ use uuid::Uuid;
 /// Cancellation flags of running copy/move/delete operations.
 static OPS: LazyLock<Mutex<HashMap<Uuid, Arc<AtomicBool>>>> = LazyLock::new(Default::default);
 
+/// Block counts are 32 bits wide on macOS and 64 on Linux.
+#[allow(clippy::unnecessary_cast)]
+fn space(p: &FsPath) -> Option<(u64, u64)> {
+    let s = nix::sys::statvfs::statvfs(p).ok()?;
+    let unit = s.fragment_size() as u64;
+    Some((s.blocks_available() as u64 * unit, s.blocks() as u64 * unit))
+}
+
 pub async fn roots(State(app): State<AppState>) -> JsonResult {
     let roots: Vec<Value> = app
         .roots
         .list()
         .iter()
         .map(|p| {
-            let space = nix::sys::statvfs::statvfs(p).ok();
+            let space = space(p);
             json!({
                 "path": p,
                 "name": p.file_name().map_or_else(|| p.to_string_lossy(), |n| n.to_string_lossy()),
-                "free": space.map(|s| s.blocks_available() * s.fragment_size()),
-                "total": space.map(|s| s.blocks() * s.fragment_size()),
+                "free": space.map(|s| s.0),
+                "total": space.map(|s| s.1),
                 "writable": nix::unistd::access(p, nix::unistd::AccessFlags::W_OK).is_ok(),
             })
         })
@@ -460,6 +468,8 @@ pub struct UploadCreate {
     size: i64,
     #[serde(default)]
     overwrite: bool,
+    /// Date of the original file, kept in the copy.
+    modified: Option<chrono::DateTime<chrono::Utc>>,
 }
 
 pub async fn upload_create(State(app): State<AppState>, Json(b): Json<UploadCreate>) -> JsonResult {
@@ -491,13 +501,14 @@ pub async fn upload_create(State(app): State<AppState>, Json(b): Json<UploadCrea
     })
     .await??;
     sqlx::query(
-        "INSERT INTO uploads (id, temp_path, final_path, size, overwrite) VALUES ($1,$2,$3,$4,$5)",
+        "INSERT INTO uploads (id, temp_path, final_path, size, overwrite, modified) VALUES ($1,$2,$3,$4,$5,$6)",
     )
     .bind(id)
     .bind(&temp)
     .bind(&dest)
     .bind(b.size)
     .bind(b.overwrite)
+    .bind(b.modified)
     .execute(&app.db)
     .await?;
     if b.size == 0 {
@@ -572,6 +583,11 @@ pub async fn upload_chunk(
 
 async fn finish_upload(app: &AppState, id: Uuid) -> ApiResult<()> {
     let (temp, dest, _, overwrite) = upload(app, id).await?;
+    let modified: Option<chrono::DateTime<chrono::Utc>> =
+        sqlx::query_scalar("SELECT modified FROM uploads WHERE id = $1")
+            .bind(id)
+            .fetch_one(&app.db)
+            .await?;
     let dest = tokio::task::spawn_blocking({
         let app = app.clone();
         move || -> ApiResult<PathBuf> {
@@ -585,6 +601,13 @@ async fn finish_upload(app: &AppState, id: Uuid) -> ApiResult<()> {
                 .child(&dir.to_string_lossy(), &name.to_string_lossy())?;
             if !overwrite {
                 fm::ensure_free(&dest)?;
+            }
+            if let Some(date) = modified {
+                // Some network disks don't allow it; the copy is still good.
+                let _ = std::fs::File::options()
+                    .write(true)
+                    .open(&temp)
+                    .and_then(|f| f.set_modified(date.into()));
             }
             std::fs::rename(&temp, &dest)?;
             Ok(dest)

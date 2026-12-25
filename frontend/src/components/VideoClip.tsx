@@ -1,10 +1,16 @@
 import { useEffect, useRef, type VideoHTMLAttributes } from "react";
 import { api, thumb } from "../lib/api";
+import { turned } from "../lib/rotation";
 import { canPlayDirectly, startHls, type HlsSession } from "../lib/stream";
 import type { Playback } from "../lib/types";
 
 /** Short video inside the photo viewer: plays the original, or a conversion if needed. */
-export function VideoClip({ id, ...rest }: { id: number } & Omit<VideoHTMLAttributes<HTMLVideoElement>, "id">) {
+export function VideoClip({
+  id,
+  rotation,
+  className,
+  ...rest
+}: { id: number; rotation: number } & Omit<VideoHTMLAttributes<HTMLVideoElement>, "id" | "poster" | "style">) {
   const ref = useRef<HTMLVideoElement>(null);
   const failed = useRef(rest.onError);
   failed.current = rest.onError;
@@ -55,5 +61,13 @@ export function VideoClip({ id, ...rest }: { id: number } & Omit<VideoHTMLAttrib
       video.load();
     };
   }, [id]);
-  return <video ref={ref} playsInline poster={thumb(id, "lg")} {...rest} onError={undefined} />;
+  return (
+    // The thumbnail is already turned, so it can't be the poster of the video.
+    <div
+      className={className}
+      style={{ containerType: "size", background: `url(${thumb(id, "lg", rotation)}) center / contain no-repeat` }}
+    >
+      <video ref={ref} playsInline className="size-full object-contain" style={turned(rotation)} {...rest} onError={undefined} />
+    </div>
+  );
 }

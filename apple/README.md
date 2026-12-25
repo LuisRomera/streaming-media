@@ -1,0 +1,115 @@
+# Streaming Media for Apple platforms
+
+Native SwiftUI apps for iPhone, iPad, Mac, Apple TV and Apple Watch. They use the Rust server in `../backend` through its existing HTTP API.
+
+| Target | Minimum | What it does |
+| --- | --- | --- |
+| `MediaApp-iOS` | iOS / iPadOS 17 | Everything, including downloads, photo backup and Apple Watch sync |
+| `MediaApp-macOS` | macOS 14 | Everything except photo backup and Apple Watch sync |
+| `MediaApp-tvOS` | tvOS 17 | Video, music, photos and slideshows. Streaming only |
+| `MediaApp-watchOS` | watchOS 10 | Music and photos stored on the watch, and a remote for the iPhone. Embedded in the iOS app |
+
+## Build
+
+Needs Xcode 26.1 or later (built and tested with 27.3) and [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`).
+
+```bash
+cd apple && xcodegen generate && open MediaApp.xcodeproj
+```
+
+The project is generated from `project.yml`. Don't edit the `.xcodeproj`: it isn't in git. Run `xcodegen generate` again after adding files.
+
+Tests of the shared code run on the Mac without a simulator or a server:
+
+```bash
+cd apple/Packages && swift test
+```
+
+If `xcodebuild` or `swift test` complain about the Command Line Tools, prefix the command with `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer`.
+
+### Signing
+
+The simulators and your own Mac need no account. For real devices:
+
+1. `cp Config/Local.xcconfig.example Config/Local.xcconfig` (git ignores it).
+2. Set `DEVELOPMENT_TEAM` and a `BUNDLE_PREFIX` of your own. The watch app uses the same prefix, so both stay matched.
+3. Run `xcodegen generate`, choose your device and run. On the iPhone enable Settings › Privacy & Security › Developer Mode.
+
+With a free account, apps expire after 7 days. An unsigned Mac build changes identity each time it is built, so macOS may ask again for access to its Keychain item.
+
+## Connect to the server
+
+Enter the address on first launch and press **Test Connection**. Nothing is saved until the server answers.
+
+- **At home:** `192.168.1.50`, `nas.local:8096`... Without a scheme, local addresses use `http`, and port 8096 is tried first. iOS asks for permission to use the local network: without it the server looks unreachable (Settings › Privacy & Security › Local Network).
+- **From outside:** use `https` with a valid certificate, for example behind the reverse proxy described in the main README. The system blocks plain `http` to public addresses. Private ranges and Tailscale addresses (100.64.0.0/10) are allowed.
+- **Fallback:** a second address for the same server. The app tries both and prefers the first.
+
+You can save several servers and switch between them in Settings. The password isn't stored; the session is, only in the Keychain, and is sent only to the server's own address.
+
+The setup screen also lists servers announced with Bonjour. The backend doesn't announce itself; on Linux, an Avahi service of type `_media-server._tcp` on port 8096 is enough.
+
+## Code
+
+`Packages/` is one Swift package with a library per concern:
+
+| Module | Contents |
+| --- | --- |
+| `CoreModels` | Types of the API, photo timeline layout, messages with the watch |
+| `ServerConfig` | Address normalization, profiles, Keychain, choice of address, discovery |
+| `APIClient` | Requests, retries, fallback, live events, chunked uploads |
+| `ImagePipeline` | Downsampling, memory and disk caches, shared requests, color palettes |
+| `OfflineStore` | SwiftData store, downloads, progress sync queue, photo backup |
+| `MediaEngine` | Music queue and player, video sessions, lyrics, subtitles, slideshow, conversion for the watch |
+| `DesignSystem` | Theme and shared controls |
+
+`App/Shared` has the state (`AppModel`) and the screens of iOS, macOS and tvOS. Each platform folder has its entry point and navigation.
+
+## Offline
+
+**iPhone, iPad and Mac.** Files go to Application Support, out of backups.
+
+- Songs, photos and videos the device can play are downloaded as they are by a background `URLSession`, which continues with the app closed. They can be paused, resumed and retried.
+- Other videos (some MKV files, for example) must be converted by the server while they download. The server only offers temporary live playlists for that, which `AVAssetDownloadURLSession` can't store, so the app saves the segments itself and plays them through a server that only listens on the device. **These downloads need the app open.** iOS gives it a short time in the background; after that they continue when you return.
+- Pages you have opened stay readable offline. Offline Mode makes no requests at all, and the app also changes to saved content by itself when the server doesn't answer.
+- Positions and watched marks made offline are queued, one per file. When the server returns, a change is sent if nothing changed there. If something did, the newest wins when the server gives its time; otherwise the furthest position is kept.
+
+**Apple Watch.** The iPhone prepares each file and sends it with WatchConnectivity. Lossless songs and those above 192 kbps are converted to AAC at 128–160 kbps. The iPhone keeps the list of what the watch should have, the watch reports what it really has, and anything missing is sent again. Optionally the watch downloads by itself over Wi-Fi.
+
+**Apple TV.** tvOS may delete the files of an app at any time, so there are no downloads: only a cache of images (300 MB) and pages, which the app explains in its settings.
+
+## Rotating photos and videos
+
+The rotate button of the photo viewer and of the video player turns a quarter to the right each time. The server saves it for every device; the file itself never changes. It needs a server with this feature: an older one shows a message and the picture goes back. It can't be changed offline.
+
+## Photo backup
+
+Settings › Photo Backup copies the photos and videos of the iPhone or iPad to a photo library of the server, in `<folder>/<device>/<year>/<month>/`. It is off until you turn it on.
+
+- One way: nothing is deleted or replaced on either side. A name in use gets a number.
+- Photos edited on the device are copied as edited. Photos that are only in iCloud are downloaded for the copy.
+- Each device remembers what it sent, so photos deleted from the server aren't sent again unless you ask for it with *Check All Photos Again*. After reinstalling, it recognises by name and date what is already there.
+- It runs while the app is open and for a short time after leaving it. iOS also lets it run now and then in the background, usually while charging, but decides when. Keep the app open for the first copy.
+- The server must be able to write in the photo folder. With Docker that is `PHOTOS_MODE=rw`.
+
+## Known limits
+
+- The rotation of a video isn't shown in Picture in Picture or on an external AirPlay screen.
+- Photo backup copies the still image of Live Photos, only the chosen photo of a burst, and no hidden or shared-album items. Edits made after a photo was copied aren't sent.
+
+- Lyrics come from the tags of each song (LRC or plain text). The API has no lyrics.
+- Recently Played and Heavy Rotation are kept on each device: the server has no play history.
+- Text subtitles are drawn by the app, so they don't appear in Picture in Picture or on an external AirPlay screen.
+- The volume slider and the Digital Crown remote change the volume of the player, not the system's. iOS doesn't let apps set the latter.
+- The watch remote controls the iPhone app only. WatchConnectivity can't reach a Mac or an iPad.
+- Whole folders can't be uploaded, only files.
+
+## Profiling
+
+Profile a Release build on a real device (Product › Profile): the simulator uses the Mac's processor.
+
+- **Time Profiler:** scroll the photo timeline and a long album grid. Decoding must appear in background threads, never under the main thread. If it does, look for an image that skips `ImagePipeline`.
+- **SwiftUI:** play a song and look at view updates. Each second only `ClockScrubber` and the lyrics should update. A screen that updates with them is reading `PlaybackClock` directly.
+- **Core Animation / Hitches:** check scrolling and the opening of the player. `AmbientBackdrop` draws gradients at 15 frames per second and stops off screen, in the background, with Reduce Motion and in Low Power Mode.
+- **Allocations / Leaks:** scroll thousands of photos and mark generations. Decoded images must stay around the memory limit of the pipeline. Open and close videos and check that `VideoSession` is freed.
+- **Network:** scrolling fast must cancel requests of cells that left the screen.

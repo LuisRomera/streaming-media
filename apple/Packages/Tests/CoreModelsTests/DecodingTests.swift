@@ -1,0 +1,118 @@
+import CoreModels
+import Foundation
+import Testing
+
+/// Answers recorded from the real server (see `Fixtures`).
+struct DecodingTests {
+    func decode<T: Decodable>(_ type: T.Type, _ name: String) throws -> T {
+        let url = try #require(Bundle.module.url(forResource: name, withExtension: "json", subdirectory: "Fixtures"))
+        return try ServerJSON.decode(type, from: Data(contentsOf: url))
+    }
+
+    @Test func home() throws {
+        let home = try decode(Home.self, "home")
+        #expect(home.continue.count == 2)
+        #expect(home.continue.contains { $0.season == 1 && $0.positionMs == 30_000 })
+        #expect(home.continue.allSatisfy { ServerDate.instant($0.updatedAt ?? "") != nil })
+        #expect(!home.featured.isEmpty && home.albums.count == 5 && home.photos.count == 24)
+        #expect(home.photos.allSatisfy { Data(base64Encoded: $0.placeholder ?? "") != nil })
+    }
+
+    @Test func video() throws {
+        let page = try decode(Page<TitleCard>.self, "titles")
+        #expect(page.items.count == 2 && page.next != nil && page.total == 3)
+
+        let show = try decode(TitleDetail.self, "title_show")
+        #expect(show.kind == .show && show.seasonNumbers == [1, 2])
+        #expect(show.cast.first?.name == "Mara Voss")
+        // Episode 2 is unfinished, so it goes before the first unwatched one.
+        let next = try #require(show.nextFile)
+        #expect(show.episode(for: next)?.number == 2)
+
+        let movie = try decode(Playback.self, "playback")
+        #expect(movie.audio.map(\.language) == ["eng", "spa"])
+        #expect(movie.subtitles.first?.track == "3" && movie.mime.hasPrefix("video/x-matroska"))
+        #expect(movie.displaySubtitle == "2019")
+        let episode = try decode(Playback.self, "playback_episode")
+        #expect(episode.previous != nil && episode.next != nil && episode.title?.season == 1)
+        _ = try decode(TitleDetail.self, "title_movie")
+    }
+
+    @Test func music() throws {
+        let album = try decode(AlbumDetail.self, "album")
+        #expect(album.tracks.map(\.trackNo) == [1, 2, 3, 4, 5] && album.tracks.allSatisfy { $0.ext == "flac" })
+        #expect(!album.hasSeveralDiscs && album.durationMs > 0)
+        #expect(try decode(ArtistDetail.self, "artist").albums.count == 2)
+        #expect(try decode(Page<Artist>.self, "artists").items.count == 4)
+        #expect(try decode(Page<Album>.self, "albums").next != nil)
+        #expect(try decode(Page<Track>.self, "tracks").items.count == 3)
+        #expect(try decode([Genre].self, "genres").contains { $0.name == "Folk" && $0.tracks == 8 })
+        #expect(try decode(MusicFolderListing.self, "music_folders").folders.count == 1)
+        #expect(try decode(MusicFolderListing.self, "music_folder").tracks.count == 5)
+        #expect(try decode([Playlist].self, "playlists").first?.tracks == 8)
+        let list = try decode(PlaylistDetail.self, "playlist")
+        #expect(Set(list.tracks.map(\.id)).count == 8 && list.tracks.first?.track.title.isEmpty == false)
+        // Kept as JSON for offline use, so it must survive a round trip.
+        #expect(try ServerJSON.decode(PlaylistDetail.self, from: ServerJSON.encode(list)) == list)
+    }
+
+    @Test func photos() throws {
+        let buckets = try decode([PhotoBucket].self, "buckets")
+        let ids = try decode([PhotoReference].self, "photo_ids")
+        #expect(buckets.reduce(0) { $0 + $1.count } == 171 && ids.count == 171)
+        #expect(ids.first?.isVideo == true)
+        let items = try decode([Photo].self, "photo_items")
+        #expect(items.count == 5 && items.allSatisfy { $0.taken != nil && $0.aspect > 0 })
+        #expect(try ServerJSON.decode([Photo].self, from: ServerJSON.encode(items)) == items)
+        #expect(try decode(PhotoDetail.self, "photo_detail").isVideo)
+        #expect(try decode([PhotoAlbum].self, "photo_albums").first?.name == "Summer 2026")
+        #expect(try decode([MediaFolder].self, "photo_folders").first?.count == 171)
+    }
+
+    @Test func serverAndFiles() throws {
+        #expect(try decode(SystemInfo.self, "system").authEnabled)
+        #expect(try decode([Library].self, "libraries").count == 5)
+        #expect(try decode(AuthStatus.self, "me").authenticated)
+        #expect(try decode([FileRoot].self, "fs_roots").first?.writable == true)
+        let listing = try decode(FileListing.self, "fs_list")
+        #expect(listing.entries.count == 4 && listing.entries.allSatisfy(\.isDir) && listing.parent == "/srv/media")
+        #expect(!(try decode(SearchResults.self, "search").isEmpty))
+    }
+
+    @Test func events() throws {
+        func event(_ json: String) throws -> ServerEvent { try ServerJSON.decode(ServerEvent.self, from: Data(json.utf8)) }
+        guard case .job(let job) = try event(#"{"type":"job","library_id":4,"phase":"index","status":"running","done":5,"total":20,"errors":0,"current":"a.flac","message":null}"#) else {
+            Issue.record("not a job")
+            return
+        }
+        #expect(job.fraction == 0.25 && job.isRunning)
+        #expect(try event(#"{"type":"library_changed","library_id":4}"#) == .libraryChanged(libraryID: 4))
+        #expect(try event(#"{"type":"enrich","remaining":3,"current":"x"}"#) == .enrich(remaining: 3, current: "x"))
+        guard case .fileOperation(let op) = try event(#"{"type":"file_op","id":"a","op":"copy","status":"done","name":"n","done_bytes":9,"message":null}"#) else {
+            Issue.record("not a file operation")
+            return
+        }
+        #expect(op.doneBytes == 9)
+        #expect(try event(#"{"type":"something_new"}"#) == .unknown("something_new"))
+    }
+
+    @Test func rotation() throws {
+        // Servers from before this feature send nothing.
+        #expect(try ServerJSON.decode([PhotoReference].self, from: Data("[[1,false],[2,true,270]]".utf8)) == [.init(id: 1, isVideo: false), .init(id: 2, isVideo: true, rotation: 270)])
+        let saved = [PhotoReference(id: 1, isVideo: false), .init(id: 2, isVideo: true, rotation: 90)]
+        #expect(try ServerJSON.decode([PhotoReference].self, from: ServerJSON.encode(saved)) == saved)
+        let photo = Photo(id: 1, taken: nil, width: 400, height: 300, isVideo: false, rotation: 90)
+        #expect([photo.turned(to: 180), photo.turned(to: 270)].map { [$0.width, $0.height, $0.rotation] } == [[300, 400, 180], [400, 300, 270]])
+    }
+
+    @Test func dates() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try #require(TimeZone(identifier: "UTC"))
+        let date = try #require(ServerDate.capture("2024-05-01T12:34:56.789", calendar: calendar))
+        #expect(date.timeIntervalSince1970 == 1_714_566_896)
+        #expect(ServerDate.capture("2024-05-01", calendar: calendar) != nil && ServerDate.capture("nonsense") == nil)
+        let instant = try #require(ServerDate.instant("2024-05-01T12:34:56.250000+00:00"))
+        #expect(abs(instant.timeIntervalSince1970 - 1_714_566_896.25) < 0.001)
+        #expect(ServerDate.instant("2024-05-01T12:34:56+02:00")?.timeIntervalSince1970 == 1_714_559_696)
+    }
+}

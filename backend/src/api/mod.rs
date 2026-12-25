@@ -130,6 +130,7 @@ pub fn router(app: AppState) -> Router {
         .route("/files/{id}/thumb/{size}", get(playback::thumb))
         .route("/files/{id}/subtitles/{track}", get(playback::subtitles))
         .route("/files/{id}/progress", put(playback::progress))
+        .route("/files/{id}/rotation", put(playback::rotate))
         .route("/files/{id}/hls", post(playback::hls_start))
         .route(
             "/hls/{id}",

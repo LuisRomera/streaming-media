@@ -71,7 +71,7 @@ responses. Don't forward the port directly on your router.
 - *Photos > Ignored dates* marks dates that mean nothing (such as the day of a bulk copy);
   their photos go to the end of the timeline as "No date", or are left out of it.
 - Photo dates can be corrected from the selection bar or a photo's details. Corrections are
-  stored in the database; writing them into the files too requires `PHOTOS_MODE=rw`.
+  stored in the database; writing them into the files too requires `PHOTOS_MODE=rw`. So does copying photos from the iPhone app (see `apple/README.md`).
 - Camera RAW files are shown through their embedded preview.
 - Many folders can exceed the kernel's watch limit; Libraries then shows a warning. Raise it
   with `sudo sysctl fs.inotify.max_user_watches=524288`.

@@ -49,6 +49,12 @@ pub struct Options {
     /// Never copy the video (used after a decoding error).
     #[serde(default)]
     pub force_transcode: bool,
+    /// Identifies the player: a new session replaces the one it had, so that seeking quickly
+    /// doesn't use up the limit of conversions.
+    pub player: Option<String>,
+    /// Increases with each request of a player, as they may be handled out of order.
+    #[serde(default)]
+    pub order: u64,
 }
 
 #[derive(Debug, Serialize)]
@@ -62,6 +68,8 @@ pub struct Started {
 
 struct Session {
     dir: PathBuf,
+    player: Option<String>,
+    order: u64,
     ext: &'static str,
     last_access: Mutex<Instant>,
     requested: AtomicU64,
@@ -84,13 +92,27 @@ impl Hls {
         Ok(s)
     }
 
-    fn register(&self, id: Uuid, session: &Arc<Session>, max: usize) -> bool {
+    /// Adds a session, replacing the previous one of the same player.
+    fn register(&self, id: Uuid, session: &Arc<Session>, max: usize) -> ApiResult<()> {
         let mut map = self.map();
-        let free = map.len() < max;
-        if free {
-            map.insert(id, session.clone());
+        let same = |s: &Session| s.player.is_some() && s.player == session.player;
+        if map.values().any(|s| same(s) && s.order > session.order) {
+            return Err(stopped());
         }
-        free
+        map.retain(|_, s| {
+            let replaced = same(s);
+            if replaced {
+                s.stop.cancel();
+            }
+            !replaced
+        });
+        if map.len() >= max {
+            return Err(AppError::TooMany(
+                "The server is already converting the maximum number of videos".into(),
+            ));
+        }
+        map.insert(id, session.clone());
+        Ok(())
     }
 
     pub fn ping(&self, id: Uuid) -> ApiResult<()> {
@@ -128,6 +150,9 @@ impl Hls {
         if o.audio.is_some_and(|a| !is(a, "audio")) || o.burn.is_some_and(|b| !is(b, "subtitle")) {
             return Err(AppError::bad("Unknown stream"));
         }
+        if o.player.as_ref().is_some_and(|p| p.len() > 64) {
+            return Err(AppError::bad("Invalid player"));
+        }
         let audio = o
             .audio
             .and_then(|i| streams.iter().find(|s| s.index == i))
@@ -158,16 +183,16 @@ impl Hls {
         let ext = if copy && hevc { "m4s" } else { "ts" };
         let session = Arc::new(Session {
             dir: dir.clone(),
+            player: o.player,
+            order: o.order,
             ext,
             last_access: Mutex::new(Instant::now()),
             requested: AtomicU64::new(0),
             stop: Default::default(),
         });
-        if !self.register(id, &session, app.cfg.max_transcodes) {
+        if let Err(e) = self.register(id, &session, app.cfg.max_transcodes) {
             let _ = tokio::fs::remove_dir_all(&dir).await;
-            return Err(AppError::TooMany(
-                "The server is already converting the maximum number of videos".into(),
-            ));
+            return Err(e);
         }
 
         let mut cmd = Command::new(&app.cfg.ffmpeg);
@@ -276,7 +301,13 @@ impl Hls {
         };
         // If the request is dropped while waiting, the idle timeout cleans up.
         let (failed_tx, mut failed) = tokio::sync::oneshot::channel();
-        tokio::spawn(supervise(app.clone(), id, session, child, failed_tx));
+        tokio::spawn(supervise(
+            app.clone(),
+            id,
+            session.clone(),
+            child,
+            failed_tx,
+        ));
 
         let playlist = dir.join("index.m3u8");
         let deadline = Instant::now() + Duration::from_secs(40);
@@ -305,6 +336,9 @@ impl Hls {
             if let Ok(message) = failed.try_recv() {
                 return Err(AppError::Upstream(format!("Conversion failed: {message}")));
             }
+            if session.stop.is_cancelled() {
+                return Err(stopped());
+            }
             if Instant::now() > deadline {
                 self.stop(id);
                 return Err(AppError::Upstream(
@@ -314,6 +348,10 @@ impl Hls {
             tokio::time::sleep(Duration::from_millis(80)).await;
         }
     }
+}
+
+fn stopped() -> AppError {
+    AppError::Conflict("The conversion was stopped".into())
 }
 
 fn segment_number(name: &str, ext: &str) -> Option<u64> {

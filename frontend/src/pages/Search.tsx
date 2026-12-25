@@ -68,7 +68,7 @@ export function Search() {
       <Shelf title="Photos" width={136}>
         {photos.map((p, i) => (
           <button key={p.id} type="button" aria-label="Open photo" onClick={() => setOpen(i)} className="block w-full">
-            <Picture src={thumb(p.id, "sm")} icon={Image} className="aspect-square rounded-md" />
+            <Picture src={thumb(p.id, "sm", p.r)} icon={Image} className="aspect-square rounded-md" />
           </button>
         ))}
       </Shelf>
@@ -84,7 +84,7 @@ export function Search() {
           index={open}
           onIndex={setOpen}
           onClose={() => setOpen(null)}
-          onPlay={() => startSlideshow(photos.map((p) => [p.id, p.v]))}
+          onPlay={() => startSlideshow(photos.map((p) => [p.id, p.v, p.r]))}
         />
       )}
     </>

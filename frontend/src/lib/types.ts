@@ -145,6 +145,8 @@ export interface Title {
 
 export interface Playback {
   id: number;
+  /** Clockwise turn to show the video with. */
+  rotation: number;
   name: string;
   size: number;
   duration_ms: number;
@@ -230,6 +232,8 @@ export interface Photo {
   v: boolean;
   d: number;
   f: boolean;
+  /** Clockwise turn; `w` and `h` already include it. */
+  r: number;
 }
 
 export interface PhotoFilter {
