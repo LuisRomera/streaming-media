@@ -8,8 +8,8 @@ import WidgetKit
 struct RetroPlayerWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: WidgetKind.retro, provider: PlayerProvider()) { RetroPlayerWidgetView(player: $0.player, date: $0.date) }
-            .configurationDisplayName("Retro Player").description("A player from the nineties. The large one has the playlist too.")
-            .supportedFamilies([.systemMedium, .systemLarge])
+            .configurationDisplayName("Retro Player").description("A player from the nineties. The larger ones have the playlist too.")
+            .supportedFamilies([.systemMedium, .systemLarge] + WidgetFamily.page)
             .contentMarginsDisabled()
             // Without its metal it would be nothing.
             .containerBackgroundRemovable(false)
@@ -20,7 +20,7 @@ struct RetroPlayerWidgetView: View {
     let date: Date
     @Environment(\.widgetFamily) private var family
     var body: some View {
-        RetroPlayerContent(player: player, date: date, showsList: family == .systemLarge)
+        RetroPlayerContent(player: player, date: date, showsList: family != .systemMedium, isPage: family.isPage)
             .widgetURL(WidgetLink.retroPlayer.url)
             .containerBackground(for: .widget) { Retro.metal }
     }
@@ -59,17 +59,19 @@ struct RetroPlayerContent: View {
     let player: WidgetPlayer?
     let date: Date
     let showsList: Bool
+    /// Larger keys and rows, for the size of a whole page.
+    var isPage = false
 
     var body: some View {
         VStack(spacing: 0) {
             VStack(spacing: 6) {
                 TitleBar(text: "STREAMING MEDIA")
                 HStack(spacing: 6) {
-                    timePanel.frame(width: 112)
+                    timePanel.frame(width: isPage ? 146 : 112)
                     infoPanel
                 }
-                .frame(maxHeight: showsList ? 66 : .infinity)
-                SeekBar(fraction: player?.fraction(at: date) ?? 0, isEnabled: player?.current != nil)
+                .frame(maxHeight: isPage ? 92 : showsList ? 66 : .infinity)
+                SeekBar(fraction: player?.fraction(at: date) ?? 0, isEnabled: player?.current != nil, height: isPage ? 16 : 11)
                 transport
             }
             .padding(.horizontal, 12).padding(.top, 9).padding(.bottom, showsList ? 8 : 11)
@@ -91,7 +93,7 @@ struct RetroPlayerContent: View {
                     Text("88:88").foregroundStyle(Retro.dim)
                     if let player, player.current != nil { PlayerClock(player: player, date: date).foregroundStyle(Retro.green) } else { Text("--:--").foregroundStyle(Retro.green.opacity(0.5)) }
                 }
-                .font(Retro.type(24, .heavy)).multilineTextAlignment(.trailing).lineLimit(1).minimumScaleFactor(0.6)
+                .font(Retro.type(isPage ? 32 : 24, .heavy)).multilineTextAlignment(.trailing).lineLimit(1).minimumScaleFactor(0.6)
                 .shadow(color: Retro.green.opacity(0.55), radius: 3)
             }
             Spectrum(seed: UInt64(truncatingIfNeeded: player?.current?.id ?? 0), step: isPlaying ? Int(date.timeIntervalSince1970) : nil)
@@ -103,7 +105,7 @@ struct RetroPlayerContent: View {
 
     private var infoPanel: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(line).font(Retro.type(11)).foregroundStyle(Retro.green).lineLimit(1).minimumScaleFactor(0.75)
+            Text(line).font(Retro.type(isPage ? 13 : 11)).foregroundStyle(Retro.green).lineLimit(1).minimumScaleFactor(0.75)
                 .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 6).padding(.vertical, 5)
                 .background(Retro.screen).sunken()
             Spacer(minLength: 3)
@@ -157,12 +159,12 @@ struct RetroPlayerContent: View {
                 toggle(.repeatMode, player?.repeatMode == "one" ? "REP 1" : "REP", (player?.repeatMode ?? "off") != "off", "Repeat")
             }
         }
-        .frame(height: 27)
+        .frame(height: isPage ? 38 : 27)
     }
     private func key(_ button: PlayerButton, _ symbol: String, _ label: String) -> some View {
         Button(intent: ControlPlayerIntent(button)) {
-            Image(systemName: symbol).font(.system(size: 11, weight: .black)).foregroundStyle(Color(red: 0.12, green: 0.13, blue: 0.22))
-                .frame(maxWidth: 36, maxHeight: .infinity).background(Retro.key).raised().contentShape(.rect)
+            Image(systemName: symbol).font(.system(size: isPage ? 15 : 11, weight: .black)).foregroundStyle(Color(red: 0.12, green: 0.13, blue: 0.22))
+                .frame(maxWidth: isPage ? 44 : 36, maxHeight: .infinity).background(Retro.key).raised().contentShape(.rect)
         }
         .buttonStyle(.plain).accessibilityLabel(label)
     }
@@ -183,7 +185,7 @@ struct RetroPlayerContent: View {
         VStack(spacing: 6) {
             TitleBar(text: "PLAYLIST")
             GeometryReader { g in
-                let queue = player?.queue ?? [], index = player?.index ?? 0, height: CGFloat = 18
+                let queue = player?.queue ?? [], index = player?.index ?? 0, height: CGFloat = isPage ? 24 : 18
                 let rows = max(1, Int((g.size.height - 6) / height)), first = max(0, min(index - 2, queue.count - rows))
                 VStack(spacing: 0) {
                     ForEach(Array(queue.enumerated()).dropFirst(first).prefix(rows), id: \.element.id) { i, entry in row(i, entry, i == index).frame(height: height) }
@@ -207,7 +209,7 @@ struct RetroPlayerContent: View {
                 Spacer(minLength: 0)
                 Text(Formatting.clock(entry.track.seconds)).fixedSize()
             }
-            .font(Retro.type(10.5, isCurrent ? .bold : .medium)).foregroundStyle(isCurrent ? .white : Retro.green)
+            .font(Retro.type(isPage ? 12 : 10.5, isCurrent ? .bold : .medium)).foregroundStyle(isCurrent ? .white : Retro.green)
             .padding(.horizontal, 4).frame(maxHeight: .infinity).background(isCurrent ? Color(red: 0.05, green: 0.12, blue: 0.62) : .clear).contentShape(.rect)
         }
         .buttonStyle(.plain).accessibilityAddTraits(isCurrent ? .isSelected : [])
@@ -238,6 +240,7 @@ private struct TitleBar: View {
 private struct SeekBar: View {
     let fraction: Double
     let isEnabled: Bool
+    let height: CGFloat
     private let parts = 20
     var body: some View {
         GeometryReader { g in
@@ -256,7 +259,7 @@ private struct SeekBar: View {
                 }
             }
         }
-        .frame(height: 11)
+        .frame(height: height)
     }
 }
 

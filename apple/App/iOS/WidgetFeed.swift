@@ -62,13 +62,13 @@ final class WidgetFeed {
             if let old: WidgetPlayer = store.load(.player), old.isPlaying { savePlayer(old.stopped(at: .now), store) }
             return
         }
-        let range = max(0, index - 20)..<min(items.count, index + 80), key = Art.artwork(items[index].track.cover), cover = key.map(WidgetStore.name)
+        let range = max(0, index - 20)..<min(items.count, index + 80), key = Art.artwork(items[index].track.cover), cover = key.map { Self.name($0, Self.coverSize) }
         var state = WidgetPlayer(
             server: app.serverID, queue: items[range].map { .init(id: $0.id, track: $0.track) }, index: index - range.lowerBound, offset: range.lowerBound, total: items.count,
             isPlaying: audio.isPlaying && !audio.isLoading, elapsed: audio.clock.elapsed, isShuffled: audio.queue.isShuffled, repeatMode: audio.queue.repeatMode.rawValue,
             cover: cover.flatMap { store.hasImage($0) ? $0 : nil }, kbps: audio.quality?.kbps, kHz: audio.quality?.kHz, channels: audio.quality?.channels)
         savePlayer(state, store)
-        guard let key, let cover, state.cover == nil, await save(key, CGSize(width: 500, height: 500), store) != nil, audio.queue.current?.id == items[index].id else { return }
+        guard let key, let cover, state.cover == nil, await save(key, Self.coverSize, store) != nil, audio.queue.current?.id == items[index].id else { return }
         state.cover = cover
         state.elapsed = audio.clock.elapsed
         state.date = .now
@@ -172,19 +172,19 @@ final class WidgetFeed {
         // Leaving the app right after opening it must not leave the widgets empty.
         let finish = keepAwake()
         defer { finish() }
-        let playable = Array((home.continue + home.nextUp).prefix(4)), titles = Self.mix([home.movies, home.shows, home.documentaries], 8)
+        let playable = Array((home.continue + home.nextUp).prefix(6)), titles = Self.mix([home.movies, home.shows, home.documentaries], 9)
         var library = WidgetLibrary(unfinished: playable.map { WidgetVideo(id: $0.fileId, title: $0.title, detail: $0.subtitle, fraction: $0.fraction) },
                                     recent: titles.map { WidgetTitle(id: $0.id, title: $0.title) })
         let stills = playable.map { Art.artwork($0.still ?? $0.backdrop) ?? Art.thumb($0.fileId, .large) }, posters = titles.map { Art.artwork($0.poster) ?? Art.thumb($0.thumbFile, .medium) }
         func illustrate() {
-            for (i, key) in stills.enumerated() { library.unfinished[i].image = saved(key, store) }
-            for (i, key) in posters.enumerated() { library.recent[i].image = saved(key, store) }
+            for (i, key) in stills.enumerated() { library.unfinished[i].image = saved(key, Self.stillSize, store) }
+            for (i, key) in posters.enumerated() { library.recent[i].image = saved(key, Self.posterSize, store) }
         }
         // First the words, with the images that are already there.
         illustrate()
         keep(library, .library, [WidgetKind.unfinished, WidgetKind.recent], store)
-        await save(stills, CGSize(width: 640, height: 360), store)
-        await save(posters, CGSize(width: 300, height: 450), store)
+        await save(stills, Self.stillSize, store)
+        await save(posters, Self.posterSize, store)
         guard !Task.isCancelled, server == app.serverID, app.phase == .ready else { return true }
         illustrate()
         keep(library, .library, [WidgetKind.unfinished, WidgetKind.recent], store)
@@ -192,7 +192,7 @@ final class WidgetFeed {
         let latest = home.photos.filter { !$0.isVideo }.prefix(12).map(key)
         await save(latest, Self.photoSize, store)
         var photos = store.load(.photos) ?? WidgetPhotos()
-        photos.latest = latest.compactMap { saved($0, store) }
+        photos.latest = latest.compactMap { saved($0, Self.photoSize, store) }
         keep(photos, .photos, [WidgetKind.memories, WidgetKind.rotatingPhotos], store)
         var years: [(day: String, memory: Memory, key: String)] = []
         for days in 0..<7 {
@@ -203,14 +203,15 @@ final class WidgetFeed {
         }
         await save(years.map(\.key), Self.photoSize, store)
         guard !Task.isCancelled, server == app.serverID, app.phase == .ready else { return true }
-        photos.memories = years.compactMap { y in saved(y.key, store).map { .init(day: y.day, year: y.memory.year, count: y.memory.count, image: $0) } }
+        photos.memories = years.compactMap { y in saved(y.key, Self.photoSize, store).map { .init(day: y.day, year: y.memory.year, count: y.memory.count, image: $0) } }
         keep(photos, .photos, [WidgetKind.memories, WidgetKind.rotatingPhotos], store)
         let cover = (store.load(.player) as WidgetPlayer?)?.cover
         store.prune(keeping: Set(library.unfinished.compactMap(\.image) + library.recent.compactMap(\.image) + photos.memories.map(\.image) + photos.latest + [cover].compactMap(\.self)))
         return true
     }
 
-    private static let photoSize = CGSize(width: 900, height: 900)
+    // Enough for the largest widget.
+    private static let coverSize = CGSize(width: 1000, height: 1000), stillSize = CGSize(width: 1100, height: 620), posterSize = CGSize(width: 400, height: 600), photoSize = CGSize(width: 1600, height: 1600)
     /// The first of each list, then the second ones...
     private static func mix(_ lists: [[TitleCard]], _ limit: Int) -> [TitleCard] {
         Array((0..<limit).flatMap { i in lists.compactMap { $0.indices.contains(i) ? $0[i] : nil } }.prefix(limit))
@@ -223,7 +224,9 @@ final class WidgetFeed {
         for kind in kinds { WidgetCenter.shared.reloadTimelines(ofKind: kind) }
     }
     /// Name of an image that is already there.
-    private func saved(_ key: String?, _ store: WidgetStore) -> String? { key.map(WidgetStore.name).flatMap { store.hasImage($0) ? $0 : nil } }
+    private func saved(_ key: String?, _ size: CGSize, _ store: WidgetStore) -> String? { key.map { Self.name($0, size) }.flatMap { store.hasImage($0) ? $0 : nil } }
+    /// With the size: a version that saves them larger doesn't keep the old ones.
+    private static func name(_ key: String, _ size: CGSize) -> String { WidgetStore.name("\(key)/\(Int(size.width))") }
     /// Several at once: one that takes long doesn't stop the others.
     private func save(_ keys: [String?], _ size: CGSize, _ store: WidgetStore) async {
         await withTaskGroup(of: Void.self) { group in for key in keys { group.addTask { _ = await self.save(key, size, store) } } }
@@ -247,7 +250,7 @@ final class WidgetFeed {
     /// Name of the saved image, already reduced: a widget has little memory.
     private func save(_ key: String?, _ size: CGSize, _ store: WidgetStore) async -> String? {
         guard let key else { return nil }
-        let name = WidgetStore.name(key)
+        let name = Self.name(key, size)
         if store.hasImage(name) { return name }
         guard let image = try? await app.images.image(for: ImageRequest(key: key, pixels: size)), let data = JPEG.encode(image.cgImage) else { return nil }
         return (try? store.save(image: data, as: name)) != nil ? name : nil

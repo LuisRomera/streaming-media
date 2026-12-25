@@ -17,24 +17,39 @@ struct MediaWidgets: WidgetBundle {
     }
 }
 
-/// An image that the app left, reduced to what the widget draws: it has little memory.
+extension WidgetFamily {
+    /// Almost the whole page of the iPhone, since iOS 27.
+    static let page: [WidgetFamily] = if #available(iOS 27, macOS 27, *) { [.systemExtraLargePortrait] } else { [] }
+    var isPage: Bool { Self.page.contains(self) }
+}
+
+/// An image that the app left, reduced and cut to what the widget draws: it has little memory, and the system
+/// doesn't show a widget whose images are much larger than it.
 struct StoredImage: View {
     let name: String?
-    /// Longest side, in pixels.
-    var pixels = 600
     var symbol = "photo"
     var store = WidgetStore.shared
+    @Environment(\.displayScale) private var scale
     var body: some View {
-        if let image = name.flatMap(load) {
-            Color.clear.overlay { Self.untinted(Image(decorative: image, scale: 1).resizable()).aspectRatio(contentMode: .fill) }.clipped()
-        } else {
-            Rectangle().fill(.quaternary).overlay { Image(systemName: symbol).font(.title2).foregroundStyle(.secondary) }
+        GeometryReader { g in
+            if let image = name.flatMap({ load($0, CGSize(width: g.size.width * scale, height: g.size.height * scale)) }) {
+                Self.untinted(Image(decorative: image, scale: 1).resizable()).aspectRatio(contentMode: .fill).frame(width: g.size.width, height: g.size.height).clipped()
+            } else {
+                Rectangle().fill(.quaternary).overlay { Image(systemName: symbol).font(.title2).foregroundStyle(.secondary) }
+            }
         }
     }
-    private func load(_ name: String) -> CGImage? {
-        guard let url = store?.image(name), let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
-        let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: pixels, kCGImageSourceShouldCacheImmediately: true]
-        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+    private func load(_ name: String, _ size: CGSize) -> CGImage? {
+        guard size.width >= 1, size.height >= 1, let url = store?.image(name), let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let info = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = info[kCGImagePropertyPixelWidth] as? Double, let height = info[kCGImagePropertyPixelHeight] as? Double, width > 0, height > 0 else { return nil }
+        let fill = min(1, max(size.width / width, size.height / height))
+        let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: Int((max(width, height) * fill).rounded(.up)), kCGImageSourceShouldCacheImmediately: true]
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        // The center, with the shape of its place.
+        let (w, h) = (Double(image.width), Double(image.height)), shape = size.width / size.height
+        let part = CGSize(width: min(w, h * shape).rounded(), height: min(h, w / shape).rounded())
+        return image.cropping(to: CGRect(origin: CGPoint(x: ((w - part.width) / 2).rounded(.down), y: ((h - part.height) / 2).rounded(.down)), size: part)) ?? image
     }
     /// Photos and covers keep their colors on a tinted Home Screen.
     @ViewBuilder private static func untinted(_ image: Image) -> some View {
@@ -99,7 +114,7 @@ struct ContinueWatchingWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: WidgetKind.unfinished, provider: LibraryProvider()) { ContinueWatchingView(videos: $0.library.unfinished) }
             .configurationDisplayName("Continue Watching").description("Go on with your movies and shows where you left them.")
-            .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .accessoryRectangular])
+            .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .accessoryRectangular] + WidgetFamily.page)
             .contentMarginsDisabled()
     }
 }
@@ -130,8 +145,11 @@ struct ContinueWatchingContent: View {
                 default:
                     VStack(alignment: .leading, spacing: 10) {
                         Text("Continue Watching").font(.headline)
-                        ForEach(videos.prefix(4)) { v in Link(destination: WidgetLink.video(v.id).url) { row(v) } }
-                        Spacer(minLength: 0)
+                        if family.isPage {
+                            Link(destination: WidgetLink.video(first.id).url) { card(first).clipShape(.rect(cornerRadius: 14, style: .continuous)) }
+                        }
+                        ForEach(family.isPage ? videos.dropFirst().prefix(5) : videos.prefix(4)) { v in Link(destination: WidgetLink.video(v.id).url) { row(v) } }
+                        if !family.isPage { Spacer(minLength: 0) }
                     }
                     .padding(16)
                 }
@@ -155,7 +173,7 @@ struct ContinueWatchingContent: View {
     }
     private func row(_ v: WidgetVideo) -> some View {
         HStack(spacing: 12) {
-            StoredImage(name: v.image, pixels: 330, symbol: "play.rectangle").frame(width: 106, height: 60).clipShape(.rect(cornerRadius: 8, style: .continuous))
+            StoredImage(name: v.image, symbol: "play.rectangle").frame(width: 106, height: 60).clipShape(.rect(cornerRadius: 8, style: .continuous))
             VStack(alignment: .leading, spacing: 3) {
                 Text(v.title).font(.subheadline.weight(.semibold))
                 Text(v.detail).font(.caption).foregroundStyle(.secondary)
@@ -171,26 +189,29 @@ struct RecentlyAddedWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: WidgetKind.recent, provider: LibraryProvider()) { RecentlyAddedView(titles: $0.library.recent) }
             .configurationDisplayName("Recently Added").description("The latest movies and shows of your server.")
-            .supportedFamilies([.systemMedium, .systemLarge])
+            .supportedFamilies([.systemMedium, .systemLarge] + WidgetFamily.page)
             .contentMarginsDisabled()
     }
 }
 struct RecentlyAddedView: View {
     let titles: [WidgetTitle]
     @Environment(\.widgetFamily) private var family
-    var body: some View { RecentlyAddedContent(titles: titles, rows: family == .systemLarge ? 2 : 1) }
+    var body: some View { RecentlyAddedContent(titles: titles, family: family) }
 }
 struct RecentlyAddedContent: View {
     let titles: [WidgetTitle]
-    let rows: Int
+    let family: WidgetFamily
+    private var rows: Int { family.isPage ? 3 : family == .systemLarge ? 2 : 1 }
+    private var columns: Int { family.isPage ? 3 : 4 }
     var body: some View {
         Group {
             if titles.isEmpty { EmptyWidget(title: "Nothing New Yet", message: "Open the app to load your latest movies and shows.", symbol: "film.stack").padding() } else {
-                VStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 10) {
+                    if family.isPage { Text("Recently Added").font(.headline) }
                     ForEach(0..<rows, id: \.self) { r in
                         HStack(spacing: 10) {
-                            ForEach(0..<4, id: \.self) { c in
-                                if titles.indices.contains(r * 4 + c) { poster(titles[r * 4 + c]) } else { Color.clear }
+                            ForEach(0..<columns, id: \.self) { c in
+                                if titles.indices.contains(r * columns + c) { poster(titles[r * columns + c]) } else { Color.clear }
                             }
                         }
                     }
@@ -202,7 +223,7 @@ struct RecentlyAddedContent: View {
     }
     private func poster(_ t: WidgetTitle) -> some View {
         Link(destination: WidgetLink.title(t.id).url) {
-            StoredImage(name: t.image, pixels: 450, symbol: "film").clipShape(.rect(cornerRadius: 9, style: .continuous))
+            StoredImage(name: t.image, symbol: "film").clipShape(.rect(cornerRadius: 9, style: .continuous))
                 .overlay(alignment: .bottom) { if t.image == nil { Text(t.title).font(.caption2.weight(.semibold)).lineLimit(2).multilineTextAlignment(.center).padding(6) } }
         }
         .accessibilityLabel(t.title)
@@ -234,7 +255,7 @@ struct OnThisDayWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: WidgetKind.memories, provider: PhotoProvider()) { OnThisDayView(slide: $0.slide, date: $0.date) }
             .configurationDisplayName("On This Day").description("Your photos of this date in earlier years, or the latest ones.")
-            .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
+            .supportedFamilies([.systemSmall, .systemMedium, .systemLarge] + WidgetFamily.page)
             .contentMarginsDisabled()
     }
 }
@@ -244,7 +265,7 @@ struct OnThisDayView: View {
     var body: some View {
         Group {
             if let slide {
-                StoredImage(name: slide.image, pixels: 900)
+                StoredImage(name: slide.image)
                     .overlay { LinearGradient(colors: [.clear, .black.opacity(0.65)], startPoint: .center, endPoint: .bottom) }
                     .overlay(alignment: .bottomLeading) {
                         VStack(alignment: .leading, spacing: 0) {
@@ -286,7 +307,7 @@ struct RotatingPhotosWidget: Widget {
         StaticConfiguration(kind: WidgetKind.rotatingPhotos, provider: RotatingPhotoProvider()) { RotatingPhotosView(slide: $0.slide) }
             .configurationDisplayName("Rotating Photos")
             .description("Automatically cycles through your photos every 15 minutes.")
-            .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
+            .supportedFamilies([.systemSmall, .systemMedium, .systemLarge] + WidgetFamily.page)
             .contentMarginsDisabled()
     }
 }
@@ -296,7 +317,7 @@ struct RotatingPhotosView: View {
     var body: some View {
         Group {
             if let slide {
-                StoredImage(name: slide.image, pixels: 900)
+                StoredImage(name: slide.image)
                     .overlay(alignment: .bottomLeading) {
                         if let memory = slide.memory {
                             Text(String(memory.year))

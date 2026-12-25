@@ -47,7 +47,7 @@ struct NowPlayingWidget: Widget {
         StaticConfiguration(kind: WidgetKind.nowPlaying, provider: PlayerProvider()) { NowPlayingWidgetView(player: $0.player, date: $0.date) }
             .configurationDisplayName("Now Playing").description("The song that plays, with its buttons. When nothing plays, it goes on with the last one.")
             #if os(iOS)
-            .supportedFamilies([.systemSmall, .systemMedium, .accessoryRectangular, .accessoryCircular])
+            .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .accessoryRectangular, .accessoryCircular] + WidgetFamily.page)
             #endif
             .contentMarginsDisabled()
     }
@@ -87,7 +87,8 @@ struct NowPlayingContent: View {
                     }
                 #endif
                 case .systemSmall: small(player, track)
-                default: medium(player, track)
+                case .systemMedium: medium(player, track)
+                default: large(player, track)
                 }
             } else { EmptyWidget(title: "Nothing Playing", message: "Play something in the app and control it from here.", symbol: "music.note").padding() }
         }
@@ -96,7 +97,7 @@ struct NowPlayingContent: View {
             // The colors of the cover, as in the player of the app.
             ZStack {
                 Color.black
-                if player?.cover != nil { StoredImage(name: player?.cover, pixels: 60).scaleEffect(1.5).blur(radius: 32).opacity(0.75) } else { LinearGradient(colors: [Color(red: 0.13, green: 0.2, blue: 0.4), .black], startPoint: .top, endPoint: .bottom) }
+                if player?.cover != nil { StoredImage(name: player?.cover).scaleEffect(1.5).blur(radius: 32).opacity(0.75) } else { LinearGradient(colors: [Color(red: 0.13, green: 0.2, blue: 0.4), .black], startPoint: .top, endPoint: .bottom) }
                 Color.black.opacity(0.28)
             }
         }
@@ -106,7 +107,7 @@ struct NowPlayingContent: View {
     private func small(_ player: WidgetPlayer, _ track: Track) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .top) {
-                StoredImage(name: player.cover, pixels: 240, symbol: "music.note").frame(width: 64, height: 64).clipShape(.rect(cornerRadius: 10, style: .continuous))
+                StoredImage(name: player.cover, symbol: "music.note").frame(width: 64, height: 64).clipShape(.rect(cornerRadius: 10, style: .continuous))
                 Spacer()
                 button(.toggle, player.isPlaying ? "pause.fill" : "play.fill", player.isPlaying ? "Pause" : "Play", 40, filled: true)
             }
@@ -119,7 +120,7 @@ struct NowPlayingContent: View {
     }
     private func medium(_ player: WidgetPlayer, _ track: Track) -> some View {
         HStack(spacing: 14) {
-            StoredImage(name: player.cover, pixels: 420, symbol: "music.note").aspectRatio(1, contentMode: .fit).clipShape(.rect(cornerRadius: 14, style: .continuous))
+            StoredImage(name: player.cover, symbol: "music.note").aspectRatio(1, contentMode: .fit).clipShape(.rect(cornerRadius: 14, style: .continuous))
             VStack(alignment: .leading, spacing: 0) {
                 Text(track.title).font(.headline).lineLimit(1)
                 Text(track.artist).font(.subheadline).foregroundStyle(.white.opacity(0.7)).lineLimit(1)
@@ -132,16 +133,47 @@ struct NowPlayingContent: View {
                     button(.next, "forward.fill", "Next", 40)
                 }
                 Spacer(minLength: 6)
-                ProgressBar(fraction: player.fraction(at: date))
-                HStack {
-                    PlayerClock(player: player, date: date)
-                    Spacer()
-                    Text(Formatting.clock(player.duration))
-                }
-                .font(.caption2.monospacedDigit()).foregroundStyle(.white.opacity(0.7)).padding(.top, 4)
+                position(player)
             }
         }
         .foregroundStyle(.white).padding(14)
+    }
+    /// The cover takes what the rest leaves.
+    private func large(_ player: WidgetPlayer, _ track: Track) -> some View {
+        VStack(spacing: 0) {
+            StoredImage(name: player.cover, symbol: "music.note").aspectRatio(1, contentMode: .fit).clipShape(.rect(cornerRadius: 18, style: .continuous))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(track.title).font(family.isPage ? .title2.weight(.bold) : .headline)
+                Text(track.artist).font(family.isPage ? .body : .subheadline).foregroundStyle(.white.opacity(0.7))
+            }
+            .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, family.isPage ? 16 : 10)
+            position(player)
+            HStack(spacing: 0) {
+                button(.shuffle, "shuffle", "Shuffle", 38).opacity(player.isShuffled ? 1 : 0.5).accessibilityValue(player.isShuffled ? "On" : "Off")
+                Spacer()
+                button(.previous, "backward.fill", "Previous", family.isPage ? 56 : 44)
+                Spacer()
+                button(.toggle, player.isPlaying ? "pause.fill" : "play.fill", player.isPlaying ? "Pause" : "Play", family.isPage ? 66 : 50, filled: true)
+                Spacer()
+                button(.next, "forward.fill", "Next", family.isPage ? 56 : 44)
+                Spacer()
+                button(.repeatMode, player.repeatMode == "one" ? "repeat.1" : "repeat", "Repeat", 38).opacity(player.repeatMode == "off" ? 0.5 : 1).accessibilityValue(player.repeatMode)
+            }
+            .padding(.top, family.isPage ? 14 : 6)
+        }
+        .foregroundStyle(.white).padding(family.isPage ? 20 : 16)
+    }
+    private func position(_ player: WidgetPlayer) -> some View {
+        VStack(spacing: 4) {
+            ProgressBar(fraction: player.fraction(at: date))
+            HStack {
+                PlayerClock(player: player, date: date)
+                Spacer()
+                Text(Formatting.clock(player.duration))
+            }
+            .font(.caption2.monospacedDigit()).foregroundStyle(.white.opacity(0.7))
+        }
     }
     private func button(_ what: PlayerButton, _ symbol: String, _ label: String, _ side: CGFloat, filled: Bool = false) -> some View {
         Button(intent: ControlPlayerIntent(what)) {
