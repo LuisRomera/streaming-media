@@ -1,0 +1,1140 @@
+//! End-to-end tests through the HTTP router.
+mod common;
+use axum::{body::Body, http::Request};
+use common::{enc, ffmpeg, jpeg, server, TMDB_KEY};
+use serde_json::{json, Value};
+use std::time::Duration;
+
+#[tokio::test]
+async fn authentication() {
+    let Some(s) = server(true).await else { return };
+    for uri in [
+        "/api/home",
+        "/api/fs/roots",
+        "/api/files/1/stream",
+        "/api/events",
+        "/api/downloads/x",
+    ] {
+        assert_eq!(s.call("GET", uri, Value::Null).await.status, 401, "{uri}");
+    }
+    assert_eq!(s.get("/api/auth/me").await["authenticated"], false);
+    assert_eq!(
+        s.call("POST", "/api/auth/login", json!({"password": "nope"}))
+            .await
+            .status,
+        403
+    );
+    let r = s
+        .call(
+            "POST",
+            "/api/auth/login",
+            json!({"password": common::PASSWORD}),
+        )
+        .await;
+    assert_eq!(r.status, 200);
+    let cookie = r.headers["set-cookie"]
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_string();
+    let with = |method: &str, uri: &str| {
+        Request::builder()
+            .method(method)
+            .uri(uri)
+            .header("cookie", &cookie)
+            .body(Body::empty())
+            .unwrap()
+    };
+    assert_eq!(s.send(with("GET", "/api/home")).await.status, 200);
+    assert_eq!(s.send(with("POST", "/api/auth/logout")).await.status, 200);
+    assert_eq!(s.send(with("GET", "/api/home")).await.status, 401);
+
+    for _ in 0..10 {
+        s.call("POST", "/api/auth/login", json!({"password": "nope"}))
+            .await;
+    }
+    let r = s
+        .call(
+            "POST",
+            "/api/auth/login",
+            json!({"password": common::PASSWORD}),
+        )
+        .await;
+    assert_eq!(r.status, 429, "brute force is throttled");
+
+    // The frontend itself is public, with client-side routes falling back to it.
+    assert_eq!(
+        s.call("GET", "/photos/albums", Value::Null).await.body,
+        b"<html>app</html>"
+    );
+    assert_eq!(
+        s.call("GET", "/assets/gone.js", Value::Null).await.status,
+        404
+    );
+    s.db.drop().await;
+}
+
+#[tokio::test]
+async fn password_change() {
+    let Some(s) = server(true).await else { return };
+    let login = |password: &'static str| {
+        let s = &s;
+        async move {
+            let r = s
+                .call("POST", "/api/auth/login", json!({ "password": password }))
+                .await;
+            let cookie = r.headers.get("set-cookie").map(|c| {
+                let c = c.to_str().unwrap();
+                c.split(';').next().unwrap().to_string()
+            });
+            (r.status.as_u16(), cookie.unwrap_or_default())
+        }
+    };
+    let send = |cookie: &str, method: &str, uri: &str, body: Value| {
+        s.send(
+            Request::builder()
+                .method(method)
+                .uri(uri)
+                .header("cookie", cookie)
+                .header("content-type", "application/json")
+                .body(Body::from(body.to_string()))
+                .unwrap(),
+        )
+    };
+    let uri = "/api/auth/password";
+    let change = |current: &str, new: &str| json!({ "current": current, "new": new });
+    let (_, mine) = login(common::PASSWORD).await;
+    let (_, other) = login(common::PASSWORD).await;
+    assert_eq!(
+        send(&other, "GET", "/api/home", Value::Null).await.status,
+        200
+    );
+
+    let new = "contraseña nueva";
+    let r = s.call("POST", uri, change(common::PASSWORD, new)).await;
+    assert_eq!(r.status, 401, "only when signed in");
+    let r = send(&mine, "POST", uri, change("nope", new)).await;
+    assert_eq!(r.status, 403);
+    let r = send(&mine, "POST", uri, change(common::PASSWORD, "short")).await;
+    assert_eq!(r.status, 400);
+    assert_eq!(login(common::PASSWORD).await.0, 200, "nothing changed yet");
+
+    let r = send(&mine, "POST", uri, change(common::PASSWORD, new)).await;
+    assert_eq!(r.status, 200);
+    // This session goes on; the others are closed.
+    assert_eq!(
+        send(&mine, "GET", "/api/home", Value::Null).await.status,
+        200
+    );
+    assert_eq!(
+        send(&other, "GET", "/api/home", Value::Null).await.status,
+        401
+    );
+    assert_eq!(login(common::PASSWORD).await.0, 403);
+    assert_eq!(login("contraseña nueva").await.0, 200);
+
+    // It is stored hashed, and wins over the environment after a restart.
+    let stored: String =
+        sqlx::query_scalar("SELECT value FROM settings WHERE key = 'password_hash'")
+            .fetch_one(&s.db.pool)
+            .await
+            .unwrap();
+    assert!(stored.starts_with("$argon2id$"));
+    let loaded = streaming_media::api::load_password(&s.app.cfg, &s.db.pool)
+        .await
+        .unwrap();
+    assert!(matches!(loaded, Some(streaming_media::api::Password::Argon2(h)) if h == stored));
+    s.db.drop().await;
+}
+
+#[tokio::test]
+async fn cross_origin_writes_are_rejected() {
+    let Some(s) = server(false).await else { return };
+    for (origin, status) in [("http://evil.example", 403), ("http://nas:8096", 200)] {
+        let req = Request::post("/api/auth/logout")
+            .header("host", "nas:8096")
+            .header("origin", origin);
+        assert_eq!(
+            s.send(req.body(Body::empty()).unwrap()).await.status,
+            status
+        );
+    }
+    s.db.drop().await;
+}
+
+#[tokio::test]
+async fn file_manager_is_confined() {
+    let Some(s) = server(false).await else { return };
+    let m = s.media.to_str().unwrap().to_string();
+    std::fs::write(s.media.parent().unwrap().join("secret"), "x").unwrap();
+    std::fs::create_dir(s.media.join("d")).unwrap();
+    let outside = format!("{m}/../secret");
+    for uri in ["/etc", "/", &outside, &format!("{m}/..")] {
+        let e = enc(std::path::Path::new(uri));
+        assert_eq!(
+            s.call("GET", &format!("/api/fs/list?path={e}"), Value::Null)
+                .await
+                .status,
+            403,
+            "{uri}"
+        );
+        assert_eq!(
+            s.call("GET", &format!("/api/fs/download?path={e}"), Value::Null)
+                .await
+                .status,
+            403
+        );
+    }
+    for (uri, body) in [
+        ("/api/fs/delete", json!({"paths": [outside]})),
+        ("/api/fs/delete", json!({"paths": [m]})),
+        ("/api/fs/rename", json!({"path": outside, "name": "y"})),
+        (
+            "/api/fs/mkdir",
+            json!({"dir": format!("{m}/.."), "name": "y"}),
+        ),
+        (
+            "/api/fs/transfer",
+            json!({"paths": [format!("{m}/d")], "dest": "/tmp", "move": true}),
+        ),
+        (
+            "/api/fs/transfer",
+            json!({"paths": ["/etc/hostname"], "dest": m, "move": false}),
+        ),
+        ("/api/downloads", json!({"paths": ["/etc/hostname"]})),
+        (
+            "/api/libraries",
+            json!({"name": "x", "kind": "photos", "folders": ["/etc"]}),
+        ),
+    ] {
+        assert_eq!(
+            s.call("POST", uri, body.clone()).await.status,
+            403,
+            "{uri} {body}"
+        );
+    }
+    for name in ["../x", "a/b", "..", ""] {
+        assert_eq!(
+            s.call("POST", "/api/fs/mkdir", json!({"dir": m, "name": name}))
+                .await
+                .status,
+            400
+        );
+        assert_eq!(
+            s.call(
+                "POST",
+                "/api/fs/rename",
+                json!({"path": format!("{m}/d"), "name": name})
+            )
+            .await
+            .status,
+            400
+        );
+        let r = s
+            .call(
+                "POST",
+                "/api/fs/uploads",
+                json!({"dir": m, "name": name.replace("a/b", "a//b"), "size": 1}),
+            )
+            .await;
+        assert_eq!(r.status, 400, "{name}");
+    }
+    assert!(s.media.join("d").is_dir());
+    s.db.drop().await;
+}
+
+#[tokio::test]
+async fn chunked_upload_range_download_and_operations() {
+    let Some(s) = server(false).await else { return };
+    let m = s.media.to_str().unwrap().to_string();
+    let create = json!({"dir": m, "name": "new/sub/v.bin", "size": 10});
+    let id = s.ok("POST", "/api/fs/uploads", create.clone()).await["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let put = |offset: usize, data: &'static str| {
+        s.send(
+            Request::put(format!("/api/fs/uploads/{id}?offset={offset}"))
+                .body(Body::from(data))
+                .unwrap(),
+        )
+    };
+    assert_eq!(put(0, "01234").await.json()["done"], false);
+    assert_eq!(put(0, "01234").await.status, 409, "wrong offset");
+    assert_eq!(s.get(&format!("/api/fs/uploads/{id}")).await["offset"], 5);
+    assert!(s
+        .get(&format!(
+            "/api/fs/list?path={}",
+            enc(&s.media.join("new/sub"))
+        ))
+        .await["entries"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+    assert_eq!(put(5, "56789X").await.status, 400, "too much data");
+    assert_eq!(put(5, "56789").await.json()["done"], true);
+    let file = s.media.join("new/sub/v.bin");
+    assert_eq!(std::fs::read(&file).unwrap(), b"0123456789");
+    assert_eq!(
+        s.call("POST", "/api/fs/uploads", create).await.status,
+        409,
+        "no silent overwrite"
+    );
+
+    let get =
+        Request::get(format!("/api/fs/download?path={}", enc(&file))).header("range", "bytes=2-4");
+    let r = s.send(get.body(Body::empty()).unwrap()).await;
+    assert_eq!((r.status.as_u16(), r.body.as_slice()), (206, &b"234"[..]));
+    assert_eq!(r.headers["content-range"], "bytes 2-4/10");
+    assert!(r.headers["content-disposition"]
+        .to_str()
+        .unwrap()
+        .starts_with("attachment"));
+
+    s.ok(
+        "POST",
+        "/api/fs/rename",
+        json!({"path": file, "name": "w.bin"}),
+    )
+    .await;
+    s.ok(
+        "POST",
+        "/api/fs/transfer",
+        json!({"paths": [format!("{m}/new/sub")], "dest": m, "move": false}),
+    )
+    .await;
+    let copy = s.media.join("sub/w.bin");
+    wait(|| copy.exists()).await;
+    let url = s
+        .ok(
+            "POST",
+            "/api/downloads",
+            json!({"paths": [format!("{m}/new"), format!("{m}/sub")]}),
+        )
+        .await;
+    let r = s
+        .call("GET", url["url"].as_str().unwrap(), Value::Null)
+        .await;
+    assert_eq!(r.status, 200);
+    assert!(r.body.starts_with(b"PK") && r.body.windows(9).any(|w| w == b"sub/w.bin"));
+    s.ok(
+        "POST",
+        "/api/fs/delete",
+        json!({"paths": [format!("{m}/new")]}),
+    )
+    .await;
+    wait(|| !s.media.join("new").exists()).await;
+    assert!(copy.exists());
+    s.db.drop().await;
+}
+
+async fn wait(done: impl Fn() -> bool) {
+    for _ in 0..200 {
+        if done() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    panic!("timed out");
+}
+
+#[tokio::test]
+async fn photo_library() {
+    let Some(s) = server(false).await else { return };
+    let dir = s.media.join("photos");
+    jpeg(
+        &dir.join("2020/a.jpg"),
+        640,
+        480,
+        Some("2020:05:01 10:00:00"),
+        1,
+    );
+    jpeg(
+        &dir.join("2020/b.jpg"),
+        640,
+        480,
+        Some("2020:05:01 11:00:00"),
+        6,
+    );
+    jpeg(
+        &dir.join("2021/c.jpg"),
+        300,
+        300,
+        Some("2021:01:02 03:04:05"),
+        1,
+    );
+    std::fs::write(dir.join("broken.jpg"), "not an image").unwrap();
+    let lib = s.library("photos", "photos").await;
+
+    assert_eq!(
+        s.get("/api/photos/buckets").await,
+        json!([["2021-01-02", 1], ["2020-05-01", 2]])
+    );
+    let items = s
+        .get("/api/photos/items?from=2020-05-01&to=2020-05-01")
+        .await;
+    let b = &items[0];
+    assert_eq!(
+        (b["w"].as_i64(), b["h"].as_i64()),
+        (Some(480), Some(640)),
+        "auto-rotated"
+    );
+    assert!(b["p"].as_str().unwrap().len() > 20);
+    assert_eq!(items[1]["t"], "2020-05-01T10:00:00");
+    assert_eq!(
+        s.get(&format!("/api/libraries/{lib}/errors"))
+            .await
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    let (a, b) = (items[1]["id"].as_i64().unwrap(), b["id"].as_i64().unwrap());
+
+    // Photos of an undated day close the timeline or leave it, without losing their date.
+    let day = json!([{"from": "2021-01-02", "to": "2021-01-02"}]);
+    let undated = "/api/photos/undated";
+    let r = s
+        .call("PUT", undated, json!({"hidden": false, "rules": day}))
+        .await;
+    assert_eq!(r.status, 200);
+    let saved = s.get(undated).await;
+    assert_eq!(
+        (&saved["total"], &saved["rules"][0]["photos"]),
+        (&json!(1), &json!(1))
+    );
+    assert_eq!(
+        s.get("/api/photos/buckets").await,
+        json!([["2020-05-01", 2], ["0001-01-01", 1]])
+    );
+    let all = s
+        .get("/api/photos/items?from=0001-01-01&to=2020-05-01")
+        .await;
+    assert_eq!(
+        (all.as_array().unwrap().len(), &all[2]["t"]),
+        (3, &Value::Null)
+    );
+    s.call("PUT", undated, json!({"hidden": true, "rules": day}))
+        .await;
+    assert_eq!(
+        s.get("/api/photos/buckets").await,
+        json!([["2020-05-01", 2]])
+    );
+    assert_eq!(s.get("/api/photos/ids").await.as_array().unwrap().len(), 2);
+    for filter in [
+        "undated=true".to_string(),
+        format!("dir={}/2021", dir.display()),
+    ] {
+        assert_eq!(
+            s.get(&format!("/api/photos/buckets?{filter}")).await,
+            json!([["0001-01-01", 1]]),
+            "{filter}"
+        );
+    }
+    let bad = json!({"hidden": false, "rules": [{"from": "2021-01-02", "to": "2020-01-01"}]});
+    assert_eq!(s.call("PUT", undated, bad).await.status, 400);
+    // The rules also apply to photos indexed later.
+    jpeg(
+        &dir.join("2021/d.jpg"),
+        300,
+        300,
+        Some("2021:01:02 09:00:00"),
+        1,
+    );
+    s.scan(lib).await;
+    assert_eq!(s.get(undated).await["total"], 2);
+    // A corrected date beats the rules and survives a rescan.
+    let c = s.get("/api/photos/ids?undated=true").await[1][0].clone();
+    let dates = "/api/photos/dates";
+    let r = s
+        .ok(
+            "POST",
+            dates,
+            json!({"ids": [c], "source": "date", "date": "1999-03-04"}),
+        )
+        .await;
+    assert_eq!((&r["changed"], &r["written"]), (&json!(1), &json!(0)));
+    s.ok(
+        "POST",
+        &format!("/api/libraries/{lib}/scan"),
+        json!({"mode": "metadata"}),
+    )
+    .await;
+    s.idle().await;
+    let d = s.get(&format!("/api/photos/{c}")).await;
+    assert_eq!(d["corrected_at"], "1999-03-04T03:04:05");
+    assert_eq!(
+        (&d["taken_at"], &d["undated"]),
+        (&json!("2021-01-02T03:04:05"), &json!(false))
+    );
+    assert_eq!(s.get(undated).await["total"], 1);
+    // Nothing in the name to take a date from.
+    let r = s
+        .ok("POST", dates, json!({"ids": [c], "source": "name"}))
+        .await;
+    assert_eq!((&r["changed"], &r["skipped"]), (&json!(0), &json!(1)));
+    s.ok("POST", dates, json!({"ids": [c], "source": "file"}))
+        .await;
+    assert_eq!(s.get(undated).await["total"], 2);
+    assert_eq!(
+        s.call("POST", dates, json!({"ids": [c], "source": "date"}))
+            .await
+            .status,
+        400
+    );
+
+    // Written into the file itself, leaving the picture alone.
+    if std::process::Command::new("exiftool")
+        .arg("-ver")
+        .output()
+        .is_ok()
+    {
+        let file = dir.join("2021/IMG_20180203_040506 ñ.jpg");
+        std::fs::rename(dir.join("2021/d.jpg"), &file).unwrap();
+        let before = image::open(&file).unwrap();
+        s.scan(lib).await;
+        let id = s.get("/api/photos/ids?undated=true").await[0][0].clone();
+        let r = s
+            .ok(
+                "POST",
+                dates,
+                json!({"ids": [id], "source": "name", "write": true}),
+            )
+            .await;
+        assert_eq!((&r["written"], &r["failed"]), (&json!(1), &json!([])));
+        assert_eq!(before, image::open(&file).unwrap());
+        s.scan(lib).await;
+        let d = s.get(&format!("/api/photos/{id}")).await;
+        assert_eq!(d["taken_at"], "2018-02-03T04:05:06");
+        std::fs::write(&file, "damaged").unwrap();
+        let r = s
+            .ok(
+                "POST",
+                dates,
+                json!({"ids": [id], "source": "name", "write": true}),
+            )
+            .await;
+        assert_eq!(r["failed"].as_array().unwrap().len(), 1);
+        assert_eq!(std::fs::read(&file).unwrap(), b"damaged");
+        std::fs::remove_file(&file).unwrap();
+    } else {
+        eprintln!("exiftool is missing: not testing writes");
+        std::fs::remove_file(dir.join("2021/d.jpg")).unwrap();
+    }
+    s.scan(lib).await;
+    s.call("PUT", undated, json!({"hidden": false, "rules": []}))
+        .await;
+    assert_eq!(
+        s.get("/api/photos/buckets").await,
+        json!([["2021-01-02", 1], ["2020-05-01", 2]])
+    );
+    for size in ["sm", "md", "lg"] {
+        let r = s
+            .call("GET", &format!("/api/files/{a}/thumb/{size}"), Value::Null)
+            .await;
+        assert_eq!(
+            (r.status.as_u16(), &r.headers["content-type"]),
+            (200, &"image/webp".parse().unwrap())
+        );
+    }
+
+    s.ok(
+        "POST",
+        "/api/photos/favorite",
+        json!({"ids": [a], "favorite": true}),
+    )
+    .await;
+    assert_eq!(
+        s.get("/api/photos/ids?favorite=true").await,
+        json!([[a, false]])
+    );
+    let album = s
+        .ok(
+            "POST",
+            "/api/photos/albums",
+            json!({"name": "Trip", "ids": [a, b]}),
+        )
+        .await["id"]
+        .clone();
+    s.ok(
+        "DELETE",
+        &format!("/api/photos/albums/{album}/items"),
+        json!({"ids": [b]}),
+    )
+    .await;
+    assert_eq!(
+        s.get(&format!("/api/photos/buckets?album={album}")).await,
+        json!([["2020-05-01", 1]])
+    );
+    let folders = s
+        .get(&format!("/api/photos/folders?path={}", enc(&dir)))
+        .await;
+    assert_eq!(folders[0]["name"], "2020");
+    assert_eq!(folders[0]["count"], 2);
+    let q = format!("/api/photos/ids?dir={}", enc(&dir));
+    assert_eq!(s.get(&q).await, json!([]));
+    assert_eq!(
+        s.get(&format!("{q}&recursive=true"))
+            .await
+            .as_array()
+            .unwrap()
+            .len(),
+        3
+    );
+    assert_eq!(
+        s.get(&format!("/api/photos/{a}")).await["albums"][0]["name"],
+        "Trip"
+    );
+
+    // Renaming in the app keeps the photo's identity.
+    s.ok(
+        "POST",
+        "/api/fs/rename",
+        json!({"path": dir.join("2020"), "name": "May"}),
+    )
+    .await;
+    s.scan(lib).await;
+    assert_eq!(
+        s.get("/api/photos/ids?favorite=true").await,
+        json!([[a, false]])
+    );
+    // Deleted on disk: gone after a scan. Folder unavailable: nothing is lost.
+    std::fs::remove_file(dir.join("2021/c.jpg")).unwrap();
+    s.scan(lib).await;
+    assert_eq!(s.get("/api/photos/ids").await.as_array().unwrap().len(), 2);
+    std::fs::rename(&dir, s.media.join("unmounted")).unwrap();
+    s.scan(lib).await;
+    std::fs::create_dir(&dir).unwrap();
+    s.scan(lib).await;
+    assert_eq!(s.get("/api/photos/ids").await.as_array().unwrap().len(), 2);
+    s.db.drop().await;
+}
+
+#[tokio::test]
+async fn catalogue_pagination_progress_and_editing() {
+    let Some(s) = server(false).await else { return };
+    let dir = s.media.join("films");
+    std::fs::create_dir_all(&dir).unwrap();
+    // Not real videos: they must be listed anyway.
+    for i in 0..25 {
+        std::fs::write(
+            dir.join(format!("Film {:02} ({}).mkv", i, 1990 + i % 3)),
+            "x",
+        )
+        .unwrap();
+    }
+    s.library("movies", "films").await;
+    for sort in ["title", "added", "year", "rating"] {
+        let mut seen = std::collections::HashSet::new();
+        let mut cursor = String::new();
+        loop {
+            let v = s
+                .get(&format!(
+                    "/api/titles?category=movies&sort={sort}&limit=10{cursor}"
+                ))
+                .await;
+            for i in v["items"].as_array().unwrap() {
+                assert!(
+                    seen.insert(i["id"].as_i64().unwrap()),
+                    "duplicate in {sort}"
+                );
+            }
+            let Some(c) = v["next"].as_str() else { break };
+            cursor = format!("&cursor={c}");
+        }
+        assert_eq!(seen.len(), 25, "{sort}");
+    }
+    assert_eq!(
+        s.call(
+            "GET",
+            "/api/titles?category=movies&cursor=garbage",
+            Value::Null
+        )
+        .await
+        .status,
+        400
+    );
+
+    let first = s.get("/api/titles?category=movies&limit=1").await["items"][0]["id"]
+        .as_i64()
+        .unwrap();
+    let uri = format!("/api/titles/{first}");
+    let file = s.get(&uri).await["files"][0]["id"].as_i64().unwrap();
+    s.ok(
+        "PUT",
+        &format!("/api/files/{file}/progress"),
+        json!({"position_ms": 5000, "duration_ms": 100000}),
+    )
+    .await;
+    assert_eq!(s.get("/api/home").await["continue"][0]["file_id"], file);
+    s.ok(
+        "PUT",
+        &format!("/api/files/{file}/progress"),
+        json!({"position_ms": 95000, "duration_ms": 100000}),
+    )
+    .await;
+    let home = s.get("/api/home").await;
+    assert_eq!(home["continue"], json!([]));
+    assert_eq!(s.get(&uri).await["files"][0]["watched"], true);
+    assert_eq!(
+        s.get("/api/titles?category=movies&unwatched=true").await["total"],
+        24
+    );
+
+    s.ok(
+        "PATCH",
+        &uri,
+        json!({"title": "Señor Pelícano", "year": 2001, "genres": ["Comedy", ""]}),
+    )
+    .await;
+    let t = s.get(&uri).await;
+    assert_eq!(
+        (&t["title"], &t["locked"], &t["genres"]),
+        (&json!("Señor Pelícano"), &json!(true), &json!(["Comedy"]))
+    );
+    for q in ["senor", "pelic", "comedy", "pelicno"] {
+        assert_eq!(
+            s.get(&format!("/api/search?q={q}")).await["titles"][0]["id"],
+            first,
+            "{q}"
+        );
+    }
+    for q in ["%27%22%5C", "%21%21", "a%20%26%20%7C", "%25"] {
+        s.get(&format!("/api/search?q={q}")).await;
+    }
+    let r = s
+        .call("POST", &format!("{uri}/match"), json!({"tmdb_id": 1}))
+        .await;
+    assert_eq!(r.status, 400, "TMDB not configured");
+    s.db.drop().await;
+}
+
+#[tokio::test]
+async fn video_streaming_hls_and_subtitles() {
+    let Some(s) = server(false).await else { return };
+    let dir = s.media.join("tv/Show/Season 1");
+    std::fs::create_dir_all(&dir).unwrap();
+    let srt = s.media.join("x.srt");
+    std::fs::write(
+        &srt,
+        "1\n00:00:01,000 --> 00:00:02,000\nEmbedded\n\n2\n00:00:15,000 --> 00:00:16,000\nLate\n",
+    )
+    .unwrap();
+    for ep in 1..=2 {
+        let out = dir.join(format!("Show S01E0{ep}.mkv"));
+        if !ffmpeg(&[
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc=s=320x240:r=24:d=20",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=d=20",
+            "-i",
+            srt.to_str().unwrap(),
+            "-map",
+            "0",
+            "-map",
+            "1",
+            "-map",
+            "1",
+            "-map",
+            "2",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-pix_fmt",
+            "yuv420p",
+            "-g",
+            "48",
+            "-bf",
+            "2",
+            "-c:a",
+            "aac",
+            "-c:s",
+            "srt",
+            "-metadata:s:a:1",
+            "language=spa",
+            out.to_str().unwrap(),
+        ]) {
+            return;
+        }
+    }
+    std::fs::write(
+        dir.join("Show S01E01.es.srt"),
+        b"1\n00:00:03,000 --> 00:00:04,000\nma\xf1ana\n",
+    )
+    .unwrap();
+    s.library("shows", "tv").await;
+    let id = s.get("/api/titles?category=shows").await["items"][0]["id"]
+        .as_i64()
+        .unwrap();
+    let show = s.get(&format!("/api/titles/{id}")).await;
+    assert_eq!(show["episodes"].as_array().unwrap().len(), 2);
+    let ep1 = show["episodes"][0]["id"].clone();
+    let file = show["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["episode_id"] == ep1)
+        .unwrap()["id"]
+        .as_i64()
+        .unwrap();
+
+    let info = s.get(&format!("/api/files/{file}/playback")).await;
+    assert!((19_000..=21_000).contains(&info["duration_ms"].as_i64().unwrap()));
+    assert_eq!(info["audio"].as_array().unwrap().len(), 2);
+    assert_eq!(info["audio"][1]["language"], "spa");
+    assert!(info["mime"].as_str().unwrap().contains("avc1."), "{info}");
+    assert!(info["next"].is_i64() && info["previous"].is_null());
+    let subs = info["subtitles"].as_array().unwrap();
+    assert_eq!(subs.len(), 2);
+    for (sub, text) in subs.iter().zip(["Embedded", "mañana"]) {
+        let r = s
+            .call(
+                "GET",
+                &format!(
+                    "/api/files/{file}/subtitles/{}",
+                    sub["track"].as_str().unwrap()
+                ),
+                Value::Null,
+            )
+            .await;
+        assert!(String::from_utf8(r.body).unwrap().contains(text));
+    }
+    assert_eq!(
+        s.call("GET", &format!("/api/files/{file}/thumb/md"), Value::Null)
+            .await
+            .status,
+        200
+    );
+
+    for (options, transcoding) in [
+        (
+            json!({"start": 9, "audio": info["audio"][1]["index"]}),
+            false,
+        ),
+        (json!({"start": 9, "height": 144}), true),
+    ] {
+        let h = s
+            .ok("POST", &format!("/api/files/{file}/hls"), options)
+            .await;
+        assert_eq!(h["transcoding"], transcoding);
+        let start = h["start"].as_f64().unwrap();
+        // Keyframes every 2 s: a copy starts at 8, a conversion exactly at 9.
+        assert!(
+            (start - if transcoding { 9.0 } else { 8.0 }).abs() < 0.2,
+            "start {start}"
+        );
+        let url = h["url"].as_str().unwrap();
+        let mut text = String::new();
+        for _ in 0..100 {
+            text = String::from_utf8(s.call("GET", url, Value::Null).await.body).unwrap();
+            if text.contains("ENDLIST") {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        let total: f64 = text
+            .lines()
+            .filter_map(|l| {
+                l.strip_prefix("#EXTINF:")?
+                    .trim_end_matches(',')
+                    .parse::<f64>()
+                    .ok()
+            })
+            .sum();
+        assert!(
+            (total - (20.0 - start)).abs() < 0.6,
+            "{total} from {start}: {text}"
+        );
+        let seg = url.replace("index.m3u8", "seg00000.ts");
+        assert_eq!(s.call("GET", &seg, Value::Null).await.body[0], 0x47);
+        assert_eq!(
+            s.call("GET", &url.replace("index.m3u8", "..%2Fx"), Value::Null)
+                .await
+                .status,
+            404
+        );
+        s.ok("DELETE", url.trim_end_matches("/index.m3u8"), Value::Null)
+            .await;
+        assert_eq!(s.call("GET", url, Value::Null).await.status, 404);
+    }
+
+    s.ok(
+        "POST",
+        &format!("/api/titles/{id}/watched"),
+        json!({"watched": true, "episode_id": ep1}),
+    )
+    .await;
+    let home = s.get("/api/home").await;
+    assert_eq!(home["next_up"][0]["number"], 2);
+    s.db.drop().await;
+}
+
+#[tokio::test]
+async fn music_library() {
+    let Some(s) = server(false).await else { return };
+    let dir = s.media.join("music/Artist/Album");
+    std::fs::create_dir_all(&dir).unwrap();
+    for (n, ext) in [(1, "mp3"), (2, "flac"), (3, "m4a"), (4, "ogg"), (5, "wav")] {
+        let (track, title) = (format!("track={n}"), format!("title=Song {n}"));
+        let mut args = vec![
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=d=1",
+            "-metadata",
+            "artist=The Artist",
+            "-metadata",
+            "album=An Album",
+            "-metadata",
+            "genre=Rock",
+            "-metadata",
+            "date=1999",
+            "-metadata",
+            &track,
+            "-metadata",
+            &title,
+        ];
+        if ext == "ogg" {
+            args.extend(["-c:a", "libvorbis"]);
+        }
+        let out = dir.join(format!("0{n}.{ext}"));
+        args.push(out.to_str().unwrap());
+        if !ffmpeg(&args) {
+            return;
+        }
+    }
+    image::RgbImage::new(50, 50)
+        .save(dir.join("cover.png"))
+        .unwrap();
+    s.library("music", "music").await;
+    let artists = s.get("/api/music/artists").await;
+    assert_eq!(artists["items"][0]["name"], "The Artist", "{artists}");
+    let albums = s.get("/api/music/albums?sort=added").await;
+    let album = s
+        .get(&format!("/api/music/albums/{}", albums["items"][0]["id"]))
+        .await;
+    assert_eq!(
+        (&album["year"], &album["genre"]),
+        (&json!(1999), &json!("Rock"))
+    );
+    let tracks: Vec<i64> = album["tracks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["id"].as_i64().unwrap())
+        .collect();
+    assert_eq!(tracks.len(), 5, "{album}");
+    let cover = format!("/api/artwork/{}", album["cover"].as_str().unwrap());
+    assert_eq!(s.call("GET", &cover, Value::Null).await.status, 200);
+    assert_eq!(
+        s.call("GET", "/api/artwork/..%2F..%2Fpassword", Value::Null)
+            .await
+            .status,
+        404
+    );
+    let r = s
+        .call(
+            "GET",
+            &format!("/api/files/{}/stream?compatible=true", tracks[1]),
+            Value::Null,
+        )
+        .await;
+    assert_eq!(r.headers["content-type"], "audio/mp4");
+    assert_eq!(
+        s.get("/api/music/genres").await,
+        json!([{"name": "Rock", "tracks": 5}])
+    );
+    assert_eq!(
+        s.get("/api/music/tracks?genre=Rock&limit=2").await["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    let root = s.get("/api/music/folders").await["folders"][0]["path"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let sub = s
+        .get(&format!(
+            "/api/music/folders?path={}",
+            enc(std::path::Path::new(&root))
+        ))
+        .await;
+    assert_eq!(sub["folders"][0]["name"], "Artist");
+    assert_eq!(
+        s.get("/api/search?q=song").await["tracks"]
+            .as_array()
+            .unwrap()
+            .len(),
+        5
+    );
+    let artist = s
+        .get(&format!("/api/music/artists/{}", album["artist_id"]))
+        .await;
+    assert_eq!(artist["tracks"].as_array().unwrap().len(), 5);
+
+    let id = s
+        .ok("POST", "/api/music/playlists", json!({"name": "Mix"}))
+        .await["id"]
+        .clone();
+    let uri = format!("/api/music/playlists/{id}");
+    s.ok(
+        "POST",
+        &format!("{uri}/items"),
+        json!({"tracks": [tracks[2], tracks[0]]}),
+    )
+    .await;
+    s.ok(
+        "POST",
+        &format!("{uri}/items"),
+        json!({"tracks": [tracks[2]]}),
+    )
+    .await;
+    let order = |v: Value| {
+        v["tracks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["id"].as_i64().unwrap())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        order(s.get(&uri).await),
+        [tracks[2], tracks[0], tracks[2]],
+        "duplicates are allowed"
+    );
+    s.ok(
+        "PUT",
+        &format!("{uri}/items"),
+        json!({"tracks": [tracks[0], tracks[4]]}),
+    )
+    .await;
+    assert_eq!(order(s.get(&uri).await), [tracks[0], tracks[4]]);
+    s.db.drop().await;
+}
+
+#[tokio::test]
+async fn watcher_picks_up_changes() {
+    let Some(s) = server(false).await else { return };
+    let dir = s.media.join("live");
+    let id = s.library("photos", "live").await;
+    s.ok(
+        "PATCH",
+        &format!("/api/libraries/{id}"),
+        json!({"watch": true}),
+    )
+    .await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    jpeg(&dir.join("sub/new.jpg"), 50, 50, None, 1);
+    let count = |n: usize| {
+        let s = &s;
+        async move {
+            for _ in 0..100 {
+                if s.get("/api/photos/ids").await.as_array().unwrap().len() == n {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+            panic!("never reached {n} photos");
+        }
+    };
+    count(1).await;
+    std::fs::remove_dir_all(dir.join("sub")).unwrap();
+    count(0).await;
+    s.db.drop().await;
+}
+
+#[tokio::test]
+async fn tmdb_settings() {
+    let Some(s) = server(true).await else { return };
+    let uri = "/api/settings/tmdb";
+    let key = json!({ "key": TMDB_KEY });
+    for (method, uri) in [("GET", "/api/settings"), ("PUT", uri), ("DELETE", uri)] {
+        assert_eq!(s.call(method, uri, key.clone()).await.status, 401);
+    }
+    s.db.drop().await;
+
+    let Some(s) = server(false).await else { return };
+    std::fs::create_dir_all(s.media.join("movies")).unwrap();
+    let file = s.media.join("movies/Some Movie (2001).mp4");
+    let made = ffmpeg(&[
+        "-f",
+        "lavfi",
+        "-i",
+        "testsrc=d=1:s=64x64",
+        file.to_str().unwrap(),
+    ]);
+    if !made {
+        return;
+    }
+    s.library("movies", "movies").await;
+    let title =
+        || async { s.get("/api/titles?category=movies").await["items"][0]["title"].clone() };
+    assert_eq!(title().await, "Some Movie");
+    let tmdb = s.get("/api/settings").await["tmdb"].clone();
+    assert_eq!(
+        (&tmdb["configured"], &tmdb["hint"]),
+        (&json!(false), &Value::Null)
+    );
+
+    // Neither malformed keys nor ones TMDB refuses are stored.
+    for bad in ["", "nonsense", "ffffffffffffffffffffffffffffffff"] {
+        let r = s.call("PUT", uri, json!({ "key": bad })).await;
+        assert_eq!(r.status, 400, "{bad}");
+    }
+    let r = s.call("PUT", uri, json!({ "language": "x&y" })).await;
+    assert_eq!(r.status, 400);
+    assert_eq!(s.get("/api/system").await["tmdb"], false);
+
+    // A valid key is used at once and never sent back.
+    let r = s.call("PUT", uri, key).await;
+    assert_eq!((r.status.as_u16(), &r.json()["started"]), (200, &json!(1)));
+    s.idle().await;
+    assert_eq!(title().await, "Movie en-US");
+    let r = s.call("GET", "/api/settings", Value::Null).await;
+    assert!(!String::from_utf8_lossy(&r.body).contains(TMDB_KEY));
+    let tmdb = &r.json()["tmdb"];
+    assert_eq!(
+        (&tmdb["saved"], &tmdb["hint"]),
+        (&json!(true), &json!("cdef"))
+    );
+
+    // With a picture it can be featured on the home page.
+    let featured = || async { s.get("/api/home").await["featured"].clone() };
+    assert_eq!(featured().await, json!([]));
+    sqlx::query("UPDATE titles SET backdrop = 'x.webp'")
+        .execute(&s.db.pool)
+        .await
+        .unwrap();
+    s.app.invalidate();
+    let f = featured().await;
+    assert_eq!(
+        (&f[0]["title"], &f[0]["total"]),
+        (&json!("Movie en-US"), &json!(1))
+    );
+
+    // Another language refetches what was already matched.
+    s.ok("PUT", uri, json!({ "language": "es-ES" })).await;
+    s.idle().await;
+    assert_eq!(title().await, "Movie es-ES");
+    let stored = streaming_media::settings::load(&s.app.cfg, &s.db.pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        (stored.key.as_deref(), stored.language.as_str()),
+        (Some(TMDB_KEY), "es-ES")
+    );
+
+    let r = s.ok("DELETE", uri, Value::Null).await;
+    assert_eq!(r["tmdb"]["configured"], false);
+    assert_eq!(title().await, "Movie es-ES");
+    s.db.drop().await;
+}

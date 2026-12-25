@@ -1,2 +1,97 @@
-# streaming-media
-# streaming-media
+<img src="frontend/public/icon.svg" alt="" width="72">
+
+# Streaming Media
+
+Self-hosted server for movies, TV shows, documentaries, music and photos, with a file
+manager. Rust (axum, PostgreSQL, ffmpeg) and React.
+
+## Start with Docker
+
+Requires Docker Compose 2.20 or later.
+
+```sh
+cp .env.example .env      # set the media folders and passwords
+docker network create media-db
+docker compose --profile with-db up -d --build
+```
+
+Open `http://SERVER_IP:8096`. If `AUTH_PASSWORD` is empty, the generated password is in
+`docker compose logs app`. Then add your folders under **Libraries**.
+
+### Use an existing PostgreSQL container
+
+PostgreSQL 13 or later. Create a role and a database in it:
+
+```sh
+docker exec -it CONTAINER psql -U postgres \
+  -c "CREATE ROLE media LOGIN PASSWORD 'change-me'" \
+  -c "CREATE DATABASE media OWNER media"
+docker inspect CONTAINER --format '{{json .NetworkSettings.Networks}}'   # network name
+```
+
+In `.env`, set `DB_NETWORK` to that network and
+`DATABASE_URL=postgres://media:change-me@CONTAINER:5432/media`, then run
+`docker compose up -d --build` without the profile. Tables are created on startup.
+
+## Your files
+
+`MEDIA_MODE=ro` (default) mounts the media read-only: the server cannot modify anything.
+With `MEDIA_MODE=rw` the Files page can upload, rename, move and delete. Deleting there is
+permanent. Thumbnails, artwork and metadata are always stored in the `data` volume.
+
+## Password
+
+The password can be changed in *Settings*. From then on `AUTH_PASSWORD` is ignored. If you forget
+it, go back to `AUTH_PASSWORD` with:
+
+```sh
+docker compose exec postgres sh -c \
+  'psql -U "$POSTGRES_USER" "$POSTGRES_DB" -c "DELETE FROM settings WHERE key = '"'password_hash'"'"'
+docker compose restart app
+```
+
+## Access from outside
+
+The server listens on every interface of the host, protected by the password, over plain
+HTTP. Outside your network use a VPN such as Tailscale or WireGuard, or an HTTPS reverse
+proxy. The proxy must keep the `Host` header, send `X-Forwarded-Proto` and not buffer
+responses. Don't forward the port directly on your router.
+
+## Online metadata
+
+- **TMDB**: add your key and language in *Settings* for posters, plots and cast. The key is
+  checked, stored in the database and used at once. `TMDB_API_KEY` and `TMDB_LANGUAGE` are the
+  defaults while nothing is saved there. Without a key, titles, local `NAME-poster.jpg` images
+  and video frames are used.
+- **Music**: artist and album names are sent to MusicBrainz, Cover Art Archive, Wikidata and
+  Wikipedia. Set `MUSIC_METADATA=false` to disable it.
+
+## Notes
+
+- *Photos > Ignored dates* marks dates that mean nothing (such as the day of a bulk copy);
+  their photos go to the end of the timeline as "No date", or are left out of it.
+- Photo dates can be corrected from the selection bar or a photo's details. Corrections are
+  stored in the database; writing them into the files too requires `PHOTOS_MODE=rw`.
+- Camera RAW files are shown through their embedded preview.
+- Many folders can exceed the kernel's watch limit; Libraries then shows a warning. Raise it
+  with `sudo sysctl fs.inotify.max_user_watches=524288`.
+- Update: `docker compose --profile with-db up -d --build`.
+- Back up the database and the `data` volume.
+
+## Development
+
+Requires Rust, Node 20 or later, ffmpeg and PostgreSQL. `heif-convert` is needed for HEIC and
+`exiftool` to write dates into files.
+
+```sh
+cd backend && DATABASE_URL=postgres://... MEDIA_ROOTS=/path cargo run
+cd frontend && npm ci && npm run dev          # proxies /api to port 8096
+```
+
+```sh
+cd backend && TEST_DATABASE_URL=postgres://... cargo test && cargo clippy --all-targets
+cd frontend && npm test && npm run build
+```
+
+Database tests create and drop their own databases, and are skipped without
+`TEST_DATABASE_URL`.

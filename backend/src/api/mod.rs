@@ -1,0 +1,316 @@
+//! HTTP API and static frontend.
+mod auth;
+mod files;
+mod home;
+mod libraries;
+mod music;
+mod photos;
+mod playback;
+mod settings;
+mod titles;
+
+pub use auth::{load_password, Password};
+
+use crate::{
+    error::{ApiResult, AppError},
+    state::AppState,
+};
+use axum::{
+    extract::{DefaultBodyLimit, FromRequestParts, Request, State},
+    http::{header, request::Parts, HeaderValue, Method, StatusCode},
+    middleware::{self, Next},
+    response::{IntoResponse, Response},
+    routing::{delete, get, patch, post, put},
+    Json, Router,
+};
+use serde::de::DeserializeOwned;
+use serde_json::{json, Value};
+use std::{future::Future, path::PathBuf, sync::Arc};
+use tower::ServiceExt;
+use tower_http::{
+    compression::{
+        predicate::{DefaultPredicate, NotForContentType, Predicate},
+        CompressionLayer,
+    },
+    services::{ServeDir, ServeFile},
+};
+
+/// `Query` with JSON errors.
+pub struct Query<T>(pub T);
+impl<T: DeserializeOwned, S: Send + Sync> FromRequestParts<S> for Query<T> {
+    type Rejection = AppError;
+    async fn from_request_parts(parts: &mut Parts, s: &S) -> Result<Self, AppError> {
+        axum::extract::Query::from_request_parts(parts, s)
+            .await
+            .map(|q| Self(q.0))
+            .map_err(|e| AppError::bad(e.body_text()))
+    }
+}
+
+pub type JsonResult = ApiResult<Json<Value>>;
+
+pub fn ok() -> Json<Value> {
+    Json(json!({ "ok": true }))
+}
+
+/// Makes a query return each row as one JSON object.
+pub fn as_json(sql: &str) -> String {
+    format!("SELECT to_jsonb(x) FROM ({sql}) x")
+}
+
+/// Serves a value from the hot cache, computing it on a miss.
+pub async fn hot<F>(app: &AppState, key: String, compute: F) -> JsonResult
+where
+    F: Future<Output = ApiResult<Value>>,
+{
+    if let Some(v) = app.hot.get(&key).await {
+        return Ok(Json((*v).clone()));
+    }
+    let v = compute.await?;
+    app.hot.insert(key, Arc::new(v.clone())).await;
+    Ok(Json(v))
+}
+
+/// Path of an indexed file, re-validated against the media roots.
+pub async fn media_path(app: &AppState, id: i64) -> ApiResult<Arc<PathBuf>> {
+    if let Some(p) = app.paths.get(&id).await {
+        return Ok(p);
+    }
+    let raw: String = sqlx::query_scalar("SELECT path FROM files WHERE id = $1")
+        .bind(id)
+        .fetch_one(&app.db)
+        .await?;
+    let path = Arc::new(app.roots.existing(&raw)?);
+    app.paths.insert(id, path.clone()).await;
+    Ok(path)
+}
+
+/// Limits page sizes requested by clients.
+pub fn page(limit: Option<i64>) -> i64 {
+    limit.unwrap_or(60).clamp(1, 500)
+}
+
+pub fn router(app: AppState) -> Router {
+    let private = Router::new()
+        .route("/events", get(home::events))
+        .route("/home", get(home::home))
+        .route("/search", get(home::search))
+        .route("/system", get(home::system))
+        .route("/settings", get(settings::get))
+        .route("/auth/password", post(auth::change_password))
+        .route(
+            "/settings/tmdb",
+            put(settings::set_tmdb).delete(settings::remove_tmdb_key),
+        )
+        // libraries
+        .route("/libraries", get(libraries::list).post(libraries::create))
+        .route(
+            "/libraries/{id}",
+            patch(libraries::update).delete(libraries::remove),
+        )
+        .route(
+            "/libraries/{id}/scan",
+            post(libraries::scan).delete(libraries::cancel),
+        )
+        .route("/libraries/{id}/errors", get(libraries::errors))
+        // movies, shows, documentaries
+        .route("/titles", get(titles::list))
+        .route("/titles/genres", get(titles::genres))
+        .route("/titles/{id}", get(titles::detail).patch(titles::edit))
+        .route(
+            "/titles/{id}/match",
+            get(titles::candidates).post(titles::fix_match),
+        )
+        .route("/titles/{id}/refresh", post(titles::refresh))
+        .route("/titles/{id}/watched", post(titles::watched))
+        .route("/titles/{id}/poster", put(titles::poster))
+        // files
+        .route("/files/{id}/playback", get(playback::info))
+        .route("/files/{id}/stream", get(playback::stream))
+        .route("/files/{id}/thumb/{size}", get(playback::thumb))
+        .route("/files/{id}/subtitles/{track}", get(playback::subtitles))
+        .route("/files/{id}/progress", put(playback::progress))
+        .route("/files/{id}/hls", post(playback::hls_start))
+        .route(
+            "/hls/{id}",
+            post(playback::hls_ping).delete(playback::hls_stop),
+        )
+        .route("/hls/{id}/{file}", get(playback::hls_file))
+        .route("/artwork/{name}", get(playback::artwork))
+        // music
+        .route("/music/artists", get(music::artists))
+        .route("/music/artists/{id}", get(music::artist))
+        .route("/music/albums", get(music::albums))
+        .route(
+            "/music/albums/{id}",
+            get(music::album).patch(music::edit_album),
+        )
+        .route(
+            "/music/albums/{id}/match",
+            get(music::candidates).post(music::fix_match),
+        )
+        .route("/music/albums/{id}/cover", put(music::cover))
+        .route("/music/tracks", get(music::tracks))
+        .route("/music/genres", get(music::genres))
+        .route("/music/folders", get(music::folders))
+        .route(
+            "/music/playlists",
+            get(music::playlists).post(music::create_playlist),
+        )
+        .route(
+            "/music/playlists/{id}",
+            get(music::playlist)
+                .patch(music::rename_playlist)
+                .delete(music::delete_playlist),
+        )
+        .route(
+            "/music/playlists/{id}/items",
+            post(music::add_to_playlist).put(music::set_playlist),
+        )
+        // photos
+        .route("/photos/buckets", get(photos::buckets))
+        .route("/photos/items", get(photos::items))
+        .route("/photos/ids", get(photos::ids))
+        .route("/photos/folders", get(photos::folders))
+        .route("/photos/favorite", post(photos::favorite))
+        .route(
+            "/photos/albums",
+            get(photos::albums).post(photos::create_album),
+        )
+        .route(
+            "/photos/albums/{id}",
+            patch(photos::rename_album).delete(photos::delete_album),
+        )
+        .route(
+            "/photos/albums/{id}/items",
+            post(photos::add_to_album).delete(photos::remove_from_album),
+        )
+        .route(
+            "/photos/undated",
+            get(photos::undated).put(photos::set_undated),
+        )
+        .route("/photos/writable", get(photos::writable))
+        .route("/photos/dates", post(photos::set_dates))
+        .route("/photos/{id}", get(photos::detail))
+        // file manager
+        .route("/fs/roots", get(files::roots))
+        .route("/fs/list", get(files::list))
+        .route("/fs/mkdir", post(files::mkdir))
+        .route("/fs/rename", post(files::rename))
+        .route("/fs/transfer", post(files::transfer))
+        .route("/fs/delete", post(files::delete))
+        .route("/fs/ops/{id}", delete(files::cancel_op))
+        .route("/fs/download", get(files::download))
+        .route("/fs/uploads", post(files::upload_create))
+        .route(
+            "/fs/uploads/{id}",
+            put(files::upload_chunk)
+                .get(files::upload_status)
+                .delete(files::upload_cancel)
+                // Chunks are streamed to disk and bounded by the declared size.
+                .layer(DefaultBodyLimit::disable()),
+        )
+        .route("/downloads", post(files::prepare_zip))
+        .route("/downloads/{id}", get(files::zip))
+        .route_layer(middleware::from_fn_with_state(app.clone(), auth::require));
+
+    let api = Router::new()
+        .route("/health", get(home::health))
+        .route("/auth/me", get(auth::me))
+        .route("/auth/login", post(auth::login))
+        .route("/auth/logout", post(auth::logout))
+        .merge(private)
+        .fallback(|| async { AppError::NotFound })
+        .layer(DefaultBodyLimit::max(25 << 20))
+        .layer(middleware::from_fn(same_origin));
+
+    // Media is already compressed, and compressing it would break Range requests.
+    let compression = CompressionLayer::new().compress_when(
+        DefaultPredicate::new()
+            .and(NotForContentType::const_new("video/"))
+            .and(NotForContentType::const_new("audio/"))
+            .and(NotForContentType::const_new("application/zip"))
+            .and(NotForContentType::const_new("application/octet-stream")),
+    );
+
+    Router::new()
+        .nest("/api", api)
+        .fallback(frontend)
+        .layer(compression)
+        .layer(middleware::from_fn(security_headers))
+        .with_state(app)
+}
+
+/// Rejects state-changing requests sent by other sites.
+async fn same_origin(req: Request, next: Next) -> Response {
+    let safe = matches!(*req.method(), Method::GET | Method::HEAD | Method::OPTIONS);
+    if !safe {
+        let header = |n| {
+            req.headers()
+                .get(n)
+                .and_then(|v: &HeaderValue| v.to_str().ok())
+        };
+        if let (Some(origin), Some(host)) = (header(header::ORIGIN), header(header::HOST)) {
+            let origin_host = origin.split_once("://").map_or(origin, |(_, h)| h);
+            if origin_host != host {
+                return AppError::Forbidden("Cross-origin request rejected".into()).into_response();
+            }
+        }
+    }
+    next.run(req).await
+}
+
+async fn security_headers(req: Request, next: Next) -> Response {
+    let mut res = next.run(req).await;
+    let h = res.headers_mut();
+    h.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    h.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+    h.insert(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("same-origin"),
+    );
+    h.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static(
+            "default-src 'self'; img-src 'self' data: blob: https://image.tmdb.org \
+             https://coverartarchive.org https://archive.org https://*.archive.org; \
+             media-src 'self' blob:; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; \
+             object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+        ),
+    );
+    res
+}
+
+/// Serves the compiled single-page application.
+async fn frontend(State(app): State<AppState>, req: Request) -> Response {
+    let dir = &app.cfg.static_dir;
+    let hashed = req.uri().path().starts_with("/assets/");
+    let service = ServeDir::new(dir)
+        .append_index_html_on_directories(true)
+        .fallback(ServeFile::new(dir.join("index.html")));
+    match service.oneshot(req).await {
+        Ok(res) => {
+            let is_html = res
+                .headers()
+                .get(header::CONTENT_TYPE)
+                .is_some_and(|t| t.as_bytes().starts_with(b"text/html"));
+            if hashed && is_html {
+                // A stale asset name must not be answered (and cached) as HTML.
+                return StatusCode::NOT_FOUND.into_response();
+            }
+            let cache = if hashed {
+                "public, max-age=31536000, immutable"
+            } else {
+                "no-cache"
+            };
+            let mut res = res.map(axum::body::Body::new).into_response();
+            res.headers_mut()
+                .insert(header::CACHE_CONTROL, HeaderValue::from_static(cache));
+            res
+        }
+        Err(never) => match never {},
+    }
+}

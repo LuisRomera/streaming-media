@@ -1,0 +1,300 @@
+export type Category = "movies" | "shows" | "documentaries";
+export type LibraryKind = Category | "music" | "photos";
+
+export interface Job {
+  library_id: number;
+  phase: string;
+  status: "running" | "done" | "error" | "cancelled";
+  done: number;
+  total: number;
+  errors: number;
+  current: string;
+  message: string | null;
+}
+
+export interface Library {
+  id: number;
+  name: string;
+  kind: LibraryKind;
+  watch: boolean;
+  last_scan_at: string | null;
+  folders: string[];
+  files: number;
+  bytes: number;
+  errors: number;
+  job: Job | null;
+}
+
+export interface TmdbSettings {
+  configured: boolean;
+  /** Saved from the web page rather than set in the server's environment. */
+  saved: boolean;
+  hint: string | null;
+  language: string;
+}
+
+export interface SystemInfo {
+  version: string;
+  tmdb: boolean;
+  music_metadata: boolean;
+  ffmpeg: boolean;
+  auth_enabled: boolean;
+  watch_errors: string[];
+  counts: Record<"movies" | "shows" | "documentaries" | "tracks" | "photos" | "bytes", number>;
+}
+
+export interface Card {
+  id: number;
+  kind: "movie" | "show";
+  category: Category;
+  title: string;
+  year: number;
+  rating: number;
+  poster: string | null;
+  match_state: string;
+  total: number;
+  watched: number;
+  thumb_file: number | null;
+}
+
+export interface Page<T> {
+  items: T[];
+  next: string | null;
+  total?: number | null;
+}
+
+export interface Playable {
+  file_id: number;
+  position_ms: number;
+  duration_ms: number;
+  title_id: number;
+  title: string;
+  kind: "movie" | "show";
+  poster: string | null;
+  backdrop: string | null;
+  season: number | null;
+  number: number | null;
+  episode: string | null;
+  still: string | null;
+}
+
+export interface MediaStream {
+  index: number;
+  kind: string;
+  codec: string;
+  width: number | null;
+  height: number | null;
+  hdr: boolean;
+  channels: number | null;
+  language: string | null;
+  title: string | null;
+  default: boolean;
+}
+
+export interface TitleFile {
+  id: number;
+  path: string;
+  size: number;
+  duration_ms: number;
+  streams: MediaStream[];
+  error: string | null;
+  episode_id: number | null;
+  quality: string | null;
+  position_ms: number;
+  watched: boolean;
+}
+
+export interface Episode {
+  id: number;
+  season: number;
+  number: number;
+  name: string | null;
+  overview: string | null;
+  still: string | null;
+  air_date: string | null;
+  runtime: number | null;
+  rating: number | null;
+}
+
+export interface Title {
+  id: number;
+  category: Category;
+  kind: "movie" | "show";
+  parsed_title: string;
+  parsed_year: number | null;
+  title: string;
+  original_title: string | null;
+  year: number;
+  overview: string | null;
+  tagline: string | null;
+  runtime: number | null;
+  rating: number;
+  certification: string | null;
+  release_date: string | null;
+  genres: string[];
+  cast: { name: string; role: string | null; photo: string | null }[];
+  poster: string | null;
+  backdrop: string | null;
+  tmdb_id: number | null;
+  match_state: string;
+  locked: boolean;
+  seasons: { number: number; name: string | null; overview: string | null; poster: string | null }[];
+  episodes: Episode[];
+  files: TitleFile[];
+}
+
+export interface Playback {
+  id: number;
+  name: string;
+  size: number;
+  duration_ms: number;
+  title: {
+    id: number;
+    title: string;
+    kind: string;
+    year: number;
+    poster: string | null;
+    season: number | null;
+    number: number | null;
+    episode: string | null;
+  } | null;
+  mime: string;
+  video: MediaStream | null;
+  audio: MediaStream[];
+  subtitles: {
+    track: string;
+    stream?: number;
+    language?: string | null;
+    title: string | null;
+    codec?: string;
+    burn: boolean;
+    forced: boolean;
+    default: boolean;
+  }[];
+  position_ms: number;
+  watched: boolean;
+  previous: number | null;
+  next: number | null;
+}
+
+export interface Artist {
+  id: number;
+  name: string;
+  image: string | null;
+  cover: string | null;
+  albums: number;
+}
+
+export interface Album {
+  id: number;
+  title: string;
+  year: number;
+  genre: string | null;
+  cover: string | null;
+  artist_id: number;
+  artist: string;
+}
+
+export interface Track {
+  id: number;
+  title: string;
+  track_no: number;
+  disc_no: number;
+  year: number;
+  genre: string | null;
+  artist_id: number;
+  artist: string;
+  album_id: number;
+  album: string;
+  cover: string | null;
+  duration_ms: number;
+  ext: string | null;
+}
+
+export interface Playlist {
+  id: number;
+  name: string;
+  tracks: number;
+  duration_ms: number;
+  cover: string | null;
+}
+
+/** Compact timeline item, see `ITEM` in the backend. */
+export interface Photo {
+  id: number;
+  /** Capture date; null for undated photos. */
+  t: string | null;
+  w: number;
+  h: number;
+  p: string | null;
+  v: boolean;
+  d: number;
+  f: boolean;
+}
+
+export interface PhotoFilter {
+  album?: number;
+  favorite?: boolean;
+  dir?: string;
+  recursive?: boolean;
+  video?: boolean;
+  undated?: boolean;
+}
+
+export interface UndatedPhotos {
+  hidden: boolean;
+  total: number;
+  rules: { from: string; to: string; photos: number }[];
+}
+
+export interface PhotoAlbum {
+  id: number;
+  name: string;
+  count: number;
+  start: string | null;
+  finish: string | null;
+  cover: number | null;
+}
+
+export interface Folder {
+  path: string;
+  name: string;
+  count: number;
+  cover: number | null;
+}
+
+export interface FsEntry {
+  name: string;
+  path: string;
+  is_dir: boolean;
+  is_symlink: boolean;
+  size: number;
+  modified: number | null;
+  kind: string;
+}
+
+export interface Featured {
+  id: number;
+  kind: "movie" | "show";
+  title: string;
+  year: number;
+  rating: number;
+  runtime: number | null;
+  genres: string[];
+  overview: string;
+  poster: string | null;
+  backdrop: string;
+  total: number;
+  file_id: number | null;
+}
+
+export interface Home {
+  featured: Featured[];
+  continue: Playable[];
+  next_up: Playable[];
+  movies: Card[];
+  shows: Card[];
+  documentaries: Card[];
+  albums: Album[];
+  photos: Photo[];
+}
