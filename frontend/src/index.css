@@ -1,0 +1,182 @@
+@import "tailwindcss";
+@import "@fontsource-variable/inter/wght.css";
+
+@theme {
+  --font-sans: "Inter Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --color-bg: #18191c;
+  --color-side: #131417;
+  --color-panel: #212327;
+  --color-raised: #2c2f34;
+  --color-line: #3c4046;
+  --color-ink: #eceef1;
+  --color-soft: #b6bac1;
+  --color-faint: #90959e;
+  --color-tint: #263850;
+  --color-accent: #8ab4f8;
+  --color-accent-ink: #0c2347;
+  --color-danger: #f2938c;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+  body {
+    @apply bg-bg text-ink antialiased;
+    overflow: hidden;
+    -webkit-tap-highlight-color: transparent;
+  }
+  button:not(:disabled),
+  [role="button"] {
+    cursor: pointer;
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+  }
+  :root {
+    --gutter: 1rem;
+    --header: 3.5rem;
+    --side: 0rem;
+  }
+  @media (width >= 64rem) {
+    :root {
+      --gutter: 2.25rem;
+      /* The side menu takes the place of the header. */
+      --header: 0rem;
+      --side: 14.5rem;
+    }
+  }
+  * {
+    scrollbar-color: #4a4e55 transparent;
+  }
+  dialog {
+    margin: auto;
+    color: inherit;
+  }
+  dialog::backdrop {
+    background: rgb(10 11 13 / 0.65);
+  }
+  input[type="range"] {
+    accent-color: var(--color-accent);
+  }
+}
+
+@layer utilities {
+  .display {
+    font-weight: 500;
+    letter-spacing: -0.02em;
+    line-height: 1.2;
+  }
+  /* Cancels the page's padding, for pictures that reach the edges of the window. */
+  .bleed {
+    margin-inline: calc(var(--gutter) * -1);
+    padding-inline: var(--gutter);
+  }
+  /* Range input with its filled part, given by --fill. */
+  .slider {
+    appearance: none;
+    height: 1.25rem;
+    background: linear-gradient(var(--color-accent), var(--color-accent)) 0 50% / var(--fill) 5px no-repeat,
+      linear-gradient(rgb(236 238 241 / 0.2), rgb(236 238 241 / 0.2)) 0 50% / 100% 5px no-repeat;
+    cursor: pointer;
+  }
+  .slider::-webkit-slider-thumb {
+    appearance: none;
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background: var(--color-ink);
+  }
+  .slider::-moz-range-thumb {
+    width: 14px;
+    height: 14px;
+    border: 0;
+    border-radius: 50%;
+    background: var(--color-ink);
+  }
+  .fade-in {
+    animation: slide-in-fade 0.5s ease-out;
+  }
+  .menu-in {
+    animation: menu-in 0.12s ease-out;
+  }
+  .sheet-in {
+    animation: sheet-in 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  .backdrop-in {
+    animation: slide-in-fade 0.2s ease-out;
+  }
+  .no-scrollbar {
+    scrollbar-width: none;
+  }
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+video::cue {
+  background: rgb(0 0 0 / 0.6);
+  font-family: var(--font-sans);
+}
+
+/* Slideshow transitions and optional motion. */
+@keyframes slide-in-fade {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes menu-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+@keyframes sheet-in {
+  from {
+    transform: translateY(100%);
+  }
+}
+@keyframes slide-in-push {
+  from {
+    transform: translateX(100%);
+  }
+}
+@keyframes slide-in-zoom {
+  from {
+    opacity: 0;
+    transform: scale(1.12);
+  }
+}
+@keyframes pan-a {
+  from {
+    transform: scale(1);
+  }
+  to {
+    transform: scale(1.09) translate(1.5%, -1%);
+  }
+}
+@keyframes pan-b {
+  from {
+    transform: scale(1.09) translate(-1.5%, 1%);
+  }
+  to {
+    transform: scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    transition-duration: 0.01ms !important;
+  }
+  .fade-in,
+  .menu-in,
+  .sheet-in,
+  .backdrop-in {
+    animation: none;
+  }
+}

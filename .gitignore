@@ -1,0 +1,10 @@
+.env
+.env.*
+!.env.example
+data/
+target/
+node_modules/
+dist/
+*.log
+.vite/
+*.tsbuildinfo
