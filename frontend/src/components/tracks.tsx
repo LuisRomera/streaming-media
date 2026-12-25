@@ -61,13 +61,15 @@ interface Props {
   tracks: Track[];
   /** Show track numbers instead of covers (inside an album). */
   numbered?: boolean;
+  /** Without the column of the album. */
+  brief?: boolean;
   onEnd?: () => void;
   onRemove?: (index: number) => void;
   onMove?: (from: number, to: number) => void;
 }
 
 /** Virtualised track list; clicking a row plays the list from there. */
-export function TrackList({ tracks, numbered, onEnd, onRemove, onMove }: Props) {
+export function TrackList({ tracks, numbered, brief, onEnd, onRemove, onMove }: Props) {
   const playingId = useMusic((s) => currentTrack(s)?.id);
   const playing = useMusic((s) => s.playing);
   const navigate = useNavigate();
@@ -129,7 +131,7 @@ export function TrackList({ tracks, numbered, onEnd, onRemove, onMove }: Props) 
                   {t.artist}
                 </Link>
               </div>
-              {!numbered && (
+              {!numbered && !brief && (
                 <Link
                   to={`/music/album/${t.album_id}`}
                   className="hidden w-1/3 truncate text-sm text-faint hover:text-ink md:block"

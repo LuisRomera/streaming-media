@@ -36,8 +36,12 @@ In `.env`, set `DB_NETWORK` to that network and
 ## Your files
 
 `MEDIA_MODE=ro` (default) mounts the media read-only: the server cannot modify anything.
-With `MEDIA_MODE=rw` the Files page can upload, rename, move and delete. Deleting there is
-permanent. Thumbnails, artwork and metadata are always stored in the `data` volume.
+With `MEDIA_MODE=rw` the Files page can upload, rename, move and delete. Thumbnails, artwork and
+metadata are always stored in the `data` volume.
+
+What you delete goes to **Trash** for 30 days, with its favorites, albums, playlists and progress,
+and can be put back where it was. It is kept in a hidden folder, `.smtrash`, of the same media
+folder, so it takes up space until it is deleted for good.
 
 ## Password
 
@@ -65,18 +69,32 @@ responses. Don't forward the port directly on your router.
   and video frames are used.
 - **Music**: artist and album names are sent to MusicBrainz, Cover Art Archive, Wikidata and
   Wikipedia. Set `MUSIC_METADATA=false` to disable it.
+- **OpenSubtitles**: to download subtitles, create a free account and an API key at
+  [opensubtitles.com](https://www.opensubtitles.com/consumers) and write them in *Settings* with
+  your languages. When a video has no subtitles in the first of them, they are looked for the first
+  time you open it; you can also choose others in the player. They are stored in the database, not
+  next to your files. The free account has a daily limit of downloads. The server sends the title,
+  the year and a fingerprint of the file.
 
 ## Notes
 
+- **Skip intro**: the server listens to the first ten minutes of the episodes of each season and looks
+  for the part that repeats. It needs at least two episodes and works in the background after each
+  scan. Set `DETECT_INTROS=false` to disable it.
+- **Live Photos**: a photo and a clip of six seconds or less with the same name in the same folder are
+  shown as one.
+- *Music > For you* has the history and the playlists that fill themselves, the same in the web and the
+  apps. A song counts after 20 seconds, or half of it if it is shorter.
 - *Photos > Ignored dates* marks dates that mean nothing (such as the day of a bulk copy);
   their photos go to the end of the timeline as "No date", or are left out of it.
 - Photo dates can be corrected from the selection bar or a photo's details. Corrections are
-  stored in the database; writing them into the files too requires `PHOTOS_MODE=rw`. So does copying photos from the iPhone app (see `apple/README.md`).
+  stored in the database; writing them into the files too requires `PHOTOS_MODE=rw`. So does copying
+  photos from the iPhone app (see `apple/README.md`).
 - *Photos > Map* groups the photos by where they were taken. The browser asks OpenStreetMap for
   the map itself, so its servers see your address and the area you look at. Your photos aren't sent.
 - *Photos > Duplicates* lists files with exactly the same content. You choose which copy stays;
-  nothing is deleted without asking. The server compares both files byte by byte before deleting
-  one, and the kept file inherits its albums and favorite. Requires `PHOTOS_MODE=rw`.
+  nothing is deleted without asking. The server compares both files byte by byte before moving
+  one to Trash, and the kept file inherits its albums and favorite. Requires `PHOTOS_MODE=rw`.
 - *Share with a link*, in the menu of an album, creates an address (`/s/...`) that shows only that
   album, without a password, for the time you choose. You can stop it earlier. It uses the address
   you have open, so to share it outside home open the web with your public one. Photos are sent

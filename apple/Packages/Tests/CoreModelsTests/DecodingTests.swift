@@ -138,6 +138,21 @@ struct DecodingTests {
         #expect(old.version != nil && old.version != new.version && old.turned(to: 90).turned(to: 180).version == old.version && photo.version == nil)
     }
 
+    /// Answers of the trash, the history, the subtitles and Live Photos.
+    @Test func newerServers() throws {
+        let trash = try decode(Trash.self, "trash")
+        let item = try #require(trash.items.first), deleted = try #require(ServerDate.instant(item.deletedAt))
+        #expect(trash.days == 30 && trash.items.count == 2 && item.isDir && item.daysLeft(deleted) == 30 && item.daysLeft(.distantFuture) == 0)
+        #expect(try decode(MusicHistory.self, "music_history").recent.isEmpty == false && decode([Mix].self, "mixes").first?.id == "recent" && decode(MixDetail.self, "mix").tracks.isEmpty == false)
+        let info = try decode(Playback.self, "playback_intro"), intro = try #require(info.intro)
+        #expect(intro.contains(Double(intro.startMs) / 1000) && !intro.contains(intro.end - 0.5) && info.subtitleSearch?.available == true)
+        #expect(info.subtitles.contains { $0.downloaded == true && $0.track.hasPrefix("db-") })
+        #expect(try decode([FoundSubtitle].self, "subtitle_search").isEmpty == false)
+        #expect(try decode(Playback.self, "playback").intro == nil)
+        #expect(try decode([Photo].self, "photo_live").contains { $0.motion != nil && !$0.isVideo })
+        #expect(Formatting.sameLanguage("spa", "es") && Formatting.sameLanguage("pt-BR", "por") && !Formatting.sameLanguage("en", "es") && !Formatting.sameLanguage(nil, nil))
+    }
+
     @Test func dates() throws {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = try #require(TimeZone(identifier: "UTC"))

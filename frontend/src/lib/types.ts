@@ -33,6 +33,22 @@ export interface TmdbSettings {
   language: string;
 }
 
+export interface SubtitleSettings {
+  configured: boolean;
+  saved: boolean;
+  hint: string | null;
+  /** Account used for a larger daily quota. */
+  username: string | null;
+  languages: string[];
+  auto: boolean;
+}
+
+export interface ServerSettings {
+  tmdb: TmdbSettings;
+  /** Missing in older servers. */
+  subtitles?: SubtitleSettings;
+}
+
 export interface SystemInfo {
   version: string;
   tmdb: boolean;
@@ -144,6 +160,33 @@ export interface Title {
   files: TitleFile[];
 }
 
+export interface SubtitleTrack {
+  track: string;
+  stream?: number;
+  language?: string | null;
+  title: string | null;
+  codec?: string;
+  burn: boolean;
+  forced: boolean;
+  default: boolean;
+  /** Comes from OpenSubtitles, so it can be removed. */
+  downloaded?: boolean;
+  hearing_impaired?: boolean;
+}
+
+/** Subtitles offered by OpenSubtitles. */
+export interface FoundSubtitle {
+  id: number;
+  language: string;
+  release: string;
+  downloads: number;
+  hearing_impaired: boolean;
+  trusted: boolean;
+  /** Made for exactly this file. */
+  exact: boolean;
+  automatic: boolean;
+}
+
 export interface Playback {
   id: number;
   /** Clockwise turn to show the video with. */
@@ -164,16 +207,10 @@ export interface Playback {
   mime: string;
   video: MediaStream | null;
   audio: MediaStream[];
-  subtitles: {
-    track: string;
-    stream?: number;
-    language?: string | null;
-    title: string | null;
-    codec?: string;
-    burn: boolean;
-    forced: boolean;
-    default: boolean;
-  }[];
+  subtitles: SubtitleTrack[];
+  /** `auto`: this video has none in the user's languages and they haven't been looked for yet. */
+  subtitle_search?: { available: boolean; languages: string[]; auto: boolean };
+  intro?: { start_ms: number; end_ms: number } | null;
   position_ms: number;
   watched: boolean;
   previous: number | null;
@@ -222,6 +259,39 @@ export interface Playlist {
   cover: string | null;
 }
 
+export interface MusicHistory {
+  recent: Track[];
+  top: Track[];
+  albums: Album[];
+}
+
+/** Playlist that fills itself. */
+export interface Mix {
+  id: string;
+  name: string;
+  tracks: number;
+  cover: string | null;
+}
+
+export interface TrashItem {
+  id: string;
+  path: string;
+  name: string;
+  dir: string;
+  is_dir: boolean;
+  size: number;
+  files: number;
+  deleted_at: string;
+  expires_at: string;
+  kind: string;
+}
+
+export interface Trash {
+  items: TrashItem[];
+  size: number;
+  days: number;
+}
+
 /** Compact timeline item, see `ITEM` in the backend. */
 export interface Photo {
   id: number;
@@ -235,6 +305,8 @@ export interface Photo {
   f: boolean;
   /** Clockwise turn; `w` and `h` already include it. */
   r: number;
+  /** Clip of a Live Photo. */
+  l?: number | null;
 }
 
 export interface PhotoFilter {

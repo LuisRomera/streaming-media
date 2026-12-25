@@ -1,6 +1,6 @@
 import { QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { SearchX } from "lucide-react";
-import { Component, lazy, Suspense, type ComponentType, type ReactNode } from "react";
+import { Component, lazy, Suspense, useEffect, type ComponentType, type ReactNode } from "react";
 import { createBrowserRouter, Outlet, RouterProvider } from "react-router";
 import { Layout } from "./components/Layout";
 import { Slideshow } from "./components/Slideshow";
@@ -16,10 +16,13 @@ function page<M extends Record<string, unknown>>(load: () => Promise<M>, name: k
 }
 const photos = () => import("./pages/Photos");
 const musicPages = () => import("./pages/Music");
-const Titles = lazy(async () => ({ default: (await import("./pages/Titles")).Titles }));
-const TitleDetail = page(() => import("./pages/TitleDetail"), "TitleDetail");
+const titles = () => import("./pages/Titles");
+const titleDetail = () => import("./pages/TitleDetail");
+const Titles = lazy(async () => ({ default: (await titles()).Titles }));
+const TitleDetail = page(titleDetail, "TitleDetail");
 const Watch = page(() => import("./pages/Watch"), "Watch");
 const Files = page(() => import("./pages/Files"), "Files");
+const Trash = page(() => import("./pages/Trash"), "Trash");
 const Libraries = page(() => import("./pages/Libraries"), "Libraries");
 const Settings = page(() => import("./pages/Settings"), "Settings");
 const Search = page(() => import("./pages/Search"), "Search");
@@ -38,6 +41,8 @@ const MusicLayout = page(musicPages, "MusicLayout");
 const Albums = page(musicPages, "Albums");
 const Artists = page(musicPages, "Artists");
 const Tracks = page(musicPages, "Tracks");
+const ForYou = page(musicPages, "ForYou");
+const MixPage = page(musicPages, "MixPage");
 const Genres = page(musicPages, "Genres");
 const MusicFolders = page(musicPages, "MusicFolders");
 const Playlists = page(musicPages, "Playlists");
@@ -50,11 +55,25 @@ interface Me {
   auth_enabled: boolean;
 }
 
+/** Fetches the most visited sections when the first page is ready, so that opening them doesn't wait. */
+function usePrefetchedPages(ready: boolean) {
+  useEffect(() => {
+    const connection = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
+    if (!ready || connection?.saveData) return;
+    const timer = setTimeout(() => {
+      // One that fails is asked for again when it is opened.
+      for (const load of [titles, titleDetail, musicPages, photos]) load().catch(() => undefined);
+    }, 2500);
+    return () => clearTimeout(timer);
+  }, [ready]);
+}
+
 const useMe = () => useQuery({ queryKey: ["me"], queryFn: () => api.get<Me>("/auth/me"), staleTime: Infinity });
 
 function Gate() {
   const { data, error, refetch } = useMe();
   useServerEvents(!!data?.authenticated);
+  usePrefetchedPages(!!data?.authenticated);
   if (error && !data) return <Failure error={error} retry={() => void refetch()} />;
   if (!data) return <Spinner className="h-full items-center" />;
   if (!data.authenticated) return <Login />;
@@ -111,6 +130,8 @@ const router = createBrowserRouter([
             element: <MusicLayout />,
             children: [
               { index: true, element: <Albums /> },
+              { path: "for-you", element: <ForYou /> },
+              { path: "mix/:id", element: <MixPage /> },
               { path: "artists", element: <Artists /> },
               { path: "tracks", element: <Tracks /> },
               { path: "genres", element: <Genres /> },
@@ -122,6 +143,7 @@ const router = createBrowserRouter([
             ],
           },
           { path: "/files", element: <Files /> },
+          { path: "/trash", element: <Trash /> },
           { path: "/libraries", element: <Libraries /> },
           { path: "/settings", element: <Settings /> },
           { path: "*", element: <Empty icon={SearchX} title="This page doesn't exist" /> },

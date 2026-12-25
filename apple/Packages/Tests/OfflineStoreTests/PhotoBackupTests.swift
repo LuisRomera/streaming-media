@@ -52,8 +52,8 @@ struct PhotoBackupTests {
         try Data(count: bytes).write(to: url)
         return url
     }
-    private func item(_ id: String, _ name: String = "IMG_0001.HEIC", changed: Double? = 0) -> BackupItem {
-        BackupItem(id: id, original: name, ext: (name as NSString).pathExtension, date: date, changed: changed.map { date + $0 })
+    private func item(_ id: String, _ name: String = "IMG_0001.HEIC", changed: Double? = 0, motion: String? = nil) -> BackupItem {
+        BackupItem(id: id, original: name, ext: (name as NSString).pathExtension, date: date, changed: changed.map { date + $0 }, motion: motion)
     }
 
     @Test func namesTheServerAccepts() {
@@ -156,6 +156,48 @@ struct PhotoBackupTests {
         await #expect(throws: APIError.offline) { try await b.send(item("1", changed: 60)) { edited } }
         await server.fail(nil)
         #expect(try await b.send(item("1", changed: 60)) { edited } == .replaced)
+    }
+
+    @Test func livePhotos() async throws {
+        let a = try file(10), clip = try file(30), edited = try file(20), editedClip = try file(31), b = backup()
+        #expect(try await b.send(item("1", motion: "MOV"), export: { a }, motion: { clip }) == .sent)
+        #expect(await server.sizes == ["IMG_0001.HEIC": 10, "IMG_0001.MOV": 30])
+        #expect(try await b.send(item("1", motion: "MOV"), export: { a }, motion: { Issue.record("exported again"); return clip }) == .alreadyThere)
+        // Another one with the same name: both parts get the number.
+        #expect(try await b.send(item("2", motion: "MOV"), export: { a }, motion: { clip }) == .sent)
+        #expect(await server.sizes.keys.sorted() == ["IMG_0001 (2).HEIC", "IMG_0001 (2).MOV", "IMG_0001.HEIC", "IMG_0001.MOV"])
+        // Edited: the clip follows.
+        #expect(try await b.send(item("1", "IMG_0001.JPG", changed: 60, motion: "MOV"), export: { edited }, motion: { editedClip }) == .replaced)
+        #expect(await server.sizes == ["IMG_0001.JPG": 20, "IMG_0001.MOV": 31, "IMG_0001 (2).HEIC": 10, "IMG_0001 (2).MOV": 30])
+        // Also to another name, when that one is in use.
+        for name in await server.files.keys { await server.delete(name) }
+        await server.put(dir + "IMG_0005.JPG", size: 5, date: .now)
+        #expect(try await b.send(item("5", "IMG_0005.HEIC", motion: "MOV"), export: { a }, motion: { clip }) == .sent)
+        #expect(try await b.send(item("5", "IMG_0005.JPG", changed: 60, motion: "MOV"), export: { edited }, motion: { clip }) == .replaced)
+        #expect(await server.sizes == ["IMG_0005.JPG": 5, "IMG_0005 (2).JPG": 20, "IMG_0005 (2).MOV": 30])
+        await b.save()
+        #expect(await backup().log.motions == b.log.motions)
+    }
+
+    @Test func clipsOfPhotosAlreadySent() async throws {
+        let a = try file(10), clip = try file(30), b = backup()
+        // By a version that only copied the picture.
+        for (id, name) in [("1", "IMG_0001.HEIC"), ("2", "IMG_0002.HEIC"), ("3", "IMG_0003.HEIC")] { #expect(try await b.send(item(id, name)) { a } == .sent) }
+        #expect(await b.log.needsMotion("1"))
+        await server.delete(dir + "IMG_0002.HEIC")
+        await server.put(dir + "IMG_0003.MOV", size: 900, date: date)
+        await b.save()
+        let c = backup()
+        for (id, name) in [("1", "IMG_0001.HEIC"), ("2", "IMG_0002.HEIC"), ("3", "IMG_0003.HEIC")] {
+            _ = try await c.send(item(id, name, motion: "MOV"), export: { Issue.record("exported again"); return a }, motion: { clip })
+            #expect(await !c.log.needsMotion(id))
+        }
+        // The deleted one doesn't come back in part, and the video of someone else stays.
+        #expect(await server.sizes == ["IMG_0001.HEIC": 10, "IMG_0001.MOV": 30, "IMG_0003.HEIC": 10, "IMG_0003.MOV": 900])
+        // A failure leaves it pending.
+        #expect(try await c.send(item("4", "IMG_0004.HEIC")) { a } == .sent)
+        await #expect(throws: CocoaError.self) { try await c.send(item("4", "IMG_0004.HEIC", motion: "MOV"), export: { a }, motion: { throw CocoaError(.fileReadUnknown) }) }
+        #expect(await c.log.needsMotion("4"))
     }
 
     @Test func readsRecordsOfTheFirstVersion() throws {

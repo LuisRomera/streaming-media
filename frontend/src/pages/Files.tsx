@@ -31,7 +31,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { FolderPicker, useListing, useRoots } from "../components/FolderPicker";
 import { VirtualList } from "../components/scroll";
-import { Button, cx, Empty, Failure, IconButton, Menu, PageHeader, ProgressBar, Spinner } from "../components/ui";
+import { Button, cx, Empty, Failure, IconButton, linkButton, Menu, PageHeader, ProgressBar, Spinner } from "../components/ui";
 import { api, download, downloadZip, fsDownload, queryClient } from "../lib/api";
 import { bytes, count, shortDateTime } from "../lib/format";
 import type { FsEntry } from "../lib/types";
@@ -47,6 +47,7 @@ const ICONS: Record<string, LucideIcon> = {
   archive: Archive,
   document: FileText,
 };
+export { ICONS as FILE_ICONS };
 const refresh = () => queryClient.invalidateQueries({ queryKey: ["fs"] });
 /** Hidden files and NAS housekeeping folders. */
 const system = (name: string) => /^[.@]|^(lost\+found|\$RECYCLE\.BIN|Thumbs\.db)$/.test(name);
@@ -64,7 +65,11 @@ function Roots() {
   if (!data) return <Spinner />;
   return (
     <>
-      <PageHeader title="Files" />
+      <PageHeader title="Files">
+        <Link to="/trash" className={linkButton}>
+          <Trash2 className="size-4" /> Trash
+        </Link>
+      </PageHeader>
       {data.length === 0 && (
         <Empty icon={HardDrive} title="No media folders available">
           Set MEDIA_ROOTS to the folders this server may manage, check that they are mounted, and restart it.
@@ -72,7 +77,7 @@ function Roots() {
       )}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         {data.map((r) => (
-          <Link key={r.path} to={link(r.path)} className="min-w-0 rounded-xl bg-panel p-5 hover:bg-raised">
+          <Link key={r.path} to={link(r.path)} className="min-w-0 rounded-3xl bg-panel p-6 transition-colors hover:bg-ink/10">
             <div className="flex items-center gap-3">
               <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-raised text-soft">
                 <HardDrive className="size-5" />
@@ -169,8 +174,8 @@ function Browser({ path }: { path: string }) {
       title: paths.length === 1 ? `Delete “${names[0]}”?` : `Delete ${count(paths.length, "item")}?`,
       body:
         (paths.length > 1 ? `${names.slice(0, 5).join("\n")}${names.length > 5 ? `\n… and ${names.length - 5} more` : ""}\n\n` : "") +
-        `${folders ? "Folders are deleted with everything inside them. " : ""}The files are removed from the server's disk. This can't be undone.`,
-      action: "Delete permanently",
+        `${folders ? "Folders go with everything inside them. " : ""}You can recover them from the trash for 30 days.`,
+      action: "Move to trash",
       danger: true,
     });
     if (yes) await attempt(() => api.post("/fs/delete", { paths }));

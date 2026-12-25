@@ -38,6 +38,9 @@ pub async fn run(app: AppState) {
         if let Err(e) = database(&app).await {
             tracing::warn!("maintenance: {e}");
         }
+        if let Err(e) = crate::trash::purge(&app).await {
+            tracing::warn!("emptying the trash: {e}");
+        }
     }
 }
 

@@ -127,6 +127,26 @@ public struct MusicFolderListing: Codable, Sendable, Hashable {
     public var tracks: [Track]
 }
 
+/// What was listened to on every device.
+public struct MusicHistory: Codable, Sendable, Hashable {
+    public var recent: [Track]
+    public var top: [Track]
+    public var albums: [Album]
+}
+
+/// A playlist that the server makes from what was listened to.
+public struct Mix: Codable, Sendable, Hashable, Identifiable {
+    public var id: String
+    public var name: String
+    public var tracks: Int64
+    public var cover: String?
+}
+public struct MixDetail: Codable, Sendable, Hashable, Identifiable {
+    public var id: String
+    public var name: String
+    public var tracks: [Track]
+}
+
 /// Formats the system plays by itself. The server converts the others (Ogg, Opus, WMA...) to AAC.
 public enum AudioFormat {
     public static let native: Set<String> = ["mp3", "m4a", "m4b", "mp4", "aac", "flac", "wav", "aif", "aiff", "caf"]

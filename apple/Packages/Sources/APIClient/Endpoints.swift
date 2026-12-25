@@ -52,6 +52,10 @@ public extension Resource where Value == PlaylistDetail { static func playlist(_
 public extension Resource where Value == MusicFolderListing {
     static func musicFolder(_ path: String?) -> Self { .init("/music/folders", path.map { [.init(name: "path", value: $0)] } ?? []) }
 }
+public extension Resource where Value == MusicHistory { static var musicHistory: Self { .init("/music/history") } }
+public extension Resource where Value == [Mix] { static var mixes: Self { .init("/music/mixes") } }
+public extension Resource where Value == MixDetail { static func mix(_ id: String) -> Self { .init("/music/mixes/\(id)") } }
+public extension Resource where Value == Trash { static var trash: Self { .init("/trash") } }
 public extension Resource where Value == [PhotoBucket] { static func buckets(_ f: PhotoFilter) -> Self { .init("/photos/buckets", f.query) } }
 public extension Resource where Value == [PhotoReference] { static func photoIDs(_ f: PhotoFilter) -> Self { .init("/photos/ids", f.query) } }
 public extension Resource where Value == [Photo] {
@@ -133,7 +137,37 @@ public extension APIClient {
         String(decoding: try await data("GET", "/files/\(file)/subtitles/\(track)", timeout: 120), as: UTF8.self)
     }
 
+    // Subtitles of OpenSubtitles. The server asks for them, which can take a while.
+    nonisolated func findSubtitles(_ file: MediaID, language: String) async throws -> [FoundSubtitle] {
+        try APIClient.decode([FoundSubtitle].self, await data("GET", "/files/\(file)/subtitles/search", query: [.init(name: "language", value: language)], timeout: 60))
+    }
+    nonisolated func download(_ s: FoundSubtitle, for file: MediaID) async throws -> Playback.Subtitle {
+        struct Body: Encodable, Sendable { var id: Int64; var language, release: String; var hearingImpaired: Bool }
+        return try await send("POST", "/files/\(file)/subtitles", Body(id: s.id, language: s.language, release: s.release, hearingImpaired: s.hearingImpaired), timeout: 60)
+    }
+    /// Looks for the best ones in the preferred languages, when the video has none.
+    nonisolated func downloadSubtitles(for file: MediaID) async throws -> Playback.Subtitle? {
+        struct Answer: Decodable, Sendable { var track: Playback.Subtitle? }
+        return try await send("POST", "/files/\(file)/subtitles/auto", Nothing(), timeout: 90, as: Answer.self).track
+    }
+    nonisolated func removeSubtitles(_ track: String, of file: MediaID) async throws { try await delete("/files/\(file)/subtitles/\(track)") }
+
     // Music
+    struct Play: Encodable, Sendable, Hashable {
+        public var id: MediaID
+        public var at: Date
+        public init(id: MediaID, at: Date) {
+            self.id = id
+            self.at = at
+        }
+    }
+    /// At most 1000. Sending the same ones again doesn't count them twice.
+    nonisolated func addPlays(_ plays: [Play]) async throws {
+        struct Item: Encodable, Sendable { var id: MediaID; var at: String }
+        struct Body: Encodable, Sendable { var plays: [Item] }
+        let style = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+        try await send("POST", "/music/plays", Body(plays: plays.map { Item(id: $0.id, at: $0.at.formatted(style)) }), as: Acknowledged.self)
+    }
     nonisolated func createPlaylist(_ name: String, tracks: [MediaID] = []) async throws -> MediaID {
         let id: Created = try await send("POST", "/music/playlists", Name(name: name))
         if !tracks.isEmpty { try await add(tracks, toPlaylist: id.id) }
@@ -236,6 +270,14 @@ public extension APIClient {
     nonisolated func deleteFiles(_ paths: [String]) async throws -> String {
         struct Body: Encodable, Sendable { var paths: [String] }
         return try await send("POST", "/fs/delete", Body(paths: paths), as: Operation.self).op
+    }
+    // Trash
+    nonisolated func restore(_ ids: [UUID]) async throws -> TrashResult { try await trash("restore", ids) }
+    nonisolated func erase(_ ids: [UUID]) async throws -> TrashResult { try await trash("erase", ids) }
+    private nonisolated func trash(_ action: String, _ ids: [UUID]) async throws -> TrashResult {
+        struct Body: Encodable, Sendable { var ids: [String] }
+        // On another disk the files are copied.
+        return try await send("POST", "/trash/\(action)", Body(ids: ids.map { $0.uuidString.lowercased() }), timeout: 600)
     }
     nonisolated func cancelOperation(_ id: String) async throws { try await delete("/fs/ops/\(id)") }
 

@@ -929,7 +929,8 @@ async fn music_library() {
             &title,
         ];
         if ext == "ogg" {
-            args.extend(["-c:a", "libvorbis"]);
+            // The encoder that every build of ffmpeg has.
+            args.extend(["-c:a", "vorbis", "-strict", "-2", "-ac", "2"]);
         }
         let out = dir.join(format!("0{n}.{ext}"));
         args.push(out.to_str().unwrap());
@@ -1045,6 +1046,55 @@ async fn music_library() {
     )
     .await;
     assert_eq!(order(s.get(&uri).await), [tracks[0], tracks[4]]);
+    // What is listened to, sent twice after losing the answer.
+    assert_eq!(s.get("/api/music/history").await["recent"], json!([]));
+    let plays = json!({"plays": [
+        {"id": tracks[1], "at": "2024-05-01T10:00:00Z"}, {"id": tracks[1], "at": "2024-05-02T10:00:00Z"},
+        {"id": tracks[1], "at": "2024-05-03T10:00:00Z"}, {"id": tracks[0]}, {"id": 999_999},
+    ]});
+    assert_eq!(
+        s.ok("POST", "/api/music/plays", plays.clone()).await["saved"],
+        4
+    );
+    assert_eq!(s.ok("POST", "/api/music/plays", plays).await["saved"], 1);
+    let history = s.get("/api/music/history").await;
+    assert_eq!(history["recent"][0]["id"], tracks[0], "{history}");
+    assert_eq!(history["top"].as_array().unwrap().len(), 1);
+    assert_eq!(history["albums"].as_array().unwrap().len(), 1);
+    let mixes = s.get("/api/music/mixes").await;
+    let names: Vec<&str> = mixes
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        names,
+        ["recent", "month", "top", "forgotten", "unplayed", "added"],
+        "{mixes}"
+    );
+    for (id, first, count) in [("top", 1, 2), ("forgotten", 1, 1)] {
+        let mix = s.get(&format!("/api/music/mixes/{id}")).await;
+        let list = mix["tracks"].as_array().unwrap();
+        assert_eq!(
+            (list.len(), &list[0]["id"]),
+            (count, &json!(tracks[first])),
+            "{mix}"
+        );
+    }
+    assert_eq!(
+        s.get("/api/music/mixes/unplayed").await["tracks"]
+            .as_array()
+            .unwrap()
+            .len(),
+        tracks.len() - 2
+    );
+    assert_eq!(
+        s.call("GET", "/api/music/mixes/x", Value::Null)
+            .await
+            .status,
+        404
+    );
     s.db.drop().await;
 }
 
@@ -1156,7 +1206,7 @@ async fn tmdb_settings() {
         .await
         .unwrap();
     assert_eq!(
-        (stored.key.as_deref(), stored.language.as_str()),
+        (stored.tmdb.key.as_deref(), stored.tmdb.language.as_str()),
         (Some(TMDB_KEY), "es-ES")
     );
 
@@ -1544,6 +1594,10 @@ async fn duplicates_keep_one_copy() {
         .await;
     assert_eq!(r, json!({"removed": 2, "failed": []}));
     assert!(photo.exists() && !dir.join("phone/copy.jpg").exists());
+    assert_eq!(
+        s.get("/api/trash").await["items"].as_array().unwrap().len(),
+        2
+    );
     assert_eq!(find().await["total"], 0);
     let kept = s.get(&format!("/api/photos/{a}")).await;
     assert_eq!(kept["favorite"], true);
@@ -1716,4 +1770,384 @@ async fn watchlist() {
         .await;
     assert_eq!(missing.status, 404);
     s.db.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn trash_keeps_what_was_deleted() {
+    let Some(s) = server(false).await else { return };
+    let dir = s.media.join("photos");
+    let photo = dir.join("trip/a.jpg");
+    jpeg(&photo, 60, 40, Some("2020:01:02 10:00:00"), 1);
+    jpeg(&dir.join("trip/b.jpg"), 60, 40, None, 1);
+    s.library("photos", "photos").await;
+    let id = |name: &'static str| {
+        let pool = s.db.pool.clone();
+        async move {
+            sqlx::query_scalar::<_, i64>("SELECT id FROM files WHERE name = $1")
+                .bind(name)
+                .fetch_optional(&pool)
+                .await
+                .unwrap()
+        }
+    };
+    let a = id("a.jpg").await.unwrap();
+    s.ok(
+        "POST",
+        "/api/photos/favorite",
+        json!({"ids": [a], "favorite": true}),
+    )
+    .await;
+    s.ok(
+        "POST",
+        "/api/photos/albums",
+        json!({"name": "x", "ids": [a]}),
+    )
+    .await;
+    s.ok(
+        "PUT",
+        &format!("/api/files/{a}/rotation"),
+        json!({"rotation": 90}),
+    )
+    .await;
+
+    let remove = |path: std::path::PathBuf| {
+        let s = &s;
+        async move {
+            s.ok("POST", "/api/fs/delete", json!({"paths": [path]}))
+                .await;
+            wait(|| !path.exists()).await;
+        }
+    };
+    // First a file, then the folder it was in.
+    remove(photo.clone()).await;
+    remove(dir.join("trip")).await;
+    for _ in 0..100 {
+        if id("b.jpg").await.is_none() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert_eq!((id("a.jpg").await, id("b.jpg").await), (None, None));
+    let trash = s.get("/api/trash").await;
+    let items = trash["items"].as_array().unwrap();
+    assert_eq!(
+        (&items[0]["name"], &items[0]["kind"], &items[0]["files"]),
+        (&json!("trip"), &json!("folder"), &json!(1)),
+        "{trash}"
+    );
+    assert_eq!(
+        (&items[1]["name"], &items[1]["kind"]),
+        (&json!("a.jpg"), &json!("photo"))
+    );
+    // It isn't in the file manager, nor can it be reached by its path.
+    let list = s.get(&format!("/api/fs/list?path={}", enc(&s.media))).await;
+    assert_eq!(list["entries"].as_array().unwrap().len(), 1);
+    let hidden = s.media.join(".smtrash");
+    assert!(hidden.is_dir());
+    for (uri, body) in [
+        ("/api/fs/delete", json!({"paths": [hidden]})),
+        ("/api/fs/rename", json!({"path": hidden, "name": "x"})),
+        ("/api/fs/mkdir", json!({"dir": s.media, "name": ".smtrash"})),
+    ] {
+        assert!(s.call("POST", uri, body).await.status.is_client_error());
+    }
+
+    // The folder is made again; something new took the name meanwhile.
+    std::fs::create_dir_all(dir.join("trip")).unwrap();
+    jpeg(&photo, 10, 10, None, 1);
+    let r = s
+        .ok(
+            "POST",
+            "/api/trash/restore",
+            json!({"ids": [items[1]["id"]]}),
+        )
+        .await;
+    let back = dir.join("trip/a (2).jpg");
+    assert_eq!(r, json!({"restored": [back], "failed": []}));
+    for _ in 0..200 {
+        let left: i64 = sqlx::query_scalar("SELECT count(*) FROM trash")
+            .fetch_one(&s.db.pool)
+            .await
+            .unwrap();
+        if left == 1 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    let a = id("a (2).jpg").await.unwrap();
+    let detail = s.get(&format!("/api/photos/{a}")).await;
+    assert_eq!(
+        (&detail["favorite"], &detail["rotation"], &detail["width"]),
+        (&json!(true), &json!(90), &json!(40)),
+        "{detail}"
+    );
+    assert_eq!(detail["albums"][0]["name"], "x");
+
+    // For good: by hand, and after a month.
+    let r = s
+        .ok("POST", "/api/trash/erase", json!({"ids": [items[1]["id"]]}))
+        .await;
+    assert_eq!(r["erased"], 0);
+    streaming_media::trash::purge(&s.app).await.unwrap();
+    assert_eq!(
+        s.get("/api/trash").await["items"].as_array().unwrap().len(),
+        1
+    );
+    sqlx::query("UPDATE trash SET deleted_at = now() - interval '31 days'")
+        .execute(&s.db.pool)
+        .await
+        .unwrap();
+    streaming_media::trash::purge(&s.app).await.unwrap();
+    assert_eq!(s.get("/api/trash").await["items"], json!([]));
+    assert_eq!(std::fs::read_dir(&hidden).unwrap().count(), 0);
+    s.db.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn downloaded_subtitles() {
+    let Some(s) = server(false).await else { return };
+    let file = s.media.join("shows/Some Show/Some.Show.S01E01.mp4");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    if !ffmpeg(&[
+        "-f",
+        "lavfi",
+        "-i",
+        "testsrc=d=2:s=640x360",
+        "-c:v",
+        "mjpeg",
+        "-q:v",
+        "2",
+        file.to_str().unwrap(),
+    ]) {
+        return;
+    }
+    s.library("shows", "shows").await;
+    let id: i64 = sqlx::query_scalar("SELECT id FROM files")
+        .fetch_one(&s.db.pool)
+        .await
+        .unwrap();
+    let playback = format!("/api/files/{id}/playback");
+    let search = s.get(&playback).await["subtitle_search"].clone();
+    assert_eq!(
+        (&search["available"], &search["auto"]),
+        (&json!(false), &json!(false))
+    );
+    let find = format!("/api/files/{id}/subtitles/search");
+    assert_eq!(s.call("GET", &find, Value::Null).await.status, 400);
+
+    let save = |body: Value| s.call("PUT", "/api/settings/subtitles", body);
+    for bad in [
+        json!({"key": "not-this-one"}),
+        json!({"key": "x"}),
+        json!({"key": common::SUBTITLES_KEY, "username": "me", "password": "wrong"}),
+        json!({"username": "me"}),
+        json!({"languages": ["spanish"]}),
+    ] {
+        let r = save(bad.clone()).await;
+        assert_eq!(r.status, 400, "{bad}");
+    }
+    let r = save(json!({"key": common::SUBTITLES_KEY, "languages": ["es", "pt-br"]})).await;
+    assert_eq!(
+        r.json()["subtitles"],
+        json!({"configured": true, "saved": true, "hint": "-key", "username": null, "languages": ["es", "pt-br"], "auto": true})
+    );
+    assert_eq!(s.get(&playback).await["subtitle_search"]["auto"], true);
+    let found = s.get(&find).await;
+    assert_eq!(
+        (&found[0]["id"], &found[0]["exact"]),
+        (&json!(2), &json!(true)),
+        "{found}"
+    );
+    // Without an account the daily limit comes soon, and it says so.
+    let auto = format!("/api/files/{id}/subtitles/auto");
+    let r = s.call("POST", &auto, Value::Null).await;
+    assert_eq!(r.status, 502);
+    assert!(r.json()["error"].as_str().unwrap().contains("allowed 5"));
+
+    let r = save(json!({"username": "me", "password": "right"})).await;
+    assert_eq!(r.json()["subtitles"]["username"], "me");
+    assert!(!String::from_utf8_lossy(&r.body).contains("right"));
+    let track = s.ok("POST", &auto, Value::Null).await["track"].clone();
+    assert_eq!(
+        (&track["language"], &track["title"]),
+        (&json!("es"), &json!("Release 2"))
+    );
+    let info = s.get(&playback).await;
+    assert_eq!(info["subtitles"][0], track);
+    assert_eq!(info["subtitle_search"]["auto"], false);
+    let uri = format!(
+        "/api/files/{id}/subtitles/{}",
+        track["track"].as_str().unwrap()
+    );
+    let text = s.call("GET", &uri, Value::Null).await;
+    assert!(String::from_utf8_lossy(&text.body).contains("Hola"));
+
+    // Another one by hand; the first one goes away.
+    let other = s
+        .ok(
+            "POST",
+            &format!("/api/files/{id}/subtitles"),
+            json!({"id": 1, "language": "es"}),
+        )
+        .await;
+    assert_ne!(other["track"], track["track"]);
+    s.ok("DELETE", &uri, Value::Null).await;
+    assert_eq!(s.call("GET", &uri, Value::Null).await.status, 404);
+    assert_eq!(
+        s.get(&playback).await["subtitles"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+
+    // Nothing in that language: it isn't asked again.
+    s.ok(
+        "DELETE",
+        &format!(
+            "/api/files/{id}/subtitles/{}",
+            other["track"].as_str().unwrap()
+        ),
+        Value::Null,
+    )
+    .await;
+    save(json!({"languages": ["fr"]})).await;
+    assert_eq!(s.get(&playback).await["subtitle_search"]["auto"], true);
+    assert_eq!(s.ok("POST", &auto, Value::Null).await["track"], Value::Null);
+    assert_eq!(s.get(&playback).await["subtitle_search"]["auto"], false);
+    let r = s.ok("DELETE", "/api/settings/subtitles", Value::Null).await;
+    assert_eq!(r["subtitles"]["configured"], false);
+    s.db.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn openings_are_found() {
+    let Some(s) = server(false).await else { return };
+    let dir = s.media.join("shows/Some Show");
+    std::fs::create_dir_all(&dir).unwrap();
+    // A melody of 20 seconds inside different sounds, in several formats.
+    let tune = "0.4*sin(2*PI*t*(400+100*mod(floor(t*4)*7\\,11)))+0.2*sin(2*PI*t*(700+90*mod(floor(t*3)*5\\,13)))";
+    for (n, before, ext) in [(1, 5, "mp4"), (2, 9, "mkv"), (3, 0, "mp4")] {
+        let own = |k: i32| {
+            format!(
+                "aevalsrc=0.4*sin(2*PI*t*(350+70*mod(floor(t*5)*{}\\,17+{n}))):s=44100",
+                k + n
+            )
+        };
+        let (a, b) = (own(3), own(8));
+        let graph = format!(
+            "{a}:d={}[a];aevalsrc={tune}:s=44100:d=20[i];{b}:d=100[b];[a][i][b]concat=n=3:v=0:a=1[o]",
+            before + 1
+        );
+        let out = dir.join(format!("Some Show S01E0{n}.{ext}"));
+        if !ffmpeg(&[
+            "-f",
+            "lavfi",
+            "-i",
+            "color=d=121:s=64x36:r=5",
+            "-filter_complex",
+            &graph,
+            "-map",
+            "0:v",
+            "-map",
+            "[o]",
+            "-c:a",
+            "aac",
+            "-shortest",
+            out.to_str().unwrap(),
+        ]) {
+            return;
+        }
+    }
+    s.library("shows", "shows").await;
+    streaming_media::intros::pending(&s.app).await.unwrap();
+    for (name, before) in [("1.mp4", 6), ("2.mkv", 10), ("3.mp4", 1)] {
+        let id: i64 = sqlx::query_scalar("SELECT id FROM files WHERE name LIKE '%' || $1")
+            .bind(name)
+            .fetch_one(&s.db.pool)
+            .await
+            .unwrap();
+        let intro = s.get(&format!("/api/files/{id}/playback")).await["intro"].clone();
+        for (k, at) in [("start_ms", before), ("end_ms", before + 20)] {
+            let found = intro[k].as_i64().unwrap_or(-99_999);
+            assert!((found - at * 1000).abs() < 1500, "{name} {intro}");
+        }
+    }
+    s.db.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn live_photos() {
+    let Some(s) = server(false).await else { return };
+    let dir = s.media.join("photos");
+    jpeg(
+        &dir.join("IMG_1.JPG"),
+        60,
+        40,
+        Some("2020:01:02 10:00:00"),
+        1,
+    );
+    jpeg(
+        &dir.join("IMG_2.JPG"),
+        60,
+        40,
+        Some("2020:01:03 10:00:00"),
+        1,
+    );
+    for (name, seconds) in [("IMG_1.mov", "2"), ("IMG_2.MOV", "9"), ("IMG_3.MOV", "2")] {
+        let source = format!("testsrc=d={seconds}:s=64x36:r=5");
+        if !ffmpeg(&[
+            "-f",
+            "lavfi",
+            "-i",
+            &source,
+            dir.join(name).to_str().unwrap(),
+        ]) {
+            return;
+        }
+    }
+    s.library("photos", "photos").await;
+    let id = |name: &'static str| {
+        let pool = s.db.pool.clone();
+        async move {
+            sqlx::query_scalar::<_, i64>("SELECT id FROM files WHERE name = $1")
+                .bind(name)
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+        }
+    };
+    let (still, clip) = (id("IMG_1.JPG").await, id("IMG_1.mov").await);
+    let items = || async {
+        s.get("/api/photos/items?from=2000-01-01&to=2100-01-01")
+            .await
+    };
+    let all = items().await;
+    // The long video and the one without a photo are shown by themselves.
+    assert_eq!(all.as_array().unwrap().len(), 4, "{all}");
+    let live = all
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["id"] == still)
+        .unwrap();
+    assert_eq!(live["l"], clip);
+    assert_eq!(s.get(&format!("/api/photos/{still}")).await["motion"], clip);
+    assert_eq!(s.get("/api/system").await["counts"]["photos"], 4);
+
+    // Apart from each other, both are shown.
+    s.ok(
+        "POST",
+        "/api/fs/rename",
+        json!({"path": dir.join("IMG_1.mov"), "name": "other.mov"}),
+    )
+    .await;
+    for _ in 0..100 {
+        if items().await.as_array().unwrap().len() == 5 {
+            s.db.drop().await;
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    panic!("still together");
 }

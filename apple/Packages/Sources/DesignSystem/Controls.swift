@@ -104,12 +104,18 @@ public struct PillStyle: ButtonStyle {
             .font(.system(.body, weight: .semibold))
             .lineLimit(1)
             .padding(.horizontal, 22)
-            .padding(.vertical, 13)
+            .padding(.vertical, 14)
             #if os(iOS)
             .frame(maxWidth: 320)
             #endif
-            .foregroundStyle(focused ? AnyShapeStyle(.black) : prominent ? AnyShapeStyle(.white) : AnyShapeStyle(Theme.accent))
-            .background(focused ? AnyShapeStyle(.white) : prominent ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(.quaternary), in: .rect(cornerRadius: 12, style: .continuous))
+            #if os(tvOS)
+            // White is for the focused one.
+            .foregroundStyle(focused ? AnyShapeStyle(.black) : AnyShapeStyle(.primary))
+            .background(focused ? AnyShapeStyle(.white) : AnyShapeStyle(.primary.opacity(prominent ? 0.28 : 0.12)), in: .capsule)
+            #else
+            .foregroundStyle(prominent ? AnyShapeStyle(Theme.background) : AnyShapeStyle(.primary))
+            .background(prominent ? AnyShapeStyle(.primary) : AnyShapeStyle(.primary.opacity(0.12)), in: .capsule)
+            #endif
             .scaleEffect(configuration.isPressed ? 0.97 : focused ? 1.06 : 1)
             .opacity(enabled ? 1 : 0.45)
             .animation(Theme.quick, value: configuration.isPressed)
@@ -169,7 +175,7 @@ public struct Shelf<Content: View, Destination: View>: View {
                 .padding(.horizontal, Theme.margin)
                 .accessibilityAddTraits(.isHeader)
             ScrollView(.horizontal) {
-                LazyHStack(alignment: .top, spacing: Theme.gutter) { content }
+                LazyHStack(alignment: .top, spacing: Theme.gutter) { content.shelfItem() }
                     .padding(.horizontal, Theme.margin)
                     #if os(tvOS)
                     // Room for the focused card to grow.
@@ -189,7 +195,7 @@ public struct ShelfLink: View {
     public var body: some View {
         HStack(spacing: 6) {
             Text(title).font(.shelfTitle).foregroundStyle(.primary)
-            Image(systemName: "chevron.right").font(.system(.body, weight: .bold)).foregroundStyle(.secondary)
+            Image(systemName: "chevron.right").font(.system(.footnote, weight: .bold)).foregroundStyle(.tertiary)
         }
         .contentShape(.rect)
     }

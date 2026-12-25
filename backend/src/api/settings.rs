@@ -2,31 +2,158 @@
 use super::JsonResult;
 use crate::{
     error::{ApiResult, AppError},
-    metadata::tmdb,
+    metadata::{opensubtitles, tmdb},
     scanner::{self, Mode},
-    settings::{self, Tmdb},
+    settings::{self, Subtitles, Tmdb},
     state::AppState,
 };
 use axum::{extract::State, Json};
 use serde::Deserialize;
 use serde_json::{json, Value};
+use sqlx::PgConnection;
 
-/// The key itself is never sent back, only its last characters.
+/// Last characters of a key, to recognise it.
+fn hint(key: &Option<String>) -> Option<String> {
+    let k = key.as_ref()?;
+    let n = k.chars().count();
+    Some(k.chars().skip(n.saturating_sub(4)).collect())
+}
+
+/// The key itself is never sent back.
 fn describe(t: &Tmdb) -> Value {
-    let hint = t.key.as_ref().map(|k| {
-        let n = k.chars().count();
-        k.chars().skip(n.saturating_sub(4)).collect::<String>()
-    });
     json!({
         "configured": t.key.is_some(),
         "saved": t.key_saved,
-        "hint": hint,
+        "hint": hint(&t.key),
         "language": t.language,
     })
 }
 
 pub async fn get(State(app): State<AppState>) -> JsonResult {
-    Ok(Json(json!({ "tmdb": describe(&app.tmdb()) })))
+    Ok(Json(
+        json!({ "tmdb": describe(&app.tmdb()), "subtitles": describe_subtitles(&app.subtitles()) }),
+    ))
+}
+
+fn describe_subtitles(s: &Subtitles) -> Value {
+    json!({
+        "configured": s.key.is_some(),
+        "saved": s.key_saved,
+        "hint": hint(&s.key),
+        "username": s.username.as_ref().filter(|_| s.password.is_some()),
+        "languages": s.languages,
+        "auto": s.auto,
+    })
+}
+
+#[derive(Deserialize)]
+pub struct SubtitleChange {
+    key: Option<String>,
+    /// Empty to stop using an account.
+    username: Option<String>,
+    password: Option<String>,
+    languages: Option<Vec<String>>,
+    auto: Option<bool>,
+}
+
+pub async fn set_subtitles(
+    State(app): State<AppState>,
+    Json(b): Json<SubtitleChange>,
+) -> JsonResult {
+    let mut new = Subtitles::clone(&app.subtitles());
+    let mut changes: Vec<(&str, String)> = Vec::new();
+    if let Some(k) = b.key.as_deref().map(str::trim) {
+        if !(8..=200).contains(&k.len()) || !k.bytes().all(|c| c.is_ascii_graphic()) {
+            return Err(AppError::bad("This doesn't look like an OpenSubtitles key"));
+        }
+        new.key = Some(k.into());
+        changes.push((settings::SUBTITLES_KEY, k.into()));
+    }
+    if let Some(user) = b.username.as_deref().map(str::trim) {
+        let password = b.password.unwrap_or_default();
+        if user.is_empty() {
+            (new.username, new.password) = (None, None);
+        } else if password.is_empty() || user.contains('\0') || password.contains('\0') {
+            return Err(AppError::bad("Enter the user name and the password"));
+        } else {
+            (new.username, new.password) = (Some(user.into()), Some(password.clone()));
+            changes.push((settings::SUBTITLES_USER, user.into()));
+            changes.push((settings::SUBTITLES_PASSWORD, password));
+        }
+    }
+    if let Some(languages) = b.languages {
+        let languages: Vec<String> = languages.iter().map(|l| l.trim().to_lowercase()).collect();
+        if languages.is_empty()
+            || languages.len() > 10
+            || !languages.iter().all(|l| valid_subtitle_language(l))
+        {
+            return Err(AppError::bad(
+                "Invalid language. Use codes such as en or pt-br.",
+            ));
+        }
+        changes.push((settings::SUBTITLES_LANGUAGES, languages.join(",")));
+    }
+    if let Some(auto) = b.auto {
+        changes.push((settings::SUBTITLES_AUTO, auto.to_string()));
+    }
+    let account = b.key.is_some() || b.username.is_some();
+    if account && new.key.is_some() {
+        opensubtitles::check(&app, &new).await?;
+    }
+    let mut tx = app.db.begin().await?;
+    if b.username.is_some() {
+        forget(
+            &mut tx,
+            &[settings::SUBTITLES_USER, settings::SUBTITLES_PASSWORD],
+        )
+        .await?;
+    }
+    for (key, value) in changes {
+        settings::save(&mut tx, key, &value).await?;
+    }
+    tx.commit().await?;
+    app.reload_settings().await?;
+    *app.opensubtitles.lock().await = None;
+    // Videos without subtitles may have them in the new language.
+    sqlx::query("UPDATE files SET subtitles_at = NULL WHERE subtitles_at IS NOT NULL")
+        .execute(&app.db)
+        .await?;
+    Ok(Json(
+        json!({ "subtitles": describe_subtitles(&app.subtitles()) }),
+    ))
+}
+
+/// Forgets the key and the account saved from here.
+pub async fn remove_subtitles(State(app): State<AppState>) -> JsonResult {
+    let keys = [
+        settings::SUBTITLES_KEY,
+        settings::SUBTITLES_USER,
+        settings::SUBTITLES_PASSWORD,
+    ];
+    forget(&mut *app.db.acquire().await?, &keys).await?;
+    app.reload_settings().await?;
+    *app.opensubtitles.lock().await = None;
+    Ok(Json(
+        json!({ "subtitles": describe_subtitles(&app.subtitles()) }),
+    ))
+}
+
+async fn forget(db: &mut PgConnection, keys: &[&str]) -> sqlx::Result<()> {
+    sqlx::query("DELETE FROM settings WHERE key = ANY($1)")
+        .bind(keys)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+/// "en" or "pt-br", as OpenSubtitles writes them.
+fn valid_subtitle_language(l: &str) -> bool {
+    let (lang, country) = l.split_once('-').unwrap_or((l, "xx"));
+    lang.len() == 2
+        && country.len() == 2
+        && (lang.to_owned() + country)
+            .bytes()
+            .all(|b| b.is_ascii_lowercase())
 }
 
 #[derive(Deserialize)]

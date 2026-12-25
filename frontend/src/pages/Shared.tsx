@@ -49,7 +49,7 @@ export function Shared() {
           {data.items.map((p, i) => (
             <li key={p.id} className="relative aspect-square [contain-intrinsic-size:200px] [content-visibility:auto]">
               <button type="button" aria-label={`${p.v ? "Video" : "Photo"} ${i + 1}`} className="block size-full" onClick={() => setOpen(i)}>
-                <Picture src={thumb(p, "md")} icon={p.v ? Play : Images} className="size-full rounded-sm" />
+                <Picture src={thumb(p, "md")} icon={p.v ? Play : Images} className="size-full rounded-md" />
               </button>
               {p.v && (
                 <span className="pointer-events-none absolute top-1.5 right-1.5 rounded-full bg-black/60 p-1.5 text-white">

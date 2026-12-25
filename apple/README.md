@@ -91,6 +91,16 @@ They need a server with migration 0007. With an older one the app hides them or 
 - **Map** and **Duplicates** (iPhone, iPad and Mac): in the *Collections* menu of Photos, or in the sidebar. The map is Apple's, which sees the area on screen but not the photos. Deleting copies needs `PHOTOS_MODE=rw` on the server.
 - **Share Link…** (iPhone, iPad and Mac): in the menu of an album. If the server has a second address, the link uses the public one unless you change it.
 
+## Trash, subtitles, intros and play history
+
+They need a server with migration 0008. With an older one, deleting is permanent, as the app warns, and the rest isn't shown.
+
+- **Trash** (iPhone, iPad and Mac): what is deleted can be put back for 30 days.
+- **Subtitles:** if the server has an OpenSubtitles account, they are looked for when a video has none in your language. *Find More…*, in the subtitles menu of the player, shows the others.
+- **Skip Intro:** a button that appears during the opening of an episode, once the server has found it.
+- **Made for You** and **Recently Played** come from the history of the server, the same on every device. What you play without a connection is sent when it returns. The history that each device already had is sent once.
+- **Live Photos** move when you hold the picture or press *LIVE*.
+
 ## Photo backup
 
 Settings › Photo Backup copies the photos and videos of the iPhone or iPad to the server. It is off until you turn it on. You choose or create the folder first, and nothing is copied until then; folders outside photo libraries don't appear in Photos. Folders by year and month are optional.
@@ -98,6 +108,7 @@ Settings › Photo Backup copies the photos and videos of the iPhone or iPad to 
 - One way: nothing is deleted on either side.
 - *Replace Existing Photos* (on by default) replaces a file of that folder with the same name, whoever put it there. Two photos of the device with the same name never replace each other: the second gets a number. Turned off, nothing is replaced.
 - Photos edited on the device are copied as edited. With replacement on, later edits are sent too; the copy keeps its favorites and albums. If the format changes (HEIC to JPG), the copy is renamed. Photos that are only in iCloud are downloaded for the copy.
+- *Include the Motion of Live Photos* (on by default) also copies their clip, next to the photo and with the same name. Turning it on adds the clips of the photos already copied.
 - Each device remembers what it sent, so photos deleted from the server aren't sent again unless you ask for it with *Check All Photos Again*. After reinstalling, it recognises what is already there by name and size (or name and date without replacement).
 - It runs while the app is open and for a short time after leaving it. iOS also lets it run now and then in the background, usually while charging, but decides when. Keep the app open for the first copy.
 - The server must be able to write in the photo folder. With Docker that is `PHOTOS_MODE=rw`. The folder picker marks with a lock the folders it can only read.
@@ -105,10 +116,9 @@ Settings › Photo Backup copies the photos and videos of the iPhone or iPad to 
 ## Known limits
 
 - The rotation of a video isn't shown in Picture in Picture or on an external AirPlay screen.
-- Photo backup copies the still image of Live Photos, only the chosen photo of a burst, and no hidden or shared-album items.
+- Photo backup copies only the chosen photo of a burst, and no hidden or shared-album items.
 
 - Lyrics come from the tags of each song (LRC or plain text). The API has no lyrics.
-- Recently Played and Heavy Rotation are kept on each device: the server has no play history.
 - Text subtitles are drawn by the app, so they don't appear in Picture in Picture or on an external AirPlay screen.
 - The volume slider and the Digital Crown remote change the volume of the player, not the system's. iOS doesn't let apps set the latter.
 - The watch remote controls the iPhone app only. WatchConnectivity can't reach a Mac or an iPad.

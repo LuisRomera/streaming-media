@@ -3,6 +3,7 @@ import { Info, LibraryBig, ListVideo, Play, Star } from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router";
 import { AlbumCard, PosterCard, ProgressCard, SectionTitle, Shelf } from "../components/cards";
+import { useAmbientImage } from "../lib/ambient";
 import { cx, Empty, Failure, Picture, Spinner } from "../components/ui";
 import { api, artwork, thumb } from "../lib/api";
 import { count, runtime, today } from "../lib/format";
@@ -21,7 +22,7 @@ export function Home() {
     return (
       <Empty icon={LibraryBig} title="Your library is empty">
         <p>Choose which folders of the server contain your movies, shows, music and photos.</p>
-        <Link to="/libraries" className="inline-flex h-10 items-center rounded-full bg-accent px-5 font-medium text-accent-ink hover:brightness-110">
+        <Link to="/libraries" className="inline-flex h-10 items-center rounded-full bg-ink px-5 font-semibold text-bg hover:bg-white">
           Add a library
         </Link>
       </Empty>
@@ -31,39 +32,39 @@ export function Home() {
     <>
       <h1 className="sr-only">Home</h1>
       {data.featured.length > 0 && <Showcase titles={data.featured} />}
-      <Shelf title="Continue watching" width={230}>
+      <Shelf title="Continue watching" width={290}>
         {data.continue.map((i) => (
           <ProgressCard key={i.file_id} item={i} />
         ))}
       </Shelf>
-      <Shelf title="Next up" width={230}>
+      <Shelf title="Next up" width={290}>
         {data.next_up.map((i) => (
           <ProgressCard key={i.file_id} item={i} />
         ))}
       </Shelf>
-      <Shelf title="My list" to="/watchlist" width={136}>
+      <Shelf title="My list" to="/watchlist" width={152}>
         {(data.watchlist ?? []).map((i) => (
           <PosterCard key={i.id} item={i} />
         ))}
       </Shelf>
       <Memories />
-      <Shelf title="Recent movies" to="/movies" width={136}>
+      <Shelf title="Recent movies" to="/movies" width={152}>
         {data.movies.map((i) => (
           <PosterCard key={i.id} item={i} />
         ))}
       </Shelf>
-      <Shelf title="Recent TV shows" to="/shows" width={136}>
+      <Shelf title="Recent TV shows" to="/shows" width={152}>
         {data.shows.map((i) => (
           <PosterCard key={i.id} item={i} />
         ))}
       </Shelf>
-      <Shelf title="Recent documentaries" to="/documentaries" width={136}>
+      <Shelf title="Recent documentaries" to="/documentaries" width={152}>
         {data.documentaries.map((i) => (
           <PosterCard key={i.id} item={i} />
         ))}
       </Shelf>
       {data.photos.length > 0 && <PhotoWall photos={data.photos} />}
-      <Shelf title="Recent albums" to="/music" width={136}>
+      <Shelf title="Recent albums" to="/music" width={152}>
         {data.albums.map((a) => (
           <AlbumCard key={a.id} item={a} />
         ))}
@@ -72,23 +73,24 @@ export function Home() {
   );
 }
 
-const LINK = "inline-flex h-10 items-center gap-2 rounded-full px-5 text-sm font-medium transition-colors";
+const LINK = "inline-flex h-12 items-center gap-2.5 rounded-full px-7 text-[15px] font-semibold transition active:scale-[0.97]";
 
 /** Today's selection, over the picture of the chosen title. */
 function Showcase({ titles }: { titles: Featured[] }) {
   const [chosen, setChosen] = useState(0);
   const t = titles[chosen] ?? titles[0];
   const show = t.kind === "show";
+  useAmbientImage(artwork(t.backdrop));
   return (
     <section
       aria-label="Today's selection"
-      className="bleed relative isolate -mt-[calc(var(--header)+1.5rem)] mb-6 flex min-h-[min(56dvh,500px)] flex-col justify-end pt-28 pb-6"
+      className="bleed-full relative isolate -mt-[calc(var(--header)+2rem)] mb-8 flex min-h-[min(68dvh,640px)] flex-col justify-end pt-32 pb-4"
     >
       <Backdrop key={t.id} src={artwork(t.backdrop)} />
       <div className="flex flex-col gap-8 lg:flex-row lg:items-end lg:justify-between">
         <div key={t.id} className="fade-in min-w-0 max-w-2xl">
-          <h2 className={cx("display text-balance", t.title.length > 30 ? "text-2xl md:text-3xl" : "text-3xl md:text-[40px]")}>{t.title}</h2>
-          <p className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px]">
+          <h2 className={cx("display text-balance", t.title.length > 30 ? "text-3xl md:text-[44px]" : "text-[40px] md:text-[64px]")}>{t.title}</h2>
+          <p className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm font-medium">
             {t.rating > 0 && (
               <span className="flex items-center gap-1.5">
                 <Star size={15} fill="currentColor" className="text-accent" />
@@ -97,22 +99,22 @@ function Showcase({ titles }: { titles: Featured[] }) {
             )}
             {t.year > 0 && <span>{t.year}</span>}
             {show ? <span>{count(t.total, "episode")}</span> : t.runtime ? <span>{runtime(t.runtime * 60)}</span> : null}
-            <span className="text-soft">{t.genres.slice(0, 3).join(", ")}</span>
+            <span className="font-normal text-soft">{t.genres.slice(0, 3).join(", ")}</span>
           </p>
-          <p className="mt-3 line-clamp-2 max-w-xl text-sm leading-relaxed text-soft">{t.overview}</p>
-          <div className="mt-5 flex flex-wrap gap-2.5">
+          <p className="mt-3 line-clamp-3 max-w-xl text-[15px] leading-relaxed text-ink/80">{t.overview}</p>
+          <div className="mt-6 flex flex-wrap gap-3">
             {!show && t.file_id !== null && (
-              <Link to={`/watch/${t.file_id}`} className={cx(LINK, "bg-accent text-accent-ink hover:brightness-110")}>
+              <Link to={`/watch/${t.file_id}`} className={cx(LINK, "bg-ink text-bg hover:bg-white")}>
                 <Play size={18} fill="currentColor" /> Play
               </Link>
             )}
-            <Link to={`/title/${t.id}`} className={cx(LINK, show ? "bg-accent text-accent-ink hover:brightness-110" : "bg-ink/15 hover:bg-ink/25")}>
+            <Link to={`/title/${t.id}`} className={cx(LINK, show ? "bg-ink text-bg hover:bg-white" : "glass flat hover:bg-ink/20")}>
               {show ? <ListVideo size={19} /> : <Info size={19} />} {show ? "Episodes" : "Details"}
             </Link>
           </div>
         </div>
         {titles.length > 1 && (
-          <div role="group" aria-label="Choose a title" className="no-scrollbar -m-1 flex shrink-0 gap-2.5 overflow-x-auto p-1">
+          <div role="group" aria-label="Choose a title" className="no-scrollbar -m-1 flex shrink-0 items-end gap-3 overflow-x-auto p-1">
             {titles.map((x, i) => (
               <button
                 key={x.id}
@@ -121,8 +123,8 @@ function Showcase({ titles }: { titles: Featured[] }) {
                 aria-pressed={i === chosen}
                 onClick={() => setChosen(i)}
                 className={cx(
-                  "w-11 shrink-0 overflow-hidden rounded-md transition-opacity md:w-13",
-                  i === chosen ? "ring-2 ring-accent" : "opacity-60 hover:opacity-100",
+                  "w-12 shrink-0 overflow-hidden rounded-xl transition duration-300 md:w-15",
+                  i === chosen ? "ring-2 ring-white" : "opacity-55 hover:opacity-100",
                 )}
               >
                 <Picture src={x.poster && artwork(x.poster)} icon={Play} className="aspect-2/3" />
@@ -139,9 +141,9 @@ function Showcase({ titles }: { titles: Featured[] }) {
 export function Backdrop({ src }: { src: string }) {
   return (
     <div className="fade-in pointer-events-none absolute inset-0 -z-10 overflow-hidden">
-      <img src={src} alt="" className="size-full object-cover object-[60%_20%]" />
-      <div className="absolute inset-0 bg-linear-to-t from-bg via-bg/50 to-transparent max-sm:via-bg/75" />
-      <div className="absolute inset-0 bg-linear-to-r from-bg/75 via-bg/20 to-transparent" />
+      <img src={src} alt="" className="melt size-full object-cover object-[60%_20%]" />
+      <div className="melt absolute inset-0 bg-linear-to-r from-bg/80 via-bg/30 to-transparent" />
+      <div className="absolute inset-x-0 bottom-0 h-3/4 bg-linear-to-t from-transparent via-bg/60 via-35% to-transparent" />
     </div>
   );
 }
@@ -155,20 +157,18 @@ function Memories() {
   });
   const year = Number(date.slice(0, 4));
   return (
-    <Shelf title="On this day" to="/photos/memories" width={230}>
+    <Shelf title="On this day" to="/photos/memories" width={250}>
       {(data ?? []).map((m) => (
-        <Link key={m.year} to="/photos/memories" className="group relative block overflow-hidden rounded-lg">
-          <Picture
-            src={thumb(m.items[0].id, "md", m.items[0].r)}
-            icon={Play}
-            className="aspect-4/3 transition-transform duration-500 ease-out group-hover:scale-[1.03]"
-          />
-          <span className="absolute inset-x-0 bottom-0 bg-linear-to-t from-black/80 to-transparent px-3 pt-10 pb-2.5 text-white">
-            <span className="display block text-lg">{m.year}</span>
-            <span className="block text-xs">
-              {count(year - m.year, "year")} ago · {count(m.count, "item")}
+        <Link key={m.year} to="/photos/memories" className="group block">
+          <div className="frame">
+            <Picture src={thumb(m.items[0].id, "md", m.items[0].r)} icon={Play} className="aspect-4/3" />
+            <span className="absolute inset-x-0 bottom-0 bg-linear-to-t from-black/80 to-transparent px-4 pt-12 pb-3 text-white">
+              <span className="display block text-2xl">{m.year}</span>
+              <span className="block text-xs text-white/85">
+                {count(year - m.year, "year")} ago · {count(m.count, "item")}
+              </span>
             </span>
-          </span>
+          </div>
         </Link>
       ))}
     </Shelf>
@@ -178,15 +178,15 @@ function Memories() {
 function PhotoWall({ photos }: { photos: Photo[] }) {
   const shown = photos.slice(0, 24);
   return (
-    <section className="mb-6">
+    <section className="mb-9">
       <SectionTitle title="Latest photos" to="/photos" />
-      <div className="grid grid-cols-4 gap-1.5 md:grid-cols-8 xl:grid-cols-12">
+      <div className="grid grid-cols-4 gap-2 md:grid-cols-8 xl:grid-cols-12">
         {shown.map((p, i) => (
           <Link
             key={p.id}
             to={`/photos?photo=${i}`}
             aria-label={p.v ? "Open video" : "Open photo"}
-            className={cx("group relative aspect-square overflow-hidden rounded-md", i >= 8 && "max-md:hidden", i >= 16 && "max-xl:hidden")}
+            className={cx("group relative aspect-square overflow-hidden rounded-xl", i >= 8 && "max-md:hidden", i >= 16 && "max-xl:hidden")}
           >
             <Picture
               src={thumb(p.id, "sm", p.r)}

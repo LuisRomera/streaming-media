@@ -282,7 +282,7 @@ export function Folders() {
         <Link
           key={f.path}
           to={`/photos/folders?path=${encodeURIComponent(f.path)}`}
-          className="flex items-center gap-3 rounded-lg bg-panel p-2 hover:bg-raised"
+          className="flex items-center gap-3 rounded-2xl bg-panel p-2 transition-colors hover:bg-ink/10"
         >
           <Picture src={f.cover ? thumb(f.cover, "sm") : null} icon={FolderOpen} className="size-11 shrink-0 rounded-md" />
           <span className="min-w-0">

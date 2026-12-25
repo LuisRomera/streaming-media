@@ -95,7 +95,7 @@ pub async fn open(State(app): State<AppState>, Path(token): Path<String>) -> Jso
     .fetch_one(&app.db)
     .await?;
     let items: Vec<Value> = sqlx::query_scalar(&format!(
-        "SELECT to_jsonb(x) - 'f' FROM (SELECT {} JOIN photo_album_items i ON i.file_id = p.file_id
+        "SELECT to_jsonb(x) - 'f' - 'l' FROM (SELECT {} JOIN photo_album_items i ON i.file_id = p.file_id
          WHERE i.album_id = $1 ORDER BY p.sort_at DESC, p.file_id DESC LIMIT 20000) x",
         photos::ITEM
     ))

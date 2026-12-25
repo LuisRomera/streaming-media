@@ -1,3 +1,4 @@
+import APIClient
 import CoreModels
 import Foundation
 import SwiftData
@@ -56,7 +57,7 @@ import SwiftData
     }
 }
 
-/// The server doesn't record music plays, so "Recently Played" lives on the device.
+/// What was played on this device, for when the server can't be asked. It has the history of all of them.
 @Model final class PlayRecord {
     @Attribute(.unique) var id: String
     var server: String
@@ -72,6 +73,20 @@ import SwiftData
     }
 }
 
+/// A play that the server doesn't know about yet.
+@Model final class PendingPlayRecord {
+    @Attribute(.unique) var id: String
+    var server: String
+    var track: Int64
+    var playedAt: Date
+    init(server: String, track: Int64, playedAt: Date) {
+        id = "\(server)/\(track)/\(playedAt.timeIntervalSince1970)"
+        self.server = server
+        self.track = track
+        self.playedAt = playedAt
+    }
+}
+
 @Model final class WatchRecord {
     @Attribute(.unique) var id: String
     var value: Data
@@ -84,7 +99,7 @@ import SwiftData
 @ModelActor
 public actor LibraryStore {
     static let models: [any PersistentModel.Type] = [
-        CachedResponse.self, DownloadRecord.self, DownloadGroupRecord.self, PendingChangeRecord.self, PlayRecord.self, WatchRecord.self,
+        CachedResponse.self, DownloadRecord.self, DownloadGroupRecord.self, PendingChangeRecord.self, PlayRecord.self, PendingPlayRecord.self, WatchRecord.self,
     ]
 
     /// Opens the store. It only holds copies and pending work, so a damaged one is replaced.
@@ -133,7 +148,9 @@ public actor LibraryStore {
     }
     public func cache(_ data: Data, _ key: String) {
         if let row = first(#Predicate<CachedResponse> { $0.key == key }) {
-            if row.data != data { row.data = data }
+            // The date only orders what to forget: the same answer is not written each time.
+            if row.data == data, row.savedAt.timeIntervalSinceNow > -86400 { return }
+            row.data = data
             row.savedAt = .now
         } else {
             modelContext.insert(CachedResponse(key: key, data: data, savedAt: .now))
@@ -230,12 +247,36 @@ public actor LibraryStore {
     public func recordPlay(_ track: Track, server: UUID) {
         let id = DownloadItem.id(server: server, file: track.id)
         guard let data = try? ServerJSON.encode(track) else { return }
+        modelContext.insert(PendingPlayRecord(server: server.uuidString, track: track.id, playedAt: .now))
         if let row = first(#Predicate<PlayRecord> { $0.id == id }) {
             row.plays += 1
             row.playedAt = .now
             row.track = data
         } else {
             modelContext.insert(PlayRecord(id: id, server: server.uuidString, playedAt: .now, track: data))
+        }
+        save()
+    }
+    /// Oldest first.
+    public func pendingPlays(server: UUID, limit: Int = 500) -> [APIClient.Play] {
+        let id = server.uuidString
+        var d = FetchDescriptor<PendingPlayRecord>(predicate: #Predicate { $0.server == id }, sortBy: [SortDescriptor(\.playedAt)])
+        d.fetchLimit = limit
+        return all(d).map { .init(id: $0.track, at: $0.playedAt) }
+    }
+    public func sent(_ plays: [APIClient.Play], server: UUID) {
+        for play in plays {
+            let id = "\(server.uuidString)/\(play.id)/\(play.at.timeIntervalSince1970)"
+            if let row = first(#Predicate<PendingPlayRecord> { $0.id == id }) { modelContext.delete(row) }
+        }
+        save()
+    }
+    /// What was heard before the server kept a history: the last time of each song.
+    public func queueOldPlays(server: UUID) {
+        let id = server.uuidString
+        for row in all(FetchDescriptor<PlayRecord>(predicate: #Predicate { $0.server == id })) {
+            guard let track = try? ServerJSON.decode(Track.self, from: row.track) else { continue }
+            modelContext.insert(PendingPlayRecord(server: id, track: track.id, playedAt: row.playedAt))
         }
         save()
     }
@@ -275,6 +316,7 @@ public actor LibraryStore {
     public func forget(server: UUID) {
         let id = server.uuidString
         try? modelContext.delete(model: PlayRecord.self, where: #Predicate { $0.server == id })
+        try? modelContext.delete(model: PendingPlayRecord.self, where: #Predicate { $0.server == id })
         for row in all(FetchDescriptor<PendingChangeRecord>()) where row.id.hasPrefix(id) { modelContext.delete(row) }
         for row in all(FetchDescriptor<CachedResponse>()) where row.key.hasPrefix(id) { modelContext.delete(row) }
         for row in all(FetchDescriptor<DownloadGroupRecord>()) where row.id.hasPrefix(id) { modelContext.delete(row) }

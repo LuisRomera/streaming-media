@@ -28,15 +28,16 @@ docker compose exec -T postgres sh -c 'pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB
 | `0005_rotation.sql` | `files.rotation smallint NOT NULL DEFAULT 0`, only 0, 90, 180 or 270 | Turn chosen by the user for photos and videos |
 | `0006_upload_date.sql` | `uploads.modified timestamptz`, may be null | Keep the date of the original file, for photo backup |
 | `0007_watchlist_shares_duplicates.sql` | `titles.watchlist_at timestamptz` and `files.content_hash bytea`, both may be null; trigger `files_changed` with the function `files_forget_hash`; table `shares`; indexes `photos_month_day` and `photos_place` | My List, duplicate photos, links to albums, "On this day" and the map |
+| `0008_trash_plays_subtitles_intros_live.sql` | Tables `trash`, `plays` and `subtitles`; `files.subtitles_at`, `files.intro_at`, `files.intro_start` and `files.intro_end`, all may be null; `photos.still_id bigint`, may be null, with the index `photos_still`; `files_forget_hash()` also clears the new columns of `files` when a file changes | Trash, play history, subtitles from OpenSubtitles, Skip Intro and Live Photos |
 
-0004 to 0006 arrive together with the Apple apps, and 0007 later with My List, the map, duplicates and links. None of them deletes existing data. After updating, the next full scan looks up the pending episodes if there is a TMDB key.
+0004 to 0006 arrive together with the Apple apps, 0007 later with My List, the map, duplicates and links, and 0008 with the trash and the rest of its row. None of them deletes existing data. After updating, the next full scan looks up the pending episodes if there is a TMDB key, and joins each Live Photo with its clip. The intros are looked for in the background, one season at a time.
 
 The database user must own the tables (or be allowed to alter them), which is so when the same user created them.
 
 ### Check that they were applied
 
 ```sql
-SELECT version, description, success FROM _sqlx_migrations ORDER BY version;  -- up to 7, all true
+SELECT version, description, success FROM _sqlx_migrations ORDER BY version;  -- up to 8, all true
 ```
 
 With the bundled database, open the console with `docker compose exec postgres psql -U media media`.
@@ -45,7 +46,25 @@ With the bundled database, open the console with `docker compose exec postgres p
 
 An older server refuses to start if the database has migrations it doesn't know. Restore the copy, or stop the server and undo them.
 
-To the version before 0007. **This loses My List and the links to albums:**
+To the version before 0008. **This loses the play history and the downloaded subtitles.** Restore or empty the trash first: the older version doesn't know it, and what it holds stays in the hidden folder `.smtrash` of each media folder.
+
+```sql
+BEGIN;
+DROP TABLE trash, plays, subtitles;
+DROP INDEX photos_still;
+ALTER TABLE photos DROP COLUMN still_id;
+CREATE OR REPLACE FUNCTION files_forget_hash() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    NEW.content_hash := NULL;
+    RETURN NEW;
+END
+$$;
+ALTER TABLE files DROP COLUMN subtitles_at, DROP COLUMN intro_at, DROP COLUMN intro_start, DROP COLUMN intro_end;
+DELETE FROM _sqlx_migrations WHERE version = 8;
+COMMIT;
+```
+
+To the one before 0007, undo 0008 first. **This loses My List and the links to albums:**
 
 ```sql
 BEGIN;
@@ -59,7 +78,7 @@ DELETE FROM _sqlx_migrations WHERE version = 7;
 COMMIT;
 ```
 
-To the one before the Apple apps, undo 0007 first and then 0004 to 0006. **This also loses the saved rotations:**
+To the one before the Apple apps, undo 0008 and 0007 first and then 0004 to 0006. **This also loses the saved rotations:**
 
 ```sql
 BEGIN;

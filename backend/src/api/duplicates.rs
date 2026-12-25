@@ -2,8 +2,9 @@
 use super::JsonResult;
 use crate::{
     error::{ApiResult, AppError},
-    file_manager as fm, scanner,
+    scanner,
     state::AppState,
+    trash,
 };
 use anyhow::Result;
 use axum::{extract::State, Json};
@@ -21,8 +22,8 @@ use std::{
 /// Files of which there may be a copy, because another one has the same size. A file that
 /// belongs to two libraries is still one file.
 const CANDIDATES: &str = "FROM files f JOIN photos p ON p.file_id = f.id
-    WHERE f.content_hash IS NULL AND f.size > 0 AND EXISTS (
-        SELECT 1 FROM files o JOIN photos q ON q.file_id = o.id WHERE o.size = f.size AND o.path <> f.path)";
+    WHERE f.content_hash IS NULL AND f.size > 0 AND p.still_id IS NULL AND EXISTS (
+        SELECT 1 FROM files o JOIN photos q ON q.file_id = o.id WHERE q.still_id IS NULL AND o.size = f.size AND o.path <> f.path)";
 
 /// Compares what is new since the last time, in the background.
 pub async fn scan(State(app): State<AppState>) -> JsonResult {
@@ -103,14 +104,15 @@ pub async fn list(State(app): State<AppState>) -> JsonResult {
         "WITH one AS (
             SELECT DISTINCT ON (f.path) f.id, f.path, f.name, f.dir, f.size, f.content_hash, f.rotation, f.added_at,
                 p.sort_at, p.is_video, p.favorite, p.corrected_at,
-                (SELECT count(*) FROM photo_album_items i WHERE i.file_id = f.id) AS albums
-            FROM files f JOIN photos p ON p.file_id = f.id WHERE f.content_hash IS NOT NULL ORDER BY f.path, f.id),
+                (SELECT count(*) FROM photo_album_items i WHERE i.file_id = f.id) AS albums,
+                EXISTS (SELECT 1 FROM photos m WHERE m.still_id = f.id) AS live
+            FROM files f JOIN photos p ON p.file_id = f.id WHERE f.content_hash IS NOT NULL AND p.still_id IS NULL ORDER BY f.path, f.id),
          sets AS (
             SELECT max(size) AS size, count(*) AS n, max(sort_at) AS newest,
                 jsonb_agg(jsonb_build_object('id', id, 'name', name, 'path', path, 'dir', dir, 'rotation', rotation,
                     'is_video', is_video, 'favorite', favorite, 'albums', albums,
                     'taken_at', CASE WHEN sort_at >= '0002-01-01' THEN sort_at END)
-                    ORDER BY favorite DESC, albums > 0 DESC, rotation <> 0 DESC, corrected_at IS NOT NULL DESC, added_at, id) AS files
+                    ORDER BY live DESC, favorite DESC, albums > 0 DESC, rotation <> 0 DESC, corrected_at IS NOT NULL DESC, added_at, id) AS files
             FROM one GROUP BY content_hash HAVING count(*) > 1)
          SELECT jsonb_build_object(
             'groups', (SELECT COALESCE(jsonb_agg(jsonb_build_object('size', size, 'files', files)), '[]')
@@ -138,7 +140,7 @@ pub struct Remove {
     groups: Vec<Choice>,
 }
 
-/// Deletes copies for good. Each one is compared with the file that stays right before, so
+/// Moves copies to the trash. Each one is compared with the file that stays right before, so
 /// the last copy of a photo can't be lost.
 pub async fn remove(State(app): State<AppState>, Json(b): Json<Remove>) -> JsonResult {
     if b.groups.iter().map(|g| g.remove.len()).sum::<usize>() > 1000 {
@@ -151,9 +153,9 @@ pub async fn remove(State(app): State<AppState>, Json(b): Json<Remove>) -> JsonR
     for group in &b.groups {
         for &id in &group.remove {
             match remove_one(&app, group.keep, id).await {
-                Ok(path) => {
+                Ok(paths) => {
                     removed += 1;
-                    gone.push(path);
+                    gone.extend(paths);
                 }
                 Err(e) => failed.push(json!({ "id": id, "error": e.message() })),
             }
@@ -166,7 +168,7 @@ pub async fn remove(State(app): State<AppState>, Json(b): Json<Remove>) -> JsonR
     Ok(Json(json!({ "removed": removed, "failed": failed })))
 }
 
-async fn remove_one(app: &AppState, keep: i64, id: i64) -> ApiResult<PathBuf> {
+async fn remove_one(app: &AppState, keep: i64, id: i64) -> ApiResult<Vec<PathBuf>> {
     // Not from the cache of paths: this one has to be right.
     let path = |id: i64| async move {
         let raw: String = sqlx::query_scalar(
@@ -190,10 +192,26 @@ async fn remove_one(app: &AppState, keep: i64, id: i64) -> ApiResult<PathBuf> {
             "It is no longer an identical copy".into(),
         ));
     }
-    fm::delete(&entry).map_err(|e| {
+    trash::discard(app, &entry).await.map_err(|e| {
         let name = entry.file_name().unwrap_or_default().to_string_lossy();
         AppError::Conflict(format!("{name}: {e}"))
     })?;
+    // The clip of a Live Photo goes with it if the other one has its own.
+    let clip: Option<String> = sqlx::query_scalar(
+        "SELECT f.path FROM photos m JOIN files f ON f.id = m.file_id WHERE m.still_id = $1
+         AND EXISTS (SELECT 1 FROM photos WHERE still_id = $2) LIMIT 1",
+    )
+    .bind(id)
+    .bind(keep)
+    .fetch_optional(&app.db)
+    .await?;
+    let mut gone = vec![entry];
+    if let Some(clip) = clip.and_then(|c| app.roots.entry(&c).ok()) {
+        match trash::discard(app, &clip).await {
+            Ok(()) => gone.push(clip),
+            Err(e) => tracing::warn!("removing {clip:?}: {e}"),
+        }
+    }
     // What was done with the copy now belongs to the one that stays.
     let mut tx = app.db.begin().await?;
     sqlx::query(
@@ -213,7 +231,7 @@ async fn remove_one(app: &AppState, keep: i64, id: i64) -> ApiResult<PathBuf> {
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
-    Ok(entry)
+    Ok(gone)
 }
 
 /// Whether they are two files with the same bytes.

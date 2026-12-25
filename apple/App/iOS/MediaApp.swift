@@ -130,16 +130,17 @@ struct MoreView: View {
         List {
             Section { StatusLabel() }
             Section {
-                row("Files", "externaldrive", .files(path: nil))
-                row("Downloads", "arrow.down.circle", .downloads)
-                row("Watch Sync", "applewatch", .watchSync)
-                row("Photo Backup", "arrow.up.circle", .photoBackup)
+                row("Files", "externaldrive.fill", .blue, .files(path: nil))
+                row("Trash", "trash.fill", .red, .trash)
+                row("Downloads", "arrow.down", .green, .downloads)
+                row("Watch Sync", "applewatch", .indigo, .watchSync)
+                row("Photo Backup", "arrow.up", .teal, .photoBackup)
             }
-            Section { row("Libraries", "books.vertical", .libraries); row("Storage", "internaldrive", .storage); row("Settings", "gear", .settings) }
+            Section { row("Libraries", "books.vertical.fill", .orange, .libraries); row("Storage", "internaldrive.fill", .gray, .storage); row("Settings", "gear", .gray, .settings) }
         }
         .navigationTitle("More")
     }
-    private func row(_ name: String, _ symbol: String, _ route: Route) -> some View { NavigationLink(value: route) { Label(name, systemImage: symbol) } }
+    private func row(_ name: String, _ symbol: String, _ color: Color, _ route: Route) -> some View { NavigationLink(value: route) { TileLabel(name, symbol, color) } }
 }
 
 struct PadSidebar: View {

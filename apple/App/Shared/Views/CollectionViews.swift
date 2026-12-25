@@ -173,8 +173,8 @@ struct DuplicatesView: View {
             }
         }
         .confirmationDialog("Delete \(Formatting.count(copies, "copy", "copies"))?", isPresented: $isConfirming, titleVisibility: .visible) {
-            Button("Delete", role: .destructive) { [confirming] in Task { await remove(confirming) } }
-        } message: { Text("The files are deleted from the server and can't be recovered. One of each stays, with the albums and favorites of its copies.") }
+            Button("Move to Trash", role: .destructive) { [confirming] in Task { await remove(confirming) } }
+        } message: { Text("One of each stays, with the albums and favorites of its copies. The others can be recovered from the trash of your server for 30 days. Servers without a trash delete them for good.") }
         .task(id: app.isOffline) { await load() }
     }
     private var copies: Int64 { confirming.reduce(0) { $0 + Int64($1.files.count) - 1 } }
@@ -288,7 +288,7 @@ struct DuplicatesView: View {
             }
         }
         if let failure { app.show(APIError.server(status: 409, message: failure)) } else if done {
-            app.toast = Toast(message: "Deleted \(Formatting.count(Int64(removed), "copy", "copies"))")
+            app.toast = Toast(message: "\(Formatting.count(Int64(removed), "copy", "copies")) moved to the trash")
         }
         if removed > 0 { app.contentsChanged() }
         await load()

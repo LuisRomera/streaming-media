@@ -72,6 +72,7 @@ final class AppModel {
     @ObservationIgnored private var recheck: Task<Void, Never>?
     @ObservationIgnored private var refresh: Task<Void, Never>?
     @ObservationIgnored private var isSyncing = false
+    @ObservationIgnored private var isSendingPlays = false
     @ObservationIgnored private let monitor = NWPathMonitor()
     @ObservationIgnored private var isActive = true
     /// Mobile data, a shared connection, or Low Data Mode.
@@ -217,6 +218,7 @@ final class AppModel {
                 listen()
                 downloads.resumeInterrupted()
                 await syncPending()
+                await sendPlays()
                 #if os(iOS)
                 backup.wake()
                 #endif
@@ -296,7 +298,8 @@ final class AppModel {
     @concurrent private nonisolated static func fetch<T>(_ r: Resource<T>, _ client: APIClient, _ store: LibraryStore, _ key: String) async throws -> T {
         let data = try await client.data("GET", r.path, query: r.query)
         let value = try APIClient.decode(T.self, data)
-        await store.cache(data, key)
+        // The screen doesn't wait until it is saved.
+        Task(priority: .utility) { await store.cache(data, key) }
         return value
     }
     /// Server first, else what was saved.
@@ -385,7 +388,10 @@ final class AppModel {
         audio.onPlay = { [weak self] track in
             guard let self else { return }
             let (store, server) = (store, serverID)
-            Task { await store.recordPlay(track, server: server) }
+            Task {
+                await store.recordPlay(track, server: server)
+                await sendPlays()
+            }
         }
         audio.similar = { [weak self] track in
             guard let self else { return [] }
@@ -398,6 +404,24 @@ final class AppModel {
             return found.shuffled()
         }
         audio.willPlay = { [weak self] in self?.video?.pause() }
+    }
+
+    /// Adds to the history of the server what was heard here, also without a connection.
+    private func sendPlays() async {
+        guard !isSendingPlays, let client, !isOffline else { return }
+        isSendingPlays = true
+        defer { isSendingPlays = false }
+        let server = serverID, key = "playsShared.\(server.uuidString)"
+        if !UserDefaults.standard.bool(forKey: key) {
+            await store.queueOldPlays(server: server)
+            UserDefaults.standard.set(true, forKey: key)
+        }
+        while serverID == server {
+            let plays = await store.pendingPlays(server: server)
+            // Kept for later if it fails. Older servers don't have a history.
+            guard !plays.isEmpty, (try? await client.addPlays(plays)) != nil else { return }
+            await store.sent(plays, server: server)
+        }
     }
 
     // Video ------------------------------------------------------------------------------------
@@ -456,7 +480,8 @@ final class AppModel {
                 guard let client, !offlineMode else { throw APIError.offline }
                 return try await client.subtitles(file, track: track)
             },
-            report: { [weak self] info, position in if tracksProgress { self?.report(info, position) } })
+            report: { [weak self] info, position in if tracksProgress { self?.report(info, position) } },
+            notify: { [weak self] message in self?.toast = Toast(message: message, symbol: "captions.bubble.fill") })
     }
 
     // Progress ------------------------------------------------------------------------------------

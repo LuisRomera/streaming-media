@@ -23,9 +23,9 @@ struct SettingsView: View {
             OfflineRow()
             #endif
             #if os(iOS)
-            Section { NavigationLink(value: Route.photoBackup) { LabeledContent { Text(app.backup.summary) } label: { Label("Photo Backup", systemImage: "arrow.up.circle") } } }.listItemTint(Theme.accent)
+            Section { NavigationLink(value: Route.photoBackup) { LabeledContent { Text(app.backup.summary) } label: { TileLabel("Photo Backup", "arrow.up", .blue) } } }
             #endif
-            Section { NavigationLink(value: Route.storage) { Label("Storage", systemImage: "internaldrive") }; NavigationLink(value: Route.libraries) { Label("Libraries", systemImage: "books.vertical") } }.listItemTint(Theme.accent)
+            Section { NavigationLink(value: Route.storage) { TileLabel("Storage", "internaldrive.fill", .gray) }; NavigationLink(value: Route.libraries) { TileLabel("Libraries", "books.vertical.fill", .orange) } }
             Section("Playback") {
                 Toggle("Play Next Episode Automatically", isOn: $autoplayNext)
                 Toggle("AutoPlay Similar Music", isOn: Binding { app.audio.autoplay } set: { app.audio.autoplay = $0 })
@@ -124,7 +124,7 @@ struct ServerForm: View {
         Form {
             if isFirst {
                 VStack(spacing: 10) {
-                    Image(systemName: "play.square.stack.fill").font(.system(size: 58)).foregroundStyle(Theme.accent)
+                    BrandMark(height: 64).padding(.bottom, 10)
                     Text("Connect to Your Server").font(.title.weight(.bold))
                     Text("Enter the address of your media server, the same one you open in the browser.").foregroundStyle(.secondary).multilineTextAlignment(.center)
                 }
@@ -152,13 +152,14 @@ struct ServerForm: View {
             }
             if let probe {
                 Button { Task { await save() } } label: { Text(existing == nil ? "Connect" : "Save").frame(maxWidth: .infinity) }
-                    #if !os(tvOS)
-                    .buttonStyle(.borderedProminent).controlSize(.large)
-                    #endif
-                    .tint(Theme.accent).disabled(isBusy || (probe.authEnabled && !probe.authenticated && password.isEmpty)).plainRow()
+                    .buttonStyle(.prominentPill).frame(maxWidth: .infinity).disabled(isBusy || (probe.authEnabled && !probe.authenticated && password.isEmpty)).plainRow()
             }
         }
         .formStyle(.grouped)
+        #if !os(tvOS)
+        .scrollContentBackground(isFirst ? .hidden : .automatic)
+        #endif
+        .background { if isFirst { TopLight(.brand) } }
         .navigationTitle(isFirst ? "" : existing == nil ? "Add Server" : "Edit Server").inlineTitle()
         .toolbar { if !isFirst { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } } }
         #if os(macOS)
@@ -249,7 +250,7 @@ struct SignInView: View {
     @State private var isBusy = false
     var body: some View {
         VStack(spacing: 18) {
-            Image(systemName: "lock.fill").font(.system(size: 44)).foregroundStyle(Theme.accent)
+            BrandMark(height: 64).padding(.bottom, 14)
             Text(app.servers.active?.name ?? "").font(.title.weight(.bold))
             Text(app.connection?.baseURL.absoluteString ?? "").foregroundStyle(.secondary)
             SecureField("Password", text: $password).textContentType(.password).onSubmit { signIn() }
@@ -265,7 +266,7 @@ struct SignInView: View {
             }
             .fixedSize()
         }
-        .frame(maxWidth: 360).padding(30).frame(maxWidth: .infinity, maxHeight: .infinity)
+        .frame(maxWidth: 360).padding(30).frame(maxWidth: .infinity, maxHeight: .infinity).background { TopLight(.brand) }
     }
     private func signIn() {
         guard let url = app.connection?.baseURL, !password.isEmpty else { return }

@@ -4,8 +4,9 @@ use crate::{
     config::Config,
     events::Events,
     file_manager::Roots,
+    metadata::opensubtitles::Login,
     scanner::Scanner,
-    settings::{self, Tmdb},
+    settings::{self, Settings, Subtitles, Tmdb},
     streaming::hls::Hls,
 };
 use moka::future::Cache;
@@ -44,12 +45,16 @@ pub struct App {
     pub cpu: Arc<Semaphore>,
     /// Wakes the music metadata worker.
     pub enrich: Notify,
+    /// Wakes the search for openings.
+    pub intros: Notify,
+    /// Session in OpenSubtitles.
+    pub opensubtitles: Mutex<Option<Login>>,
     /// `None` when authentication is disabled.
     password: Option<RwLock<Arc<Password>>>,
     /// ffmpeg has the filters needed to convert HDR to SDR.
     pub tonemap: bool,
     pub ffmpeg_ok: bool,
-    tmdb: RwLock<Arc<Tmdb>>,
+    settings: RwLock<Settings>,
 }
 
 fn cache<K, V>(capacity: u64, ttl: u64) -> Cache<K, V>
@@ -90,9 +95,9 @@ impl App {
         }
         let filters = filters.map(|o| o.stdout).unwrap_or_default();
         let filters = String::from_utf8_lossy(&filters);
-        let tmdb = settings::load(&cfg, &db).await?;
+        let settings = settings::load(&cfg, &db).await?;
         Ok(Arc::new(App {
-            tmdb: RwLock::new(Arc::new(tmdb)),
+            settings: RwLock::new(settings),
             roots: Roots::new(&cfg.media_roots),
             http,
             events: Events::default(),
@@ -107,6 +112,8 @@ impl App {
             locks: cache(10_000, 1200),
             cpu: Arc::new(Semaphore::new(cfg.scan_concurrency)),
             enrich: Notify::new(),
+            intros: Notify::new(),
+            opensubtitles: Default::default(),
             password: password.map(|p| RwLock::new(Arc::new(p))),
             tonemap: filters.contains(" zscale ") && filters.contains(" tonemap "),
             ffmpeg_ok,
@@ -141,15 +148,28 @@ impl App {
 
     /// Current TMDB key and language.
     pub fn tmdb(&self) -> Arc<Tmdb> {
-        self.tmdb
+        self.settings
             .read()
             .unwrap_or_else(PoisonError::into_inner)
+            .tmdb
+            .clone()
+    }
+
+    /// Current account in OpenSubtitles and languages.
+    pub fn subtitles(&self) -> Arc<Subtitles> {
+        self.settings
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .subtitles
             .clone()
     }
 
     pub async fn reload_settings(&self) -> sqlx::Result<()> {
-        let new = Arc::new(settings::load(&self.cfg, &self.db).await?);
-        *self.tmdb.write().unwrap_or_else(PoisonError::into_inner) = new;
+        let new = settings::load(&self.cfg, &self.db).await?;
+        *self
+            .settings
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) = new;
         Ok(())
     }
 

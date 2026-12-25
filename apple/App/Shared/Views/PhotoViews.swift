@@ -54,8 +54,8 @@ struct PhotoGridView: View {
                         ForEach(rows) { row in
                             switch row.kind {
                             case .header(let day):
-                                Text(Formatting.section(day: day, grouping: model.grouping)).font(.headline)
-                                    .padding(.leading, inset == 0 ? 16 : 0).frame(height: 46, alignment: .bottomLeading).padding(.bottom, 6)
+                                Text(Formatting.section(day: day, grouping: model.grouping)).font(.title3.weight(.bold))
+                                    .padding(.leading, inset == 0 ? 16 : 0).frame(height: 56, alignment: .bottomLeading).padding(.bottom, 8)
                                     .accessibilityAddTraits(.isHeader)
                             case .photos(let range):
                                 HStack(spacing: gap) { ForEach(range, id: \.self) { i in cell(i, side) } }
@@ -256,6 +256,7 @@ private struct PhotoCell: View {
                 .overlay(alignment: .bottomTrailing) {
                     HStack(spacing: 4) {
                         if photo?.favorite == true { Image(systemName: "heart.fill") }
+                        if photo?.motion != nil { Image(systemName: "livephoto") }
                         if let photo, photo.isVideo { Text(Formatting.clock(Double(photo.durationMs) / 1000)).monospacedDigit() }
                     }
                     .font(.caption2.weight(.bold)).foregroundStyle(.white).shadow(color: .black.opacity(0.7), radius: 2).padding(5)
@@ -263,7 +264,7 @@ private struct PhotoCell: View {
                 .overlay(alignment: .topTrailing) {
                     if isSelecting {
                         Image(systemName: isSelected ? "checkmark.circle.fill" : "circle").symbolRenderingMode(.palette)
-                            .foregroundStyle(.white, isSelected ? Theme.accent : .clear).font(.title3).shadow(radius: 2).padding(5)
+                            .foregroundStyle(isSelected ? Theme.onAccent : .white, isSelected ? Theme.accent : .clear).font(.title3).shadow(radius: 2).padding(5)
                     }
                 }
                 .opacity(isSelected ? 0.75 : 1)
@@ -282,7 +283,7 @@ private struct PhotoCell: View {
     }
     private func label(_ photo: Photo?) -> String {
         guard let photo else { return "Loading" }
-        let kind = photo.isVideo ? "Video" : "Photo"
+        let kind = photo.isVideo ? "Video" : photo.motion != nil ? "Live Photo" : "Photo"
         return photo.taken.flatMap { ServerDate.capture($0) }.map { "\(kind), \($0.formatted(date: .long, time: .shortened))" } ?? kind
     }
 }

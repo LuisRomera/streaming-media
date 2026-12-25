@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { artwork } from "./api";
+import { api, artwork, queryClient } from "./api";
 import type { Track } from "./types";
 import { toast } from "./ui";
 
@@ -74,7 +74,33 @@ let failures = 0;
 
 export const currentTrack = (s: Music): Track | undefined => s.queue[s.index];
 
+/** Seconds of the current track that have been heard, skipping what was jumped over. */
+let heard = 0;
+let position = 0;
+let counted = false;
+const restart = () => {
+  heard = position = 0;
+  counted = false;
+};
+/** A track counts after 20 seconds, or half of it if it is shorter, as in the apps. */
+function listen() {
+  const step = audio.currentTime - position;
+  position = audio.currentTime;
+  if (step > 0 && step < 2 * audio.playbackRate) heard += step;
+  const track = currentTrack(get());
+  const length = Number.isFinite(audio.duration) ? audio.duration : get().duration;
+  if (!track || counted || !length || heard < Math.min(length / 2, 20)) return;
+  counted = true;
+  const at = new Date().toISOString();
+  void api
+    .post("/music/plays", { plays: [{ id: track.id, at }] })
+    .then(() => queryClient.invalidateQueries({ queryKey: ["music-history"] }))
+    // Older servers don't keep them, and losing one isn't worth a message.
+    .catch(() => undefined);
+}
+
 function load(play: boolean) {
+  restart();
   const track = currentTrack(get());
   if (!track) {
     audio.removeAttribute("src");
@@ -130,6 +156,7 @@ export const music = {
   next(automatic = false) {
     const s = get();
     if (automatic && s.repeat === "one") {
+      restart();
       audio.currentTime = 0;
       void audio.play().catch(() => undefined);
     } else if (s.index + 1 < s.queue.length) {
@@ -215,7 +242,10 @@ export const music = {
 
 audio.addEventListener("play", () => set({ playing: true }));
 audio.addEventListener("pause", () => set({ playing: false }));
-audio.addEventListener("timeupdate", () => set({ time: audio.currentTime }));
+audio.addEventListener("timeupdate", () => {
+  set({ time: audio.currentTime });
+  listen();
+});
 audio.addEventListener("durationchange", () => {
   if (Number.isFinite(audio.duration)) set({ duration: audio.duration });
 });

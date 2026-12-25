@@ -6,6 +6,7 @@ import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState, ty
 import { useNavigate, useSearchParams } from "react-router";
 import { api, downloadZip, queryClient, thumb } from "../lib/api";
 import { clock, count, dayLabel, isUndated, localDate, monthLabel, yearLabel } from "../lib/format";
+import { currentTrack, useMusic } from "../lib/music";
 import { allIds, setFavorite, usePhotoSource } from "../lib/photos";
 import { startSlideshow, useSlideshow, type Slide } from "../lib/slideshow";
 import { buildRows, groupBuckets, rowAt, type Grouping, type Row } from "../lib/timeline";
@@ -14,7 +15,7 @@ import { attempt, prompt } from "../lib/ui";
 import { DateEditor } from "./DateEditor";
 import { Lightbox } from "./Lightbox";
 import { ScrollContext, useBox } from "./scroll";
-import { Button, cx, Failure, IconButton, Modal, Picture, Spinner, tab, tabsClass } from "./ui";
+import { Button, cx, Failure, IconButton, LiveIcon, Modal, Picture, Spinner, tab, tabsClass } from "./ui";
 
 const GAP = 4;
 const HEADER = 48;
@@ -47,7 +48,7 @@ const Cell = memo(function Cell({
   const placeholder = photo.p ? `url(data:image/webp;base64,${photo.p})` : undefined;
   return (
     <div
-      className="group relative overflow-hidden rounded-sm bg-raised bg-cover bg-center select-none"
+      className="group relative overflow-hidden rounded-md bg-raised bg-cover bg-center select-none"
       style={{ backgroundImage: placeholder }}
       onContextMenu={(e) => long.current && e.preventDefault()}
       onTouchStart={() => {
@@ -104,6 +105,7 @@ const Cell = memo(function Cell({
           {size >= 100 && clock(photo.d / 1000)}
         </span>
       )}
+      {photo.l && size >= 100 && <LiveIcon size={16} className="pointer-events-none absolute top-2 right-2 text-white drop-shadow" />}
       {photo.f && size >= 100 && (
         <Heart size={15} fill="currentColor" className="pointer-events-none absolute right-2 bottom-2 text-white drop-shadow" />
       )}
@@ -280,7 +282,7 @@ export function PhotoGrid({ filter, title, actions, above, empty, album }: Props
           if (r.kind === "header") {
             return (
               <div key={item.key} className="group absolute inset-x-0 flex items-center gap-2 pt-3" style={style}>
-                <h2 className="text-sm font-medium first-letter:uppercase">{label(r.day, grouping)}</h2>
+                <h2 className="text-[15px] font-semibold tracking-tight first-letter:uppercase">{label(r.day, grouping)}</h2>
                 <button
                   type="button"
                   aria-label={`Select ${label(r.day, grouping)}`}
@@ -349,6 +351,7 @@ function Scrubber({ rows, top, onDrag }: { rows: Row[]; top: number; onDrag: (ac
   const [pos, setPos] = useState(0);
   const [hover, setHover] = useState<number | null>(null);
   const [frame, setFrame] = useState({ top: 0, height: 0 });
+  const playing = useMusic((s) => !!currentTrack(s));
   const [active, setActive] = useState(false);
   const lastRow = rows[rows.length - 1];
   const height = lastRow.top + lastRow.height;
@@ -363,7 +366,10 @@ function Scrubber({ rows, top, onDrag }: { rows: Row[]; top: number; onDrag: (ac
       const r = el.getBoundingClientRect();
       // The page header covers the first part.
       const covered = parseFloat(getComputedStyle(el).getPropertyValue("--header")) * 16 || 0;
-      setFrame({ top: r.top + covered, height: r.height - covered });
+      // The page ends with as much room as the bars floating over it need.
+      const page = el.querySelector("main");
+      const below = page ? parseFloat(getComputedStyle(page).paddingBottom) - 24 : 0;
+      setFrame({ top: r.top + covered, height: r.height - covered - below });
       update();
     };
     place();
@@ -374,7 +380,7 @@ function Scrubber({ rows, top, onDrag }: { rows: Row[]; top: number; onDrag: (ac
       observer.disconnect();
       el.removeEventListener("scroll", update);
     };
-  }, [scroll, height, top]);
+  }, [scroll, height, top, playing]);
 
   const usable = Math.max(frame.height - 32, 1);
   const marks = useMemo(() => {
@@ -511,7 +517,7 @@ function SelectionBar({
     }
   };
   return createPortal(
-    <div className="fixed right-0 left-(--side) top-[calc(var(--header)+0.5rem)] z-35 mx-auto flex w-max max-w-[calc(100vw-1rem)] items-center gap-0.5 rounded-full bg-tint px-2 py-1.5 shadow-2xl max-sm:flex-wrap max-sm:justify-center max-sm:rounded-2xl">
+    <div className="fixed right-0 left-(--side) top-[calc(var(--header)+0.5rem)] z-35 mx-auto flex w-max max-w-[calc(100vw-1rem)] items-center gap-0.5 glass rounded-full px-2 py-1.5 max-sm:flex-wrap max-sm:justify-center max-sm:rounded-2xl">
       <IconButton icon={X} label="Clear selection" onClick={onClear} />
       <span className="px-1.5 text-sm whitespace-nowrap tabular-nums">{ids.length.toLocaleString()} selected</span>
       <IconButton icon={Play} label="Play slideshow" onClick={play} />

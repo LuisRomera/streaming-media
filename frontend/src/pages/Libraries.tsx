@@ -139,7 +139,7 @@ function LibraryCard({ lib, onEdit }: { lib: Library; onEdit: () => void }) {
     if (yes && (await attempt(() => api.delete(`/libraries/${lib.id}`), "Library removed"))) void queryClient.invalidateQueries();
   };
   return (
-    <section className="flex flex-col rounded-xl bg-panel p-5">
+    <section className="flex flex-col rounded-3xl bg-panel p-6">
       <div className="flex items-center gap-3">
         <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-raised text-soft">
           <Icon className="size-5" strokeWidth={1.7} />

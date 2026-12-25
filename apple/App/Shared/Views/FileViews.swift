@@ -92,12 +92,12 @@ private struct FolderView: View {
         }
         .confirmationDialog(deleting.count == 1 ? "Delete “\(deleting[0].name)”?" : "Delete \(deleting.count) items?",
                             isPresented: Binding { !deleting.isEmpty } set: { if !$0 { deleting = [] } }, titleVisibility: .visible) {
-            Button("Delete from Server", role: .destructive) { [deleting] in
-                Task { await app.attempt("Deleting…") { _ = try await $0.deleteFiles(deleting.map(\.path)) } }
+            Button("Move to Trash", role: .destructive) { [deleting] in
+                Task { await app.attempt("Moving to the trash…") { _ = try await $0.deleteFiles(deleting.map(\.path)) } }
                 selection = []
                 isSelecting = false
             }
-        } message: { Text("This deletes the files on your server and can't be undone.") }
+        } message: { Text("You can recover it from the trash of your server for 30 days. Servers without a trash delete it for good.") }
         .sheet(item: $transfer) { t in
             FolderPicker(title: t.moves ? "Move To" : "Copy To", action: t.moves ? "Move" : "Copy") { target in
                 Task { await app.attempt(t.moves ? "Moving…" : "Copying…") { _ = try await $0.transfer(t.paths, to: target, move: t.moves) } }

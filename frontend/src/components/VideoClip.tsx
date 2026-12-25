@@ -8,9 +8,15 @@ import type { Playback } from "../lib/types";
 export function VideoClip({
   id,
   rotation,
+  still = id,
   className,
   ...rest
-}: { id: number; rotation: number } & Omit<VideoHTMLAttributes<HTMLVideoElement>, "id" | "poster" | "style">) {
+}: {
+  id: number;
+  rotation: number;
+  /** File whose thumbnail is shown until the video starts. */
+  still?: number;
+} & Omit<VideoHTMLAttributes<HTMLVideoElement>, "id" | "poster" | "style">) {
   const ref = useRef<HTMLVideoElement>(null);
   const failed = useRef(rest.onError);
   failed.current = rest.onError;
@@ -65,7 +71,7 @@ export function VideoClip({
     // The thumbnail is already turned, so it can't be the poster of the video.
     <div
       className={className}
-      style={{ containerType: "size", background: `url(${thumb(id, "lg", rotation)}) center / contain no-repeat` }}
+      style={{ containerType: "size", background: `url(${thumb(still, "lg", rotation)}) center / contain no-repeat` }}
     >
       <video ref={ref} playsInline className="size-full object-contain" style={turned(rotation)} {...rest} onError={undefined} />
     </div>

@@ -55,7 +55,7 @@ function PlayPause({ large }: { large?: boolean }) {
       type="button"
       onClick={music.toggle}
       aria-label={playing ? "Pause" : "Play"}
-      className={cx("flex shrink-0 items-center justify-center rounded-full bg-ink text-bg hover:bg-accent", large ? "size-14" : "size-10")}
+      className={cx("flex shrink-0 items-center justify-center rounded-full bg-ink text-bg transition hover:bg-white active:scale-95", large ? "size-14" : "size-10")}
     >
       <Icon size={large ? 22 : 17} fill="currentColor" className={cx(!playing && "ml-0.5")} />
     </button>
@@ -84,17 +84,17 @@ export function MusicBar() {
   return (
     <>
       {open && <NowPlaying track={track} onClose={() => setOpen(false)} />}
-      <section aria-label="Music player" className="shrink-0 px-2 pt-1 pb-2 lg:px-4 lg:pb-3">
-        <div className="relative flex h-15 items-center gap-2 overflow-hidden rounded-xl bg-raised pr-3 pl-2.5 md:gap-5">
+      <section aria-label="Music player" className="shrink-0">
+        <div className="glass relative flex h-16 items-center gap-2 overflow-hidden rounded-[1.4rem] pr-3 pl-2.5 md:gap-5">
           <button
             type="button"
             aria-label="Open the player"
             onClick={() => setOpen(true)}
             className="flex min-w-0 flex-1 items-center gap-3 rounded-xl text-left"
           >
-            <Picture src={track.cover && artwork(track.cover)} icon={Music2} className="size-10 shrink-0 rounded-md" />
+            <Picture src={track.cover && artwork(track.cover)} icon={Music2} className="size-11 shrink-0 rounded-xl" />
             <span className="min-w-0">
-              <span className="block truncate text-sm">{track.title}</span>
+              <span className="block truncate text-sm font-medium">{track.title}</span>
               <span className="block truncate text-xs text-soft">{track.artist}</span>
             </span>
           </button>
@@ -112,7 +112,7 @@ export function MusicBar() {
             <Volume className="flex" />
             <IconButton icon={ListMusic} label="Queue" onClick={() => setOpen(true)} />
           </div>
-          <div className="pointer-events-none absolute inset-x-0 bottom-0 h-[3px] bg-black/30">
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 h-[3px] bg-ink/10">
             <div className="h-full bg-accent" style={{ width: `${(s.time / (s.duration || 1)) * 100}%` }} />
           </div>
           <input
@@ -158,8 +158,8 @@ function NowPlaying({ track, onClose }: { track: Track; onClose: () => void }) {
       aria-label="Now playing"
       className="fade-in fixed inset-0 isolate z-38 flex flex-col overflow-hidden bg-bg outline-none"
     >
-      {cover && <img src={cover} alt="" className="absolute inset-0 -z-20 size-full scale-125 object-cover blur-3xl" />}
-      <div className="absolute inset-0 -z-10 bg-bg/70" />
+      {cover && <img src={cover} alt="" className="absolute inset-0 -z-20 size-full scale-125 object-cover blur-3xl saturate-150" />}
+      <div className="absolute inset-0 -z-10 bg-linear-to-b from-bg/45 to-bg/85" />
       <div className="flex items-center justify-between px-3 pt-3 lg:px-8 lg:pt-6">
         <IconButton icon={ChevronDown} size={26} label="Close the player" onClick={onClose} />
         <IconButton icon={ListMusic} label="Queue" active={list} onClick={() => setList(!list)} className="lg:hidden" />
@@ -169,10 +169,10 @@ function NowPlaying({ track, onClose }: { track: Track; onClose: () => void }) {
           <Picture
             src={cover}
             icon={Music2}
-            className="aspect-square w-full max-w-[min(21rem,42dvh)] rounded-xl shadow-xl"
+            className="aspect-square w-full max-w-[min(26rem,46dvh)] rounded-3xl shadow-2xl shadow-black/60"
           />
           <div className="w-full max-w-md text-center">
-            <h2 className="display line-clamp-2 text-2xl">{track.title}</h2>
+            <h2 className="display line-clamp-2 text-[28px]">{track.title}</h2>
             <p className="mt-1.5 text-sm text-soft">
               <Link to={`/music/artist/${track.artist_id}`} onClick={onClose} className="hover:text-ink">
                 {track.artist}
@@ -203,7 +203,7 @@ function NowPlaying({ track, onClose }: { track: Track; onClose: () => void }) {
         </div>
         <section
           aria-label="Queue"
-          className={cx("min-h-0 w-full flex-col lg:flex lg:max-w-md lg:rounded-2xl lg:bg-bg/60", list ? "flex" : "hidden")}
+          className={cx("min-h-0 w-full flex-col lg:flex lg:max-w-md lg:rounded-3xl lg:bg-black/25 lg:ring-1 lg:ring-ink/8", list ? "flex" : "hidden")}
         >
           <div className="flex items-center justify-between py-4 pr-4 pl-6">
             <div>

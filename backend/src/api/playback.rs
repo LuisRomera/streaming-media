@@ -1,9 +1,9 @@
 //! Streaming, thumbnails, subtitles, HLS sessions and progress.
-use super::{media_path, ok, JsonResult, Query};
+use super::{media_path, ok, subtitles as downloads, JsonResult, Query};
 use crate::{
     error::{ApiResult, AppError},
     media_processing::{ffmpeg::Stream, images::Size},
-    metadata::artwork as store,
+    metadata::{artwork as store, opensubtitles},
     scanner,
     state::AppState,
     streaming::{self, hls, subtitles as subs},
@@ -59,12 +59,15 @@ fn audio_codec(s: &Stream) -> String {
 /// Everything the player needs. `mime` lets the browser itself decide on direct play.
 pub async fn info(State(app): State<AppState>, Path(id): Path<i64>) -> JsonResult {
     let path = media_path(&app, id).await?;
-    let (name, size, duration, streams, rotation): (String, i64, i64, Value, i16) = sqlx::query_as(
-        "SELECT name, size, duration_ms, streams, rotation FROM files WHERE id = $1",
-    )
-    .bind(id)
-    .fetch_one(&app.db)
-    .await?;
+    type Row = (String, i64, i64, Value, i16, Option<i32>, Option<i32>, bool);
+    let (name, size, duration, streams, rotation, intro_start, intro_end, searched): Row =
+        sqlx::query_as(
+            "SELECT name, size, duration_ms, streams, rotation, intro_start, intro_end,
+                COALESCE(subtitles_at > now() - interval '7 days', false) FROM files WHERE id = $1",
+        )
+        .bind(id)
+        .fetch_one(&app.db)
+        .await?;
     let streams: Vec<Stream> = serde_json::from_value(streams).unwrap_or_default();
     let (position, watched): (i64, bool) =
         sqlx::query_as("SELECT position_ms, watched FROM playback_progress WHERE file_id = $1")
@@ -143,7 +146,26 @@ pub async fn info(State(app): State<AppState>, Path(id): Path<i64>) -> JsonResul
                                "forced": false, "default": false }),
         );
     }
+    subtitles.extend(downloads::tracks(&app, id).await?);
+    let conf = app.subtitles();
+    let has = |t: &Value| {
+        let name = t["language"].as_str().or(t["title"].as_str());
+        let code = opensubtitles::short_code(name.unwrap_or_default());
+        // Without a name, they are probably the ones the user wants.
+        t["forced"] != true
+            && (code == "external" || conf.languages.iter().any(|l| l.starts_with(&code)))
+    };
+    let missing = !subtitles.iter().any(has);
+    let intro = intro_start
+        .zip(intro_end)
+        .map(|(start, end)| json!({ "start_ms": start, "end_ms": end }));
     Ok(Json(json!({
+        "intro": intro,
+        // `auto`: the player should ask for them by itself.
+        "subtitle_search": {
+            "available": conf.key.is_some(), "languages": conf.languages,
+            "auto": conf.key.is_some() && conf.auto && missing && !searched && title.is_some(),
+        },
         "id": id, "name": name, "size": size, "duration_ms": duration, "title": title,
         "mime": format!("{container}; codecs=\"{}\"", codecs.join(", ")),
         "video": video.first(), "audio": audio, "subtitles": subtitles,
@@ -231,7 +253,13 @@ pub async fn subtitles(
     Query(q): Query<SubtitleQuery>,
 ) -> ApiResult<Response> {
     let path = media_path(&app, id).await?;
-    let text = if let Some(n) = track.strip_prefix("ext-") {
+    let text = if let Some(n) = downloads::number(&track) {
+        sqlx::query_scalar("SELECT content FROM subtitles WHERE id = $1 AND file_id = $2")
+            .bind(n)
+            .bind(id)
+            .fetch_one(&app.db)
+            .await?
+    } else if let Some(n) = track.strip_prefix("ext-") {
         let n: usize = n.parse().map_err(|_| AppError::NotFound)?;
         let list = tokio::task::spawn_blocking({
             let path = path.clone();

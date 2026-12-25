@@ -10,11 +10,15 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sqlx::{Postgres, QueryBuilder};
 
+/// Leaves out the clips of Live Photos, which are part of their photo.
+pub const SHOWN: &str = "p.still_id IS NULL";
+
 /// Compact grid item; short keys because timelines contain many of them. Undated photos
-/// (see `photo_undated_rules`) have no `t` and sort as day 0001-01-01.
+/// (see `photo_undated_rules`) have no `t` and sort as day 0001-01-01. `l` is the clip of a Live Photo.
 pub const ITEM: &str =
     "p.file_id AS id, CASE WHEN p.sort_at >= '0002-01-01' THEN p.sort_at END AS t, p.width AS w, p.height AS h, p.placeholder AS p,
-    p.is_video AS v, f.duration_ms AS d, p.favorite AS f, f.rotation AS r
+    p.is_video AS v, f.duration_ms AS d, p.favorite AS f, f.rotation AS r,
+    (SELECT m.file_id FROM photos m WHERE m.still_id = p.file_id LIMIT 1) AS l
     FROM photos p JOIN files f ON f.id = p.file_id";
 
 #[derive(Debug, Deserialize, Serialize, Default)]
@@ -97,7 +101,7 @@ fn remembered(day: NaiveDate) -> Vec<i32> {
 
 impl Filter {
     fn push(&self, b: &mut QueryBuilder<Postgres>) {
-        b.push(" WHERE true");
+        b.push(format!(" WHERE {SHOWN}"));
         if let Some(a) = self.album {
             b.push(" AND p.file_id IN (SELECT file_id FROM photo_album_items WHERE album_id = ")
                 .push_bind(a)
@@ -264,7 +268,7 @@ pub async fn map(State(app): State<AppState>, Query(q): Query<MapView>) -> JsonR
             'area', concat_ws(',', min(p.latitude), min(p.longitude), max(p.latitude), max(p.longitude)),
             'cover', (array_agg(p.file_id ORDER BY p.sort_at DESC, p.file_id DESC))[1],
             'rotation', (array_agg(f.rotation ORDER BY p.sort_at DESC, p.file_id DESC))[1])
-         FROM photos p JOIN files f ON f.id = p.file_id WHERE true",
+         FROM photos p JOIN files f ON f.id = p.file_id WHERE p.still_id IS NULL",
     );
     q.area.push(&mut b);
     b.push(" GROUP BY floor(p.latitude / ")
@@ -276,7 +280,7 @@ pub async fn map(State(app): State<AppState>, Query(q): Query<MapView>) -> JsonR
     let all: Value = sqlx::query_scalar(
         "SELECT jsonb_build_object('total', count(*),
             'area', CASE WHEN count(*) > 0 THEN concat_ws(',', min(latitude), min(longitude), max(latitude), max(longitude)) END)
-         FROM photos WHERE latitude IS NOT NULL AND longitude IS NOT NULL AND (latitude <> 0 OR longitude <> 0)",
+         FROM photos WHERE still_id IS NULL AND latitude IS NOT NULL AND longitude IS NOT NULL AND (latitude <> 0 OR longitude <> 0)",
     )
     .fetch_one(&app.db)
     .await?;
@@ -291,6 +295,7 @@ pub async fn detail(State(app): State<AppState>, Path(id): Path<i64>) -> JsonRes
             p.sort_at < '0002-01-01' AS undated, p.is_video,
             p.width, p.height, p.camera_make, p.camera_model, p.lens, p.iso, p.aperture, p.exposure,
             p.focal_length, p.latitude, p.longitude, p.favorite, f.rotation,
+            (SELECT m.file_id FROM photos m WHERE m.still_id = p.file_id LIMIT 1) AS motion,
             (SELECT COALESCE(jsonb_agg(jsonb_build_object('id', a.id, 'name', a.name)), '[]')
              FROM photo_album_items i JOIN photo_albums a ON a.id = i.album_id WHERE i.file_id = p.file_id) AS albums
          FROM photos p JOIN files f ON f.id = p.file_id WHERE p.file_id = $1",
@@ -318,7 +323,7 @@ pub async fn undated(State(app): State<AppState>) -> JsonResult {
     let row: Value = sqlx::query_scalar(
         "SELECT jsonb_build_object(
             'hidden', (SELECT undated_hidden FROM photo_settings),
-            'total', (SELECT count(*) FROM photos WHERE sort_at < '0002-01-01'),
+            'total', (SELECT count(*) FROM photos WHERE sort_at < '0002-01-01' AND still_id IS NULL),
             'rules', (SELECT COALESCE(jsonb_agg(jsonb_build_object('from', r.from_day, 'to', r.to_day, 'photos',
                 (SELECT count(*) FROM photos p WHERE p.corrected_at IS NULL AND p.taken_at >= r.from_day AND p.taken_at < r.to_day + 1))
                 ORDER BY r.from_day DESC, r.to_day DESC), '[]') FROM photo_undated_rules r))",

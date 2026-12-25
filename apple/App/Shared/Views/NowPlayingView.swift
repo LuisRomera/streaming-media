@@ -73,8 +73,8 @@ struct NowPlayingView: View {
 
     private func artwork(_ track: Track?, side: CGFloat) -> some View {
         Artwork(Art.artwork(track?.cover), side: side)
-            .frame(width: max(0, side), height: max(0, side)).artworkShape(14)
-            .shadow(color: .black.opacity(0.4), radius: 30, y: 18)
+            .frame(width: max(0, side), height: max(0, side)).artworkShape(24)
+            .shadow(color: .black.opacity(0.45), radius: 36, y: 20)
             // Breathes with the music, as on Apple Music.
             .scaleEffect(app.audio.isPlaying ? 1 : 0.84)
             .animation(reduceMotion ? nil : .spring(response: 0.55, dampingFraction: 0.65), value: app.audio.isPlaying)

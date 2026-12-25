@@ -26,6 +26,16 @@ public enum Formatting {
         return Locale.current.localizedString(forLanguageCode: code) ?? code
     }
 
+    /// Files say "spa", "es" or "es-ES" for the same one.
+    public static func sameLanguage(_ a: String?, _ b: String?) -> Bool {
+        guard let a, let b, !a.isEmpty else { return false }
+        let short = { (code: String) in
+            let base = code.lowercased().split { $0 == "-" || $0 == "_" }.first.map(String.init) ?? code
+            return Locale.LanguageCode(base).identifier(.alpha2) ?? base
+        }
+        return short(a) == short(b)
+    }
+
     public static func count(_ n: Int64, _ one: String, _ many: String? = nil) -> String {
         "\(n.formatted()) \(n == 1 ? one : many ?? one + "s")"
     }

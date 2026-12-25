@@ -388,6 +388,9 @@ async fn run(
         forget_files(app, gone).await;
     }
     db::prune_orphans(&app.db).await?;
+    if lib.kind == "photos" {
+        db::pair_live_photos(&app.db, lib.id).await?;
+    }
     sqlx::query("UPDATE libraries SET last_scan_at = now() WHERE id = $1")
         .bind(lib.id)
         .execute(&app.db)
@@ -418,6 +421,7 @@ async fn run(
             app.enrich.notify_one();
         }
         _ => {
+            app.intros.notify_one();
             if mode == Mode::Thumbnails {
                 let ids: Vec<i64> =
                     sqlx::query_scalar("SELECT id FROM files WHERE library_id = $1")
@@ -735,8 +739,12 @@ async fn photo_thumbs(
     );
     tokio::task::spawn_blocking(move || {
         let _permit = permit;
-        let img = images::rotate(images::load(&path, &bin)?, degrees);
-        images::generate(img, &data_dir, id, sizes)
+        images::generate(
+            images::load(&path, &bin)?.rotated(degrees),
+            &data_dir,
+            id,
+            sizes,
+        )
     })
     .await?
 }
@@ -756,7 +764,7 @@ async fn index_photo(app: &AppState, lib: &Library, id: i64, f: &Found) -> Resul
         let _ = std::fs::remove_file(images::thumb_path(&data_dir, id, images::Size::Large));
         let thumbs = images::load(&path, &bin).and_then(|img| {
             images::generate(
-                images::rotate(img, degrees),
+                img.rotated(degrees),
                 &data_dir,
                 id,
                 &[images::Size::Small, images::Size::Medium],
@@ -901,7 +909,7 @@ async fn video_thumbs(
     tokio::task::spawn_blocking(move || {
         let _permit = permit;
         images::generate(
-            images::rotate(images::load_bytes(&jpeg)?, degrees),
+            images::load_bytes(&jpeg)?.rotated(degrees),
             &data_dir,
             id,
             &[
@@ -1409,10 +1417,15 @@ pub async fn refresh_paths(app: &AppState, paths: Vec<PathBuf>) -> Result<()> {
             .await?;
         }
         db::prune_orphans(&app.db).await?;
-        if lib.kind == "music" {
-            app.enrich.notify_one();
-        } else if lib.kind != "photos" && app.tmdb().key.is_some() {
-            enrich_titles(app, &lib, Mode::Scan, &cancel, &mut progress).await?;
+        match lib.kind.as_str() {
+            "music" => app.enrich.notify_one(),
+            "photos" => db::pair_live_photos(&app.db, lib.id).await?,
+            _ => {
+                app.intros.notify_one();
+                if app.tmdb().key.is_some() {
+                    enrich_titles(app, &lib, Mode::Scan, &cancel, &mut progress).await?;
+                }
+            }
         }
         progress.state.status = "done".into();
         app.invalidate();

@@ -40,13 +40,15 @@ struct MediaCard<Overlay: View>: View {
     var symbol = "photo"
     var circular = false
     @ViewBuilder var overlay: Overlay
+    private var shape: AnyShape { circular ? AnyShape(Circle()) : AnyShape(.rect(cornerRadius: Theme.Radius.card, style: .continuous)) }
 
     var body: some View {
         VStack(alignment: circular ? .center : .leading, spacing: 7) {
             Artwork(art, points: size, symbol: symbol)
                 .overlay { overlay }
                 .aspectRatio(size.width / size.height, contentMode: .fit)
-                .clipShape(circular ? AnyShape(Circle()) : AnyShape(.rect(cornerRadius: Theme.Radius.card, style: .continuous)))
+                .clipShape(shape)
+                .overlay { shape.stroke(.primary.opacity(0.1), lineWidth: 0.7) }
                 .cardHighlight()
             VStack(alignment: circular ? .center : .leading, spacing: 1) {
                 Text(title).font(.subheadline.weight(.medium)).foregroundStyle(.primary)
@@ -82,7 +84,7 @@ struct PosterCard: View {
                   subtitle: card.kind == .show ? Formatting.count(card.total, "episode") : card.year > 0 ? String(card.year) : nil,
                   size: CGSize(width: width, height: width * 1.5), symbol: card.category.symbol) {
             if card.isWatched {
-                Image(systemName: "checkmark.circle.fill").symbolRenderingMode(.palette).foregroundStyle(.white, Theme.accent)
+                Image(systemName: "checkmark.circle.fill").symbolRenderingMode(.palette).foregroundStyle(Theme.onAccent, Theme.accent)
                     .font(.title3).padding(8).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
                     .accessibilityLabel("Watched")
             }
@@ -97,8 +99,8 @@ struct PlayableCard: View {
         MediaCard(art: Art.artwork(item.still ?? item.backdrop) ?? Art.thumb(item.fileId, .medium), title: item.title, subtitle: item.subtitle,
                   size: CGSize(width: width, height: width * 9 / 16), symbol: "play.rectangle") {
             ZStack(alignment: .bottom) {
-                Image(systemName: "play.fill").font(.title2).foregroundStyle(.white).padding(14)
-                    .background(.black.opacity(0.35), in: .circle).frame(maxHeight: .infinity)
+                Image(systemName: "play.fill").font(.title3).foregroundStyle(.white).frame(width: 48, height: 48)
+                    .background(.black.opacity(0.38), in: .circle).overlay { Circle().strokeBorder(.white.opacity(0.22), lineWidth: 0.7) }.frame(maxHeight: .infinity)
                 if item.positionMs > 0 { ProgressLine(item.fraction).padding(10) }
             }
         }
@@ -313,6 +315,7 @@ struct RouteView: View {
         case .artist(let id): ArtistView(id: id)
         case .playlist(let id): PlaylistView(id: id)
         case .genre(let name): GenreView(name: name)
+        case .mix(let id): MixView(id: id)
         case .musicFolder(let path, let name): MusicFolderView(path: path, name: name)
         case .albums: AlbumsView()
         case .artists: ArtistsView()
@@ -336,9 +339,10 @@ struct RouteView: View {
         case .storage: StorageView()
         case .libraries: LibrariesView()
         #if os(tvOS)
-        case .files, .watchSync, .photoBackup, .photoMap, .duplicates: ContentUnavailableView("Not Available on Apple TV", systemImage: "appletv")
+        case .files, .trash, .watchSync, .photoBackup, .photoMap, .duplicates: ContentUnavailableView("Not Available on Apple TV", systemImage: "appletv")
         #else
         case .files(let path): FilesView(path: path)
+        case .trash: TrashView()
         case .photoMap: PhotoMapView()
         case .duplicates: DuplicatesView()
         case .photoBackup:
@@ -365,7 +369,7 @@ struct PlaceStack<Root: View>: View {
     @Environment(Navigator.self) private var nav
     var body: some View {
         NavigationStack(path: nav.path(place)) {
-            root.navigationDestination(for: Route.self) { RouteView(route: $0) }
+            root.litBackground().navigationDestination(for: Route.self) { RouteView(route: $0).litBackground() }
         }
     }
 }
@@ -397,6 +401,7 @@ struct PlaceRoot: View {
         case .duplicates: RouteView(route: .duplicates)
         case .downloads: DownloadsView()
         case .files: RouteView(route: .files(path: nil))
+        case .trash: RouteView(route: .trash)
         case .libraries: LibrariesView()
         case .watchSync: RouteView(route: .watchSync)
         case .settings: SettingsView()

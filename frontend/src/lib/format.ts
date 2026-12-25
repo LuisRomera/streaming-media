@@ -70,7 +70,8 @@ export const episodeCode = (season: number, number: number) =>
 export function language(code: string | null | undefined): string | null {
   if (!code) return null;
   try {
-    return new Intl.DisplayNames(undefined, { type: "language" }).of(code) ?? code;
+    const name = new Intl.DisplayNames(undefined, { type: "language" }).of(code) ?? code;
+    return name[0].toLocaleUpperCase() + name.slice(1);
   } catch {
     return code;
   }

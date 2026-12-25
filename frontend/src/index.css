@@ -1,20 +1,21 @@
 @import "tailwindcss";
-@import "@fontsource-variable/inter/wght.css";
+@import "@fontsource-variable/inter/opsz.css";
 
 @theme {
   --font-sans: "Inter Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  --color-bg: #18191c;
-  --color-side: #131417;
-  --color-panel: #212327;
-  --color-raised: #2c2f34;
-  --color-line: #3c4046;
-  --color-ink: #eceef1;
-  --color-soft: #b6bac1;
-  --color-faint: #90959e;
-  --color-tint: #263850;
-  --color-accent: #8ab4f8;
-  --color-accent-ink: #0c2347;
-  --color-danger: #f2938c;
+  --color-bg: #0b0c0f;
+  /* Lets the colour of the artwork behind the page through. */
+  --color-panel: rgb(255 255 255 / 0.055);
+  --color-sheet: #16181d;
+  --color-raised: #20232a;
+  --color-line: #353943;
+  --color-ink: #f4f5f7;
+  --color-soft: #b9bdc7;
+  --color-faint: #8b909c;
+  --color-tint: #1d2c49;
+  --color-accent: #86b0ff;
+  --color-accent-ink: #071a3d;
+  --color-danger: #ff938a;
 }
 
 @layer base {
@@ -46,7 +47,7 @@
       --gutter: 2.25rem;
       /* The side menu takes the place of the header. */
       --header: 0rem;
-      --side: 14.5rem;
+      --side: 16rem;
     }
   }
   * {
@@ -57,7 +58,8 @@
     color: inherit;
   }
   dialog::backdrop {
-    background: rgb(10 11 13 / 0.65);
+    background: rgb(5 6 8 / 0.6);
+    backdrop-filter: blur(6px);
   }
   input[type="range"] {
     accent-color: var(--color-accent);
@@ -66,14 +68,78 @@
 
 @layer utilities {
   .display {
-    font-weight: 500;
-    letter-spacing: -0.02em;
-    line-height: 1.2;
+    font-weight: 650;
+    letter-spacing: -0.025em;
+    line-height: 1.15;
+  }
+  /* Floating bars and menus. */
+  .glass {
+    background: rgb(24 26 32 / 0.72);
+    backdrop-filter: blur(28px) saturate(1.7);
+    box-shadow:
+      inset 0 0 0 1px rgb(255 255 255 / 0.09),
+      0 16px 48px rgb(0 0 0 / 0.45);
+  }
+  .glass.flat {
+    box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.12);
+  }
+  /* Artwork: a hairline keeps dark pictures apart from the page, and it rises under the pointer. */
+  .frame {
+    position: relative;
+    overflow: hidden;
+    border-radius: 0.875rem;
+    transition:
+      transform 0.35s cubic-bezier(0.2, 0.8, 0.2, 1),
+      box-shadow 0.35s ease-out;
+  }
+  .frame.rounded-full {
+    border-radius: 50%;
+  }
+  .frame::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.1);
+    pointer-events: none;
+    transition: box-shadow 0.2s;
+  }
+  @media (hover: hover) {
+    .group:hover > .frame {
+      transform: translateY(-4px) scale(1.015);
+      box-shadow: 0 18px 36px rgb(0 0 0 / 0.5);
+    }
+    .group:hover > .frame::after {
+      box-shadow: inset 0 0 0 1.5px rgb(255 255 255 / 0.35);
+    }
+  }
+  .group:focus-visible > .frame::after {
+    box-shadow: inset 0 0 0 2px var(--color-accent);
+  }
+  .page-in {
+    animation: slide-in-fade 0.28s ease-out;
+  }
+  /* The picture of a header melts into whatever is behind it. */
+  .melt {
+    mask-image: linear-gradient(to bottom, #000 45%, transparent);
   }
   /* Cancels the page's padding, for pictures that reach the edges of the window. */
   .bleed {
     margin-inline: calc(var(--gutter) * -1);
     padding-inline: var(--gutter);
+  }
+  /* The same, reaching under the side menu. */
+  .bleed-full {
+    margin-inline: calc((var(--gutter) + var(--side)) * -1) calc(var(--gutter) * -1);
+    padding-inline: calc(var(--gutter) + var(--side)) var(--gutter);
+  }
+  .ambient {
+    position: absolute;
+    inset: -12%;
+    width: 124%;
+    height: 124%;
+    object-fit: cover;
+    filter: blur(70px) saturate(1.6);
   }
   /* Range input with its filled part, given by --fill. */
   .slider {
@@ -173,7 +239,11 @@ video::cue {
   ::after {
     transition-duration: 0.01ms !important;
   }
+  .group:hover > .frame {
+    transform: none;
+  }
   .fade-in,
+  .page-in,
   .menu-in,
   .sheet-in,
   .backdrop-in {

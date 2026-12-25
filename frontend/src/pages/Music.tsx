@@ -18,16 +18,17 @@ import {
 } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
 import { Link, Outlet, useNavigate, useParams, useSearchParams } from "react-router";
-import { AlbumCard, ArtistCard, COVER_HEIGHT, SectionTitle } from "../components/cards";
+import { AlbumCard, ArtistCard, COVER_HEIGHT, SectionTitle, Shelf } from "../components/cards";
 import { SectionTabs } from "../components/nav";
 import { VirtualGrid } from "../components/scroll";
 import { AddToPlaylist, TrackList } from "../components/tracks";
 import { Button, cx, Empty, Failure, Field, inputClass, Menu, Modal, PageHeader, Picture, Select, Spinner } from "../components/ui";
+import { useAmbientImage } from "../lib/ambient";
 import { api, artwork, queryClient } from "../lib/api";
 import { count, parentFolder, runtime } from "../lib/format";
 import { music } from "../lib/music";
 import { usePages } from "../lib/pages";
-import type { Album, Artist, Folder, Playlist, Track } from "../lib/types";
+import type { Album, Artist, Folder, Mix, MusicHistory, Playlist, Track } from "../lib/types";
 import { attempt, confirm, prompt } from "../lib/ui";
 
 export function MusicLayout() {
@@ -88,6 +89,102 @@ export function Albums() {
   );
 }
 
+/** What has been listened to, in any device, and the playlists that come from it. */
+export function ForYou() {
+  const history = useQuery({ queryKey: ["music-history"], queryFn: () => api.get<MusicHistory>("/music/history"), staleTime: 0 });
+  const mixes = useQuery({ queryKey: ["music-history", "mixes"], queryFn: () => api.get<Mix[]>("/music/mixes"), staleTime: 0 });
+  const error = history.error ?? mixes.error;
+  if (error) return <Failure error={error} retry={() => void Promise.all([history.refetch(), mixes.refetch()])} />;
+  if (!history.data || !mixes.data) return <Spinner />;
+  const { recent, top, albums } = history.data;
+  if (!mixes.data.length) return <NoMusic />;
+  return (
+    <>
+      <PageHeader title="For you" />
+      <Shelf title="Automatic playlists" width={190}>
+        {mixes.data.map((m) => (
+          <MixCard key={m.id} item={m} />
+        ))}
+      </Shelf>
+      <Shelf title="Albums you play" width={152}>
+        {albums.map((a) => (
+          <AlbumCard key={a.id} item={a} />
+        ))}
+      </Shelf>
+      {recent.length === 0 ? (
+        <p className="text-sm text-soft">Play something and it will show up here, in every device you use.</p>
+      ) : (
+        <div className="grid gap-x-8 gap-y-6 xl:grid-cols-2">
+          <TopTracks title="Recently played" to="/music/mix/recent" tracks={recent} />
+          <TopTracks title="Most played this month" to="/music/mix/month" tracks={top} />
+        </div>
+      )}
+    </>
+  );
+}
+
+function TopTracks({ title, to, tracks }: { title: string; to: string; tracks: Track[] }) {
+  if (!tracks.length) return null;
+  return (
+    <section className="min-w-0">
+      <SectionTitle title={title} to={to} />
+      <TrackList tracks={tracks.slice(0, 10)} brief />
+    </section>
+  );
+}
+
+/** Name of each automatic playlist, over the cover of its first track. */
+function MixCard({ item }: { item: Mix }) {
+  return (
+    <Link to={`/music/mix/${item.id}`} className="group block">
+      <div className="frame">
+        <Picture src={item.cover && artwork(item.cover)} icon={ListMusic} className="aspect-square" />
+        <span className="absolute inset-0 flex flex-col justify-end bg-linear-to-t from-black/85 via-black/35 to-transparent p-3 text-white sm:p-4">
+          <span className="display text-[15px] text-balance sm:text-lg">{item.name}</span>
+          <span className="mt-1 text-xs text-white/75">{count(item.tracks, "track")}</span>
+        </span>
+      </div>
+    </Link>
+  );
+}
+
+export function MixPage() {
+  const { id } = useParams();
+  const { data: m, error, refetch } = useQuery({
+    queryKey: ["music-history", "mix", id],
+    queryFn: () => api.get<{ name: string; tracks: Track[] }>(`/music/mixes/${id}`),
+    staleTime: 0,
+  });
+  const [adding, setAdding] = useState(false);
+  if (error) return <Failure error={error} retry={() => void refetch()} />;
+  if (!m) return <Spinner />;
+  const total = m.tracks.reduce((n, t) => n + t.duration_ms, 0) / 1000;
+  return (
+    <>
+      <Hero
+        image={m.tracks.find((t) => t.cover)?.cover ?? null}
+        icon={ListMusic}
+        title={m.name}
+        detail={[count(m.tracks.length, "track"), total > 0 && runtime(total)].filter(Boolean).join(" · ")}
+      >
+        {m.tracks.length > 0 && <PlayButtons tracks={m.tracks} />}
+        {m.tracks.length > 0 && (
+          <Menu
+            icon={MoreHorizontal}
+            label="Playlist options"
+            items={[
+              { label: "Add to queue", icon: ListEnd, onSelect: () => music.enqueue(m.tracks) },
+              { label: "Add to playlist", icon: Plus, onSelect: () => setAdding(true) },
+            ]}
+          />
+        )}
+      </Hero>
+      {m.tracks.length === 0 ? <Empty icon={ListMusic} title="Nothing here yet" /> : <TrackList tracks={m.tracks} />}
+      {adding && <AddToPlaylist tracks={m.tracks} onClose={() => setAdding(false)} />}
+    </>
+  );
+}
+
 export function Artists() {
   const q = usePages<Artist>(["artists"], "/music/artists", {});
   return (
@@ -127,7 +224,7 @@ export function Genres() {
       {data.length === 0 && <NoMusic />}
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
         {data.map((g) => (
-          <Link key={g.name} to={`/music/tracks?genre=${encodeURIComponent(g.name)}`} className="flex items-center justify-between gap-3 rounded-lg bg-panel px-4 py-3 hover:bg-raised">
+          <Link key={g.name} to={`/music/tracks?genre=${encodeURIComponent(g.name)}`} className="flex items-center justify-between gap-3 rounded-2xl bg-panel px-5 py-4 transition-colors hover:bg-ink/10">
             <div className="min-w-0 truncate text-sm">{g.name}</div>
             <div className="text-xs text-faint tabular-nums">{g.tracks.toLocaleString()}</div>
           </Link>
@@ -167,7 +264,7 @@ export function MusicFolders() {
           <Link
             key={f.path}
             to={`/music/folders?path=${encodeURIComponent(f.path)}`}
-            className="flex items-center gap-3 rounded-lg bg-panel px-4 py-2.5 text-sm hover:bg-raised"
+            className="flex items-center gap-3 rounded-2xl bg-panel px-4 py-3 text-sm transition-colors hover:bg-ink/10"
           >
             <FolderIcon className="size-5 shrink-0 text-faint" />
             <span className="min-w-0 flex-1 truncate">{f.name}</span>
@@ -203,24 +300,18 @@ function Hero({ image, round, icon, title, detail, children }: {
   detail: ReactNode;
   children: ReactNode;
 }) {
+  useAmbientImage(image && artwork(image));
   return (
-    <header className="relative isolate mb-6 flex flex-col gap-5 overflow-hidden rounded-2xl bg-panel p-5 sm:flex-row sm:items-center sm:gap-7 sm:p-6">
-      {image && (
-        <>
-          {/* The cover itself, blurred, gives each page its colour. */}
-          <img src={artwork(image)} alt="" className="absolute inset-0 -z-20 size-full scale-125 object-cover blur-3xl" />
-          <div className="absolute inset-0 -z-10 bg-bg/65" />
-        </>
-      )}
+    <header className="mt-2 mb-8 flex flex-col gap-6 sm:flex-row sm:items-end sm:gap-9 lg:mt-6">
       <Picture
         src={image && artwork(image)}
         icon={icon}
-        className={cx("aspect-square w-36 shrink-0 shadow-xl sm:w-44", round ? "rounded-full" : "rounded-2xl")}
+        className={cx("aspect-square w-44 shrink-0 shadow-2xl shadow-black/60 sm:w-52 lg:w-60", round ? "rounded-full" : "rounded-2xl")}
       />
       <div className="min-w-0">
-        <h1 className={cx("display text-balance", "text-2xl md:text-[32px]")}>{title}</h1>
-        <div className="mt-1.5 text-sm text-soft">{detail}</div>
-        <div className="mt-4 flex flex-wrap items-center gap-2">{children}</div>
+        <h1 className={cx("display text-balance", title.length > 30 ? "text-3xl md:text-[36px]" : "text-[34px] md:text-[52px]")}>{title}</h1>
+        <div className="mt-3 text-[15px] text-soft">{detail}</div>
+        <div className="mt-6 flex flex-wrap items-center gap-2.5">{children}</div>
       </div>
     </header>
   );
@@ -499,8 +590,10 @@ export function Playlists() {
           height={COVER_HEIGHT}
           itemKey={(p) => p.id}
           render={(p) => (
-            <Link to={`/music/playlist/${p.id}`} className="block">
-              <Picture src={p.cover && artwork(p.cover)} icon={ListMusic} className="aspect-square rounded-lg" />
+            <Link to={`/music/playlist/${p.id}`} className="group block">
+              <div className="frame">
+                <Picture src={p.cover && artwork(p.cover)} icon={ListMusic} className="aspect-square" />
+              </div>
               <div className="truncate pt-2.5 text-sm font-medium">{p.name}</div>
               <div className="text-[13px] text-faint">{count(p.tracks, "track")}</div>
             </Link>
