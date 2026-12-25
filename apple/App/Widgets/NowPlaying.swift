@@ -10,6 +10,8 @@ struct PlayerEntry: TimelineEntry {
     var player: WidgetPlayer?
 }
 struct PlayerProvider: TimelineProvider {
+    /// Now Playing moves by itself, so one drawing lasts for the whole song.
+    var isStill = true
     func placeholder(in context: Context) -> PlayerEntry { PlayerEntry(date: .now, player: .sample) }
     func getSnapshot(in context: Context, completion: @escaping (PlayerEntry) -> Void) {
         completion(PlayerEntry(date: .now, player: WidgetStore.shared?.load(.player) ?? (context.isPreview ? .sample : nil)))
@@ -17,7 +19,7 @@ struct PlayerProvider: TimelineProvider {
     func getTimeline(in context: Context, completion: @escaping (Timeline<PlayerEntry>) -> Void) {
         let now = Date.now
         guard let player: WidgetPlayer = WidgetStore.shared?.load(.player) else { return completion(Timeline(entries: [PlayerEntry(date: now)], policy: .never)) }
-        var entries = player.moments(from: now).map { PlayerEntry(date: $0, player: player) }
+        var entries = (isStill ? player.moments(from: now) : [now]).map { PlayerEntry(date: $0, player: player) }
         // The app sends the next song before this. If it doesn't, nothing is playing any more.
         if player.isPlaying { entries.append(PlayerEntry(date: max(now, player.end).addingTimeInterval(3), player: player.stopped(at: player.end))) }
         completion(Timeline(entries: entries, policy: .never))
@@ -42,9 +44,34 @@ struct PlayerClock: View {
     }
 }
 
+/// Position of the song, which also moves by itself.
+struct PlayerProgress: View {
+    let player: WidgetPlayer
+    let date: Date
+    var body: some View {
+        if player.isPlaying, player.end > date {
+            ProgressView(timerInterval: player.start...player.end, countsDown: false) { EmptyView() } currentValueLabel: { EmptyView() }
+                .progressViewStyle(.linear).tint(Theme.accent).frame(height: 4)
+        } else { ProgressBar(fraction: player.fraction(at: date)) }
+    }
+}
+/// It changes its symbol at the touch, before the app answers.
+struct PlayToggle: View {
+    let isPlaying: Bool
+    let side: CGFloat
+    var body: some View { Toggle(isOn: isPlaying, intent: ControlPlayerIntent(.toggle)) { Text("Play") }.toggleStyle(Look(side: side)) }
+    private struct Look: ToggleStyle {
+        let side: CGFloat
+        func makeBody(configuration: Configuration) -> some View {
+            Image(systemName: configuration.isOn ? "pause.fill" : "play.fill").font(.system(size: side * 0.42, weight: .bold)).foregroundStyle(.black)
+                .frame(width: side, height: side).background { Circle().fill(.white) }.contentShape(.circle)
+        }
+    }
+}
+
 struct NowPlayingWidget: Widget {
     var body: some WidgetConfiguration {
-        StaticConfiguration(kind: WidgetKind.nowPlaying, provider: PlayerProvider()) { NowPlayingWidgetView(player: $0.player, date: $0.date) }
+        StaticConfiguration(kind: WidgetKind.nowPlaying, provider: PlayerProvider(isStill: false)) { NowPlayingWidgetView(player: $0.player, date: $0.date) }
             .configurationDisplayName("Now Playing").description("The song that plays, with its buttons. When nothing plays, it goes on with the last one.")
             #if os(iOS)
             .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .accessoryRectangular, .accessoryCircular] + WidgetFamily.page)
@@ -70,8 +97,11 @@ struct NowPlayingContent: View {
                 #if os(iOS)
                 case .accessoryCircular:
                     Button(intent: ControlPlayerIntent(.toggle)) {
-                        Gauge(value: player.fraction(at: date)) { EmptyView() } currentValueLabel: { Image(systemName: player.isPlaying ? "pause.fill" : "play.fill") }
-                            .gaugeStyle(.accessoryCircularCapacity)
+                        if player.isPlaying, player.end > date {
+                            ProgressView(timerInterval: player.start...player.end, countsDown: false) { EmptyView() } currentValueLabel: { Image(systemName: "pause.fill") }.progressViewStyle(.circular)
+                        } else {
+                            Gauge(value: player.fraction(at: date)) { EmptyView() } currentValueLabel: { Image(systemName: "play.fill") }.gaugeStyle(.accessoryCircularCapacity)
+                        }
                     }
                     .buttonStyle(.plain).accessibilityLabel(player.isPlaying ? "Pause" : "Play")
                 case .accessoryRectangular:
@@ -79,7 +109,7 @@ struct NowPlayingContent: View {
                         VStack(alignment: .leading, spacing: 1) {
                             Text(track.title).font(.headline).widgetAccentable()
                             Text(track.artist).font(.caption)
-                            Gauge(value: player.fraction(at: date)) { EmptyView() }.gaugeStyle(.accessoryLinearCapacity)
+                            PlayerProgress(player: player, date: date)
                         }
                         .lineLimit(1)
                         Button(intent: ControlPlayerIntent(.toggle)) { Image(systemName: player.isPlaying ? "pause.fill" : "play.fill").font(.title3).frame(width: 34).frame(maxHeight: .infinity) }
@@ -109,12 +139,12 @@ struct NowPlayingContent: View {
             HStack(alignment: .top) {
                 StoredImage(name: player.cover, symbol: "music.note").frame(width: 64, height: 64).clipShape(.rect(cornerRadius: 10, style: .continuous))
                 Spacer()
-                button(.toggle, player.isPlaying ? "pause.fill" : "play.fill", player.isPlaying ? "Pause" : "Play", 40, filled: true)
+                PlayToggle(isPlaying: player.isPlaying, side: 40)
             }
             Spacer(minLength: 6)
-            Text(track.title).font(.subheadline.weight(.bold)).lineLimit(1)
+            Text(track.title).font(.subheadline.weight(.bold)).lineLimit(1).invalidatableContent()
             Text(track.artist).font(.caption).foregroundStyle(.white.opacity(0.7)).lineLimit(1)
-            ProgressBar(fraction: player.fraction(at: date)).padding(.top, 8)
+            PlayerProgress(player: player, date: date).padding(.top, 8)
         }
         .foregroundStyle(.white).padding(14)
     }
@@ -122,13 +152,13 @@ struct NowPlayingContent: View {
         HStack(spacing: 14) {
             StoredImage(name: player.cover, symbol: "music.note").aspectRatio(1, contentMode: .fit).clipShape(.rect(cornerRadius: 14, style: .continuous))
             VStack(alignment: .leading, spacing: 0) {
-                Text(track.title).font(.headline).lineLimit(1)
+                Text(track.title).font(.headline).lineLimit(1).invalidatableContent()
                 Text(track.artist).font(.subheadline).foregroundStyle(.white.opacity(0.7)).lineLimit(1)
                 Spacer(minLength: 4)
                 HStack(spacing: 0) {
                     button(.previous, "backward.fill", "Previous", 40)
                     Spacer()
-                    button(.toggle, player.isPlaying ? "pause.fill" : "play.fill", player.isPlaying ? "Pause" : "Play", 46, filled: true)
+                    PlayToggle(isPlaying: player.isPlaying, side: 46)
                     Spacer()
                     button(.next, "forward.fill", "Next", 40)
                 }
@@ -144,7 +174,7 @@ struct NowPlayingContent: View {
             StoredImage(name: player.cover, symbol: "music.note").aspectRatio(1, contentMode: .fit).clipShape(.rect(cornerRadius: 18, style: .continuous))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             VStack(alignment: .leading, spacing: 1) {
-                Text(track.title).font(family.isPage ? .title2.weight(.bold) : .headline)
+                Text(track.title).font(family.isPage ? .title2.weight(.bold) : .headline).invalidatableContent()
                 Text(track.artist).font(family.isPage ? .body : .subheadline).foregroundStyle(.white.opacity(0.7))
             }
             .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, family.isPage ? 16 : 10)
@@ -154,7 +184,7 @@ struct NowPlayingContent: View {
                 Spacer()
                 button(.previous, "backward.fill", "Previous", family.isPage ? 56 : 44)
                 Spacer()
-                button(.toggle, player.isPlaying ? "pause.fill" : "play.fill", player.isPlaying ? "Pause" : "Play", family.isPage ? 66 : 50, filled: true)
+                PlayToggle(isPlaying: player.isPlaying, side: family.isPage ? 66 : 50)
                 Spacer()
                 button(.next, "forward.fill", "Next", family.isPage ? 56 : 44)
                 Spacer()
@@ -166,7 +196,7 @@ struct NowPlayingContent: View {
     }
     private func position(_ player: WidgetPlayer) -> some View {
         VStack(spacing: 4) {
-            ProgressBar(fraction: player.fraction(at: date))
+            PlayerProgress(player: player, date: date)
             HStack {
                 PlayerClock(player: player, date: date)
                 Spacer()
@@ -175,10 +205,10 @@ struct NowPlayingContent: View {
             .font(.caption2.monospacedDigit()).foregroundStyle(.white.opacity(0.7))
         }
     }
-    private func button(_ what: PlayerButton, _ symbol: String, _ label: String, _ side: CGFloat, filled: Bool = false) -> some View {
+    private func button(_ what: PlayerButton, _ symbol: String, _ label: String, _ side: CGFloat) -> some View {
         Button(intent: ControlPlayerIntent(what)) {
             Image(systemName: symbol).font(.system(size: side * 0.42, weight: .bold)).frame(width: side, height: side)
-                .foregroundStyle(filled ? .black : .white).background { if filled { Circle().fill(.white) } }.contentShape(.rect)
+                .foregroundStyle(.white).contentShape(.rect)
         }
         .buttonStyle(.plain).accessibilityLabel(label)
     }

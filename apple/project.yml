@@ -14,7 +14,7 @@ settings:
     # Views and models live on the main actor; what must not says so.
     SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
     MARKETING_VERSION: "1.2"
-    CURRENT_PROJECT_VERSION: "7"
+    CURRENT_PROJECT_VERSION: "8"
     CODE_SIGN_STYLE: Automatic
     PRODUCT_NAME: Streaming Media
     PRODUCT_MODULE_NAME: MediaApp

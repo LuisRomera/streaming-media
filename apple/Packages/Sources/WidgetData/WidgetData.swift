@@ -67,10 +67,18 @@ public struct WidgetPlayer: Codable, Sendable, Equatable {
         p.isPlaying = false
         return p
     }
-    /// Moments to draw it again: the clock moves by itself, but the position bar doesn't.
+    /// If a widget that shows the other one is still right.
+    public func looksLike(_ other: WidgetPlayer, at now: Date) -> Bool {
+        var same = other
+        same.date = date
+        same.elapsed = elapsed
+        return same == self && abs(elapsed(at: now) - other.elapsed(at: now)) < 1.5
+    }
+    /// Moments to draw it again: the clock moves by itself, but the position of the retro player doesn't.
+    /// Few, because the system draws them all before it shows the first one.
     public func moments(from now: Date) -> [Date] {
         guard isPlaying, end > now else { return [now] }
-        let left = end.timeIntervalSince(now), step = max(5, left / 60)
+        let left = end.timeIntervalSince(now), step = max(10, left / 12)
         return stride(from: 0, to: left, by: step).map { now.addingTimeInterval($0) }
     }
 }

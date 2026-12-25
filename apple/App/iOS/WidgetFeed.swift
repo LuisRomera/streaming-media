@@ -46,15 +46,15 @@ final class WidgetFeed {
                 self?.followPlayer()
                 self?.playerTask?.cancel()
                 self?.playerTask = Task {
-                    // A new song changes several things in a row.
-                    try? await Task.sleep(for: .milliseconds(250))
+                    // A new song changes several things in a row, and what the widgets asked for is already there.
+                    try? await Task.sleep(for: .milliseconds(500))
                     if !Task.isCancelled { await self?.savePlayer() }
                 }
             }
         }
     }
 
-    private func savePlayer() async {
+    private func savePlayer(waitsForCover: Bool = true) async {
         guard let store else { return }
         let audio = app.audio, items = audio.queue.items
         // Closed from the app: what was playing stays, to go on with it from the widget.
@@ -62,31 +62,52 @@ final class WidgetFeed {
             if let old: WidgetPlayer = store.load(.player), old.isPlaying { savePlayer(old.stopped(at: .now), store) }
             return
         }
-        let range = max(0, index - 20)..<min(items.count, index + 80), key = Art.artwork(items[index].track.cover), cover = key.map { Self.name($0, Self.coverSize) }
-        var state = WidgetPlayer(
-            server: app.serverID, queue: items[range].map { .init(id: $0.id, track: $0.track) }, index: index - range.lowerBound, offset: range.lowerBound, total: items.count,
-            isPlaying: audio.isPlaying && !audio.isLoading, elapsed: audio.clock.elapsed, isShuffled: audio.queue.isShuffled, repeatMode: audio.queue.repeatMode.rawValue,
-            cover: cover.flatMap { store.hasImage($0) ? $0 : nil }, kbps: audio.quality?.kbps, kHz: audio.quality?.kHz, channels: audio.quality?.channels)
-        savePlayer(state, store)
-        guard let key, let cover, state.cover == nil, await save(key, Self.coverSize, store) != nil, audio.queue.current?.id == items[index].id else { return }
-        state.cover = cover
-        state.elapsed = audio.clock.elapsed
-        state.date = .now
-        state.isPlaying = audio.isPlaying && !audio.isLoading
-        savePlayer(state, store)
+        let entry = items[index], key = Art.artwork(entry.track.cover), cover = key.map { Self.name($0, Self.coverSize) }
+        // While a song loads, what was asked for is shown: it is corrected if it takes long.
+        func state() -> WidgetPlayer {
+            let range = max(0, index - 20)..<min(items.count, index + 80)
+            return WidgetPlayer(
+                server: app.serverID, queue: items[range].map { .init(id: $0.id, track: $0.track) }, index: index - range.lowerBound, offset: range.lowerBound, total: items.count,
+                isPlaying: audio.isPlaying, elapsed: audio.position, isShuffled: audio.queue.isShuffled, repeatMode: audio.queue.repeatMode.rawValue,
+                cover: cover.flatMap { store.hasImage($0) ? $0 : nil }, kbps: audio.quality?.kbps, kHz: audio.quality?.kHz, channels: audio.quality?.channels)
+        }
+        let first = state()
+        guard waitsForCover, let key, first.cover == nil else { return savePlayer(first, store) }
+        // If the song is already there, what is known of it waits for its cover, to draw everything once.
+        let shown: WidgetPlayer? = store.load(.player)
+        if shown.map({ $0.queue.indices.contains($0.index) && $0.queue[$0.index].id == entry.id && $0.isPlaying == first.isPlaying }) != true { savePlayer(first, store) }
+        _ = await save(key, Self.coverSize, store)
+        guard audio.queue.items == items, audio.queue.index == index else { return }
+        savePlayer(state(), store)
     }
     private func savePlayer(_ state: WidgetPlayer, _ store: WidgetStore) {
+        let shown: WidgetPlayer? = store.load(.player)
+        if let shown, state.looksLike(shown, at: .now) { return }
         try? store.save(state, .player)
-        for kind in [WidgetKind.nowPlaying, WidgetKind.retro] { WidgetCenter.shared.reloadTimelines(ofKind: kind) }
+        WidgetCenter.shared.reloadTimelines(ofKind: WidgetKind.nowPlaying)
+        // It has no cover.
+        if var shown {
+            shown.cover = state.cover
+            if state.looksLike(shown, at: .now) { return }
+        }
+        WidgetCenter.shared.reloadTimelines(ofKind: WidgetKind.retro)
     }
 
     /// Runs with the app in the background, maybe just started by the system.
     func perform(_ action: PlayerAction) async {
         let audio = app.audio
+        // The widget is drawn again when this returns, so nothing here waits for the server. Until it sounds, the app stays awake.
+        let finish = keepAwake()
+        Task {
+            for _ in 0..<100 where audio.isLoading || audio.current == nil { try? await Task.sleep(for: .milliseconds(100)) }
+            try? await Task.sleep(for: .seconds(1))
+            finish()
+        }
+        if action != .pause, action != .stop, !audio.isPlaying { await audio.prepare() }
         if !audio.hasQueue {
             guard action != .pause, action != .stop, let saved: WidgetPlayer = store?.load(.player), saved.server == app.serverID, saved.current != nil else { return }
-            // Finds out which address of the server answers.
-            if app.reach == .unknown { await app.checkServer() }
+            // The app has just started: which address of the server answers. It is already being looked for.
+            for _ in 0..<10 where app.reach == .unknown && !app.offlineMode { try? await Task.sleep(for: .milliseconds(100)) }
             var index = saved.index, from = saved.elapsed(at: saved.date)
             if case .jump(let id) = action, let i = saved.queue.firstIndex(where: { $0.id == id }) { (index, from) = (i, 0) }
             if case .seek(let fraction) = action { from = saved.duration * fraction }
@@ -115,9 +136,17 @@ final class WidgetFeed {
             case .seek(let fraction): audio.seek(to: audio.clock.duration * fraction)
             }
         }
-        // The widget is drawn again as soon as this returns.
-        for _ in 0..<20 where audio.isLoading { try? await Task.sleep(for: .milliseconds(100)) }
-        await savePlayer()
+        await savePlayer(waitsForCover: false)
+        followCover()
+    }
+
+    /// The cover arrives later, and only then Now Playing is drawn again.
+    private func followCover() {
+        playerTask?.cancel()
+        playerTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(500))
+            if !Task.isCancelled { await self?.savePlayer() }
+        }
     }
 
     // Library ----------------------------------------------------------------------------

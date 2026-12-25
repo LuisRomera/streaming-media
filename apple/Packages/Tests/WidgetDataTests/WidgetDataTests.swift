@@ -22,13 +22,26 @@ struct WidgetDataTests {
 
     @Test func isDrawnUntilTheSongEnds() {
         let moments = player().moments(from: now)
-        #expect(moments.first == now && moments.count == 12 && moments.allSatisfy { $0 < now + 60 })
+        #expect(moments.first == now && moments.count == 6 && moments.allSatisfy { $0 < now + 60 })
         #expect(player(playing: false).moments(from: now) == [now])
         #expect(player().moments(from: now + 600) == [now + 600])
         // An hour isn't hundreds of drawings.
         var long = player()
         long.queue[0].track.durationMs = 3_600_000
-        #expect(long.moments(from: now).count <= 61)
+        #expect(long.moments(from: now).count <= 13)
+    }
+
+    @Test func isOnlyDrawnAgainWhenItChanges() {
+        let shown = player()
+        var later = shown
+        later.date = now + 20
+        later.elapsed = 50.4
+        #expect(later.looksLike(shown, at: now + 20))
+        later.elapsed = 10
+        #expect(!later.looksLike(shown, at: now + 20))
+        var paused = shown
+        paused.isPlaying = false
+        #expect(!paused.looksLike(shown, at: now))
     }
 
     @Test func memoriesChangeWithTheDay() throws {
