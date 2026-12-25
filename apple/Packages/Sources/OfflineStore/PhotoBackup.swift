@@ -10,7 +10,7 @@ public struct BackupDestination: Sendable, Hashable {
     public var subfolder: String
     /// Adds folders like `2026/12`.
     public var byMonth: Bool
-    /// Files with the same name are replaced. If not, the new one gets a number.
+    /// Files with the same name are replaced. If not, photos that are already there are skipped, and different ones get a number.
     public var replaces: Bool
     public init(folder: String, subfolder: String, byMonth: Bool = true, replaces: Bool = true) {
         self.folder = folder
@@ -159,6 +159,11 @@ public actor PhotoBackup {
         let there = try await entries(folder)[wanted.lowercased()]
         // A video with that name that isn't of this photo stays.
         if there != nil, old == nil, log.isTaken("\(folder)/\(wanted)") { return forgetMotion(item, still) }
+        if let there, !destination.replaces {
+            log.setMotion(item.id, "\(folder)/\(there.name)")
+            unsaved += 1
+            return still
+        }
         let exported = try await measure(motion())
         if let there {
             wanted = there.name

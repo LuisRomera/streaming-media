@@ -36,11 +36,11 @@ struct PhotoBackupView: View {
                 if backup.hasAccess { status(backup) }
             }
             Section {
-                Toggle("Replace Existing Photos", isOn: $backup.settings.replaces)
+                Toggle("Replace Existing Photos", isOn: $backup.settings.replacesExisting)
             } footer: {
-                Text(backup.settings.replaces
+                Text(backup.settings.replacesExisting
                     ? "A photo in that folder with the same name is replaced, even if another device put it there. Photos you edit here are sent again. Two different photos of this \(UIDevice.current.model) with the same name are both kept."
-                    : "Nothing is replaced: if the name is in use, the new photo gets a number. Later edits aren't sent.")
+                    : "Photos that are already in that folder are skipped, and later edits aren't sent. A different photo with the same name is copied with a number.")
             }
             Section {
                 Toggle("Include Videos", isOn: $backup.settings.videos)

@@ -109,6 +109,16 @@ struct PhotoBackupTests {
         #expect(try await c.send(item("3", "IMG_0003.HEIC", changed: 60)) { Issue.record("not needed"); return a } == .alreadyThere)
     }
 
+    @Test func skipsLivePhotosThatAreThere() async throws {
+        let a = try file(10), b = backup(replaces: false)
+        await server.put(dir + "IMG_0001.HEIC", size: 99, date: date)
+        await server.put(dir + "IMG_0001.MOV", size: 900, date: date)
+        #expect(try await b.send(item("1", motion: "MOV"), export: { Issue.record("not needed"); return a }, motion: { Issue.record("not needed"); return a }) == .alreadyThere)
+        #expect(await server.uploads == 0)
+        #expect(await !b.log.needsMotion("1"))
+        #expect(await server.sizes == ["IMG_0001.HEIC": 99, "IMG_0001.MOV": 900])
+    }
+
     @Test func sendsEditsAgain() async throws {
         let a = try file(10), edited = try file(20), b = backup()
         await server.put(dir + "IMG_0001.JPG", size: 5, date: .now)
