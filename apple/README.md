@@ -62,8 +62,9 @@ The setup screen also lists servers announced with Bonjour. The backend doesn't 
 | `OfflineStore` | SwiftData store, downloads, progress sync queue, photo backup |
 | `MediaEngine` | Music queue and player, video sessions, lyrics, subtitles, slideshow, conversion for the watch |
 | `DesignSystem` | Theme and shared controls |
+| `WidgetData` | What the app and its widgets share |
 
-`App/Shared` has the state (`AppModel`) and the screens of iOS, macOS and tvOS. Each platform folder has its entry point and navigation.
+`App/Shared` has the state (`AppModel`) and the screens of iOS, macOS and tvOS. Each platform folder has its entry point and navigation. `App/Widgets` has the widgets of the iPhone and iPad, and `App/WidgetShared` what their buttons do.
 
 ## Offline
 
@@ -100,6 +101,25 @@ They need a server with migration 0008. With an older one, deleting is permanent
 - **Skip Intro:** a button that appears during the opening of an episode, once the server has found it.
 - **Made for You** and **Recently Played** come from the history of the server, the same on every device. What you play without a connection is sent when it returns. The history that each device already had is sent once.
 - **Live Photos** move when you hold the picture or press *LIVE*.
+
+## Deleting photos and videos
+
+On iPhone, iPad and Mac. Everything goes to the trash of the server for 30 days, and the app always asks first.
+
+- **Photos and their videos:** the trash button of the viewer, *Delete…* when holding one in the grid, or *Select* for several. A Live Photo goes with its clip.
+- **Movies and shows:** the *More* menu of their page deletes all the files, or a season. Hold an episode to delete only that one.
+- The server must have `POST /api/files/delete`; with an older one the app says that it needs an update. It must also be able to write in the folder: with Docker, `PHOTOS_MODE=rw` for photos or `MEDIA_MODE=rw` for everything.
+- What was downloaded to the device stays there until you remove it in Downloads.
+
+## Widgets
+
+For the Home Screen of the iPhone and iPad. Hold the Home Screen, then *Edit* › *Add Widget* › *Streaming Media*.
+
+- **Retro Player:** a player from the nineties. Its buttons work, a tap on the bar moves the song, and the large size has the playlist, where a tap plays a song.
+- **Now Playing**, also for the Lock Screen. With the app closed, both players go on with the last song where it was.
+- **Continue Watching**, also for the Lock Screen, **On This Day** and **Recently Added**.
+
+The app leaves what they show in an App Group, `group.` and the bundle identifier, without the session of the server. So they change when the app is opened or plays music, and signing out empties them. The memories of the next seven days are left in advance. The bars of the Retro Player are drawn at random: iOS doesn't let widgets listen to the sound or move all the time, so they change every few seconds.
 
 ## Photo backup
 

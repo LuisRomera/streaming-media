@@ -18,12 +18,30 @@ public struct MediaSource: Sendable {
     }
 }
 
+/// What the file of a song says about its sound.
+public struct AudioQuality: Sendable, Equatable {
+    public var kbps: Int?
+    public var kHz: Double?
+    public var channels: Int?
+
+    @MainActor static func read(_ asset: AVAsset) async -> AudioQuality? {
+        guard let track = try? await asset.loadTracks(withMediaType: .audio).first,
+              let (rate, formats) = try? await track.load(.estimatedDataRate, .formatDescriptions) else { return nil }
+        let format = formats.first.flatMap { CMAudioFormatDescriptionGetStreamBasicDescription($0)?.pointee }
+        return AudioQuality(kbps: rate > 0 ? Int((rate / 1000).rounded()) : nil, kHz: format.map { $0.mSampleRate / 1000 }, channels: format.map { Int($0.mChannelsPerFrame) })
+    }
+}
+
 @MainActor @Observable
 public final class AudioPlayer: NowPlayingSource {
     public private(set) var queue = PlayQueue()
     public private(set) var isPlaying = false
     public private(set) var isLoading = false
     public private(set) var error: String?
+    /// Of the current song, once it is known.
+    public private(set) var quality: AudioQuality?
+    /// Changes when the position jumps, for those who don't follow `clock`.
+    public private(set) var seeks = 0
     /// Continue with similar music when the queue ends.
     public var autoplay: Bool { didSet { UserDefaults.standard.set(autoplay, forKey: "autoplay") } }
     public var volume: Double {
@@ -50,6 +68,8 @@ public final class AudioPlayer: NowPlayingSource {
     @ObservationIgnored private var resumeAfterInterruption = false
     @ObservationIgnored private var counted: UUID?
     @ObservationIgnored private var failures = 0
+    /// Where the song that is being loaded starts.
+    @ObservationIgnored private var resumeAt: Double?
 
     public init() {
         autoplay = UserDefaults.standard.object(forKey: "autoplay") as? Bool ?? true
@@ -69,11 +89,12 @@ public final class AudioPlayer: NowPlayingSource {
 
     // Commands ---------------------------------------------------------------------
 
-    public func play(_ tracks: [Track], startAt index: Int = 0, shuffled: Bool = false) {
+    public func play(_ tracks: [Track], startAt index: Int = 0, shuffled: Bool = false, from seconds: Double = 0) {
         guard !tracks.isEmpty else { return }
         let mode = queue.repeatMode
         queue.replace(with: tracks, startAt: index, shuffled: shuffled)
         queue.repeatMode = mode
+        resumeAt = seconds > 0 ? seconds : nil
         load(play: true)
     }
     public func playNext(_ tracks: [Track]) { edit { $0.playNext(tracks) } }
@@ -116,6 +137,7 @@ public final class AudioPlayer: NowPlayingSource {
         player.seek(to: CMTime(seconds: target, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
             Task { @MainActor in
                 self?.seeking = false
+                self?.seeks += 1
                 NowPlayingCenter.shared.update()
             }
         }
@@ -210,7 +232,18 @@ public final class AudioPlayer: NowPlayingSource {
         clock.duration = entry.track.seconds
         clock.elapsed = 0
         player.actionAtItemEnd = queue.repeatMode == .one ? .none : .advance
+        if let start = resumeAt {
+            resumeAt = nil
+            seek(to: start)
+        }
         if play { start() }
+        quality = nil
+        if let asset = loaded.first?.item.asset {
+            Task {
+                let found = await AudioQuality.read(asset)
+                if queue.current?.id == entry.id { quality = found }
+            }
+        }
         NowPlayingCenter.shared.activate(self)
         NowPlayingCenter.shared.setArtwork(nil, for: self)
         Task {

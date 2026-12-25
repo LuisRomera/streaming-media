@@ -154,6 +154,8 @@ final class PhotoGridModel {
     private(set) var hasLoaded = false
     private(set) var error: (any Error)?
     var grouping: PhotoTimeline.Grouping { didSet { if grouping != oldValue { arrange() } } }
+    /// Changes when the blocks are thrown away, so that what is on screen asks for them again.
+    private(set) var generation = 0
     @ObservationIgnored private var buckets: [PhotoBucket] = []
     @ObservationIgnored private var blocks: [PhotoTimeline.Chunk: Block] = [:]
 
@@ -176,7 +178,26 @@ final class PhotoGridModel {
         blocks.values.forEach { $0.task?.cancel() }
         blocks = [:]
         arrange()
+        generation += 1
         hasLoaded = true
+    }
+    /// Takes out photos deleted from the server, keeping the others that were already loaded.
+    func remove(_ ids: Set<MediaID>) {
+        var gone: [Int] = [], left: [(index: Int, photo: Photo)] = []
+        for chunk in timeline.chunks {
+            for (i, photo) in (blocks[chunk]?.photos ?? []).enumerated() where i < chunk.limit {
+                // All that went before are already in `gone`: chunks are in order.
+                if ids.contains(photo.id) { gone.append(chunk.start + i) } else { left.append((chunk.start + i - gone.count, photo)) }
+            }
+        }
+        guard !gone.isEmpty else { return }
+        apply(PhotoTimeline.removing(gone, from: buckets))
+        var rest = left[...]
+        for chunk in timeline.chunks {
+            rest = rest.drop { $0.index < chunk.start }
+            let own = rest.prefix { $0.index < chunk.start + chunk.limit }
+            if own.count == chunk.limit { block(chunk).photos = own.map(\.photo) }
+        }
     }
     private func arrange() {
         timeline = PhotoTimeline(buckets: buckets, grouping: grouping)

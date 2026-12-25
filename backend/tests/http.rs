@@ -2077,6 +2077,85 @@ async fn openings_are_found() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn photos_and_titles_can_be_deleted() {
+    use std::os::unix::fs::PermissionsExt;
+    let Some(s) = server(false).await else { return };
+    let (dir, movies) = (s.media.join("photos"), s.media.join("movies"));
+    for name in ["IMG_1.JPG", "b.jpg", "locked/c.jpg"] {
+        jpeg(&dir.join(name), 60, 40, Some("2020:01:02 10:00:00"), 1);
+    }
+    std::fs::create_dir_all(&movies).unwrap();
+    for path in [
+        dir.join("IMG_1.MOV"),
+        movies.join("Some Film (2001).mp4"),
+        movies.join("Other Film (2002).mp4"),
+    ] {
+        let source = "testsrc=d=2:s=64x36:r=5";
+        if !ffmpeg(&["-f", "lavfi", "-i", source, path.to_str().unwrap()]) {
+            return;
+        }
+    }
+    s.library("photos", "photos").await;
+    s.library("movies", "movies").await;
+    let id = |name: &'static str| {
+        let pool = s.db.pool.clone();
+        async move {
+            sqlx::query_scalar::<_, i64>("SELECT id FROM files WHERE name = $1")
+                .bind(name)
+                .fetch_optional(&pool)
+                .await
+                .unwrap()
+        }
+    };
+    let (live, other, locked, film) = (
+        id("IMG_1.JPG").await.unwrap(),
+        id("b.jpg").await.unwrap(),
+        id("c.jpg").await.unwrap(),
+        id("Some Film (2001).mp4").await.unwrap(),
+    );
+    let delete = |ids: Value| s.ok("POST", "/api/files/delete", json!({ "ids": ids }));
+
+    // The clip of the Live Photo goes too, and at once. What is already gone isn't an error.
+    let r = delete(json!([live, film, 999_999])).await;
+    assert_eq!(r, json!({"deleted": [live, film, 999_999], "failed": []}));
+    assert!(!dir.join("IMG_1.JPG").exists() && !dir.join("IMG_1.MOV").exists());
+    assert!(!movies.join("Some Film (2001).mp4").exists());
+    let photos = s
+        .get("/api/photos/items?from=2000-01-01&to=2100-01-01")
+        .await;
+    assert_eq!(photos.as_array().unwrap().len(), 2, "{photos}");
+    let titles = s.get("/api/titles?category=movies").await;
+    assert_eq!(titles["items"].as_array().unwrap().len(), 1, "{titles}");
+    assert_eq!(titles["items"][0]["title"], "Other Film");
+    assert_eq!(
+        s.get("/api/trash").await["items"].as_array().unwrap().len(),
+        3
+    );
+
+    // Without permission it stays, and the others go. Root can write anyway.
+    let folder = dir.join("locked");
+    let mode =
+        |mode| std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(mode)).unwrap();
+    mode(0o555);
+    if nix::unistd::access(&folder, nix::unistd::AccessFlags::W_OK).is_err() {
+        let r = delete(json!([locked, other])).await;
+        assert_eq!(r["deleted"], json!([other]), "{r}");
+        assert_eq!(r["failed"][0]["id"], locked);
+        let error = r["failed"][0]["error"].as_str().unwrap();
+        assert!(error.contains("PHOTOS_MODE=rw"), "{error}");
+        assert!(dir.join("locked/c.jpg").exists());
+    }
+    mode(0o755);
+    for ids in [json!([]), json!(vec![1; 1001])] {
+        let r = s
+            .call("POST", "/api/files/delete", json!({ "ids": ids }))
+            .await;
+        assert_eq!(r.status, 400);
+    }
+    s.db.drop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn live_photos() {
     let Some(s) = server(false).await else { return };
     let dir = s.media.join("photos");

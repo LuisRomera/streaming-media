@@ -40,6 +40,14 @@ struct TimelineTests {
         #expect(marks[1].fraction == 0.5)
     }
 
+    @Test func removingPhotos() {
+        // The first day loses one, the third disappears and the undated ones lose the last.
+        let left = PhotoTimeline.removing([1, 5, 11], from: buckets)
+        #expect(left.map(\.day) == ["2024-05-02", "2024-05-01", "2023-12-31", PhotoBucket.undated])
+        #expect(left.map(\.count) == [2, 2, 4, 1])
+        #expect(PhotoTimeline.removing([], from: buckets) == buckets && PhotoTimeline.removing(Array(0..<12), from: buckets).isEmpty)
+    }
+
     @Test func emptyTimeline() {
         let t = PhotoTimeline(buckets: [], grouping: .day)
         #expect(t.count == 0 && t.sections.isEmpty && t.chunks.isEmpty && t.section(at: 0) == nil)

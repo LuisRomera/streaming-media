@@ -24,7 +24,7 @@ struct TrashView: View {
             }
             .overlay {
                 if trash.items.isEmpty {
-                    ContentUnavailableView("Trash Is Empty", systemImage: "trash", description: Text("What you delete from Files or Duplicates stays here for \(trash.days) days."))
+                    ContentUnavailableView("Trash Is Empty", systemImage: "trash", description: Text("What you delete from your server stays here for \(trash.days) days."))
                 }
             }
             .toolbar { toolbar(trash, loader) }

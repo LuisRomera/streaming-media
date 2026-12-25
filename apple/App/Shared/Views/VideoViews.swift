@@ -73,6 +73,10 @@ struct TitleView: View {
     let id: MediaID
     @Environment(AppModel.self) private var app
     @State private var season: Int?
+    @State private var deleting: PendingDeletion?
+    /// All the files that the title had when the person was asked.
+    @State private var last: Set<MediaID> = []
+    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         ResourceView(.title(id)) { title, _ in
@@ -100,8 +104,33 @@ struct TitleView: View {
             .toolbarBackground(.hidden, for: .navigationBar)
             .toolbar { ToolbarItem(placement: .principal) { Text("") } }
             #endif
+            #if !os(tvOS)
+            .toolbar {
+                ToolbarItem(placement: .primaryAction) {
+                    Menu("More", systemImage: "ellipsis") {
+                        if title.kind == .show, title.seasonNumbers.count > 1, let current {
+                            Button("Delete \(title.seasonName(current))…", systemImage: "trash", role: .destructive) {
+                                let own = Set(title.episodes.filter { $0.season == current }.map(\.id))
+                                delete("\(title.seasonName(current)) of “\(title.title)”", title.files.filter { $0.episodeId.map(own.contains) ?? false }, of: title)
+                            }
+                        }
+                        Button(title.kind == .show ? "Delete Show…" : "Delete Movie…", systemImage: "trash", role: .destructive) { delete("“\(title.title)”", title.files, of: title) }
+                    }
+                    .disabled(app.isOffline || title.files.isEmpty)
+                }
+            }
+            #endif
         }
         .inlineTitle()
+        #if !os(tvOS)
+        .confirmDeletion($deleting) { gone in if last.isSubset(of: gone) { dismiss() } }
+        #endif
+    }
+    private func delete(_ name: String, _ files: [TitleFile], of title: TitleDetail) {
+        // A file with two episodes appears twice.
+        let sizes = Dictionary(files.map { ($0.id, $0.size) }) { a, _ in a }
+        last = Set(title.files.map(\.id))
+        deleting = PendingDeletion(name: name, detail: "\(Formatting.count(Int64(sizes.count), "file")), \(Formatting.bytes(sizes.values.reduce(0, +)))", files: sizes.keys.sorted())
     }
 
     private func hero(_ title: TitleDetail, _ base: Color) -> some View {
@@ -190,7 +219,11 @@ struct TitleView: View {
             .foregroundStyle(.primary)
             .padding(.horizontal, Theme.margin)
             LazyVStack(spacing: 18) {
-                ForEach(title.episodes.filter { $0.season == current }) { EpisodeRow(title: title, episode: $0) }
+                ForEach(title.episodes.filter { $0.season == current }) { episode in
+                    EpisodeRow(title: title, episode: episode) {
+                        delete("“\(episode.name ?? "Episode \(episode.number)")”", title.files.filter { $0.episodeId == episode.id }, of: title)
+                    }
+                }
             }
             .padding(.horizontal, Theme.margin)
         }
@@ -229,6 +262,7 @@ struct TitleView: View {
 struct EpisodeRow: View {
     let title: TitleDetail
     let episode: Episode
+    let onDelete: () -> Void
     @Environment(AppModel.self) private var app
     private let width: CGFloat = Theme.tile * 0.9
 
@@ -269,6 +303,9 @@ struct EpisodeRow: View {
                         Button("Download", systemImage: "arrow.down.circle") { Task { await app.download(title: title, episode: episode) } }.disabled(app.isOffline)
                     }
                 }
+                #if !os(tvOS)
+                Button("Delete from Server…", systemImage: "trash", role: .destructive, action: onDelete).disabled(app.isOffline)
+                #endif
             }
         }
     }

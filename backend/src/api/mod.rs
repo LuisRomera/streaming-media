@@ -231,6 +231,7 @@ pub fn router(app: AppState) -> Router {
         .route("/fs/rename", post(files::rename))
         .route("/fs/transfer", post(files::transfer))
         .route("/fs/delete", post(files::delete))
+        .route("/files/delete", post(trash::delete_files))
         .route("/trash", get(trash::list))
         .route("/trash/restore", post(trash::restore))
         .route("/trash/erase", post(trash::erase))

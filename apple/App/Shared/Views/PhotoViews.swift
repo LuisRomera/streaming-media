@@ -18,6 +18,7 @@ struct PhotoGridView: View {
     @State private var isRenaming = false
     @State private var isDeleting = false
     @State private var name = ""
+    @State private var deleting: PendingDeletion?
     @Environment(AppModel.self) private var app
     @Environment(Navigator.self) private var nav
     @Environment(\.dismiss) private var dismiss
@@ -112,6 +113,11 @@ struct PhotoGridView: View {
                 Task { if let album, await app.attempt("Album deleted", { try await $0.deletePhotoAlbum(album.id) }) { app.contentsChanged(); dismiss() } }
             }
         } message: { Text("The photos stay in your library.") }
+        .confirmDeletion($deleting) { gone in
+            model.remove(gone)
+            selection.subtract(gone)
+            if selection.isEmpty { isSelecting = false }
+        }
     }
     private var inset: CGFloat {
         #if os(iOS)
@@ -148,15 +154,17 @@ struct PhotoGridView: View {
             if let photo = model.photo(at: index) {
                 PhotoMenu(ids: [photo.id], favorite: photo.favorite) { model.setFavorite([photo.id], $0) }
                 Button("Select", systemImage: "checkmark.circle") { isSelecting = true; selection.insert(photo.id) }
+                Button("Delete…", systemImage: "trash", role: .destructive) { deleting = .photos([photo]) }.disabled(app.isOffline)
             }
         }
         #endif
     }
 
     private func open(_ index: Int) {
-        nav.viewer = PhotoViewer(count: model.timeline.count, index: index, photo: { [model] in model.photo(at: $0) },
+        nav.viewer = PhotoViewer(count: { [model] in model.timeline.count }, index: index, photo: { [model] in model.photo(at: $0) },
                                  appeared: { [model, app] in model.appeared($0, app) },
                                  onFavorite: { [model] in model.setFavorite([$0], $1) },
+                                 onDelete: { [model] in model.remove([$0]) },
                                  references: { [app, filter = model.filter] in (try? await app.fetchOrCached(.photoIDs(filter))) ?? [] })
     }
     private func slideshow(from ids: Set<MediaID>? = nil) {
@@ -212,6 +220,7 @@ struct PhotoGridView: View {
     @ViewBuilder private var selectionActions: some View {
         let ids = Array(selection)
         Group {
+            Button("Delete", systemImage: "trash", role: .destructive) { deleting = PendingDeletion(name: ids.count == 1 ? "this item" : "\(ids.count) items", files: ids) }.disabled(app.isOffline)
             Button("Favorite", systemImage: "heart") {
                 Task { if await app.attempt("Added to Favorites", { try await $0.setFavorite(ids, true) }) { model.setFavorite(Set(ids), true); finish() } }
             }
@@ -220,13 +229,16 @@ struct PhotoGridView: View {
                 Task { await app.download(photos: ids, as: .photos, key: UUID().uuidString, title: "Selected Photos") }
                 finish()
             }
-            #if os(iOS)
-            if app.watch.isAvailable { Button("Send to Apple Watch", systemImage: "applewatch") { app.watch.send(photos: ids); finish() } }
-            #endif
-            Button("Slideshow", systemImage: "play.rectangle") { slideshow(from: selection); finish() }
-            if let album {
-                Button("Remove from Album", systemImage: "rectangle.stack.badge.minus") {
-                    Task { if await app.attempt("Removed from \(album.name)", { try await $0.remove(ids, fromPhotoAlbum: album.id) }) { finish(); app.contentsChanged() } }
+            // A phone has no room for more buttons.
+            Menu("More", systemImage: "ellipsis") {
+                #if os(iOS)
+                if app.watch.isAvailable { Button("Send to Apple Watch", systemImage: "applewatch") { app.watch.send(photos: ids); finish() } }
+                #endif
+                Button("Slideshow", systemImage: "play.rectangle") { slideshow(from: selection); finish() }
+                if let album {
+                    Button("Remove from Album", systemImage: "rectangle.stack.badge.minus") {
+                        Task { if await app.attempt("Removed from \(album.name)", { try await $0.remove(ids, fromPhotoAlbum: album.id) }) { finish(); app.contentsChanged() } }
+                    }
                 }
             }
         }
@@ -278,7 +290,7 @@ private struct PhotoCell: View {
         #else
         .buttonStyle(.plain)
         #endif
-        .onAppear { model.appeared(index, app) }
+        .onChange(of: model.generation, initial: true) { model.appeared(index, app) }
         .accessibilityLabel(label(photo)).accessibilityAddTraits(isSelected ? .isSelected : [])
     }
     private func label(_ photo: Photo?) -> String {

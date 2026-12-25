@@ -84,6 +84,17 @@ struct APIClientTests {
         #expect(posts.value == 1)
     }
 
+    @Test func deletesPhotosAndVideos() async throws {
+        StubProtocol.on("delete.test") { r in
+            #expect(r.httpMethod == "POST" && r.url?.path == "/api/files/delete")
+            return (200, [:], Data(#"{"deleted":[1],"failed":[{"id":2,"error":"Read only"}]}"#.utf8))
+        }
+        let result = try await client("delete.test").deleteMedia([1, 2])
+        #expect(result.deleted == [1] && result.failed.first?.error == "Read only")
+        StubProtocol.on("old.test") { _ in (404, [:], Data(#"{"error":"Not found"}"#.utf8)) }
+        await #expect(throws: APIError.server(status: 404, message: "Update your server to delete from here.")) { _ = try await client("old.test").deleteMedia([1]) }
+    }
+
     @Test func switchesToTheFallbackAddress() async throws {
         // "home.test" has no handler: it can't be found, as when away from home.
         StubProtocol.on("away.test") { r in
