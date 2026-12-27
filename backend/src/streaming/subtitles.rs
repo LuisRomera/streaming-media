@@ -1,5 +1,6 @@
 //! Subtitle discovery, SRT -> WebVTT conversion and cue shifting.
 use crate::media_processing::ffmpeg;
+use crate::os;
 use anyhow::Result;
 use serde::Serialize;
 use std::{
@@ -210,7 +211,7 @@ pub async fn read_external(ffmpeg_bin: &str, path: &Path) -> Result<String> {
 /// Extracts stream `index` as WebVTT. Reads the whole container, so callers cache it.
 pub async fn extract(ffmpeg_bin: &str, path: &Path, index: i64) -> Result<String> {
     let out = ffmpeg::run(
-        tokio::process::Command::new(ffmpeg_bin)
+        tokio::process::Command::from(os::command(ffmpeg_bin))
             .args(["-v", "error", "-nostdin", "-i"])
             .arg(path)
             .args(["-map", &format!("0:{index}"), "-f", "webvtt", "-"]),

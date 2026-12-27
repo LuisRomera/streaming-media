@@ -19,7 +19,7 @@ mod trash;
 mod uploads;
 mod videos;
 
-pub use auth::{load_password, Password};
+pub use auth::{load_password, ticket, Password};
 
 use crate::{
     error::{ApiResult, AppError},
@@ -273,6 +273,7 @@ pub fn router(app: AppState) -> Router {
         .route("/auth/me", get(auth::me))
         .route("/auth/login", post(auth::login))
         .route("/auth/logout", post(auth::logout))
+        .route("/auth/enter/{ticket}", get(auth::enter))
         // Links to an album: the token in the address is the permission.
         .route("/shared/{token}", get(shares::open))
         .route("/shared/{token}/thumb/{id}/{size}", get(shares::thumb))
@@ -346,7 +347,9 @@ async fn security_headers(req: Request, next: Next) -> Response {
 /// Serves the compiled single-page application.
 async fn frontend(State(app): State<AppState>, req: Request) -> Response {
     let dir = &app.cfg.static_dir;
-    let hashed = req.uri().path().starts_with("/assets/");
+    let hashed = ["/assets/", "/tv/assets/"]
+        .iter()
+        .any(|p| req.uri().path().starts_with(p));
     let shared = req.uri().path().starts_with("/s/");
     let service = ServeDir::new(dir)
         // Made when the web application was built.

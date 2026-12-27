@@ -2,10 +2,13 @@
 
 FROM node:22-alpine AS web
 WORKDIR /src
-COPY frontend/package.json frontend/package-lock.json ./
-RUN npm ci --no-audit --no-fund
-COPY frontend/ ./
-RUN npm run build
+COPY frontend/package.json frontend/package-lock.json ./frontend/
+COPY tv/package.json tv/package-lock.json ./tv/
+RUN npm ci --prefix frontend --no-audit --no-fund && npm ci --prefix tv --no-audit --no-fund
+COPY frontend/ ./frontend/
+COPY tv/ ./tv/
+# The one for televisions goes inside the other one, in /tv.
+RUN npm run build --prefix frontend && npm run build --prefix tv
 
 FROM rust:1-slim-trixie AS server
 RUN apt-get update && apt-get install -y --no-install-recommends gcc g++ make pkg-config && rm -rf /var/lib/apt/lists/*
@@ -26,7 +29,7 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/* \
     && install -d -m 1777 /data
 COPY --from=server /streaming-media /usr/local/bin/streaming-media
-COPY --from=web /src/dist /app/dist
+COPY --from=web /src/frontend/dist /app/dist
 ENV BIND_ADDR=0.0.0.0:8096 DATA_DIR=/data STATIC_DIR=/app/dist MEDIA_ROOTS=/media
 USER 1000:1000
 WORKDIR /app

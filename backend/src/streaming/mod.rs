@@ -4,6 +4,7 @@ pub mod subtitles;
 
 use crate::{
     error::{ApiResult, AppError},
+    os,
     state::AppState,
 };
 use axum::{
@@ -74,7 +75,7 @@ pub async fn compatible_audio(app: &AppState, id: i64, src: &Path) -> ApiResult<
     }
     let tmp = dest.with_extension("tmp");
     crate::media_processing::ffmpeg::run(
-        tokio::process::Command::new(&app.cfg.ffmpeg)
+        tokio::process::Command::from(os::command(&app.cfg.ffmpeg))
             .args(["-v", "error", "-nostdin", "-y", "-i"])
             .arg(src)
             .args(["-map", "0:a:0", "-c:a", "aac", "-b:a", "256k"])
@@ -112,7 +113,7 @@ pub async fn song(app: &AppState, id: i64, src: &Path, name: &str) -> ApiResult<
     let _ = tokio::fs::remove_dir_all(&tmp).await;
     tokio::fs::create_dir_all(&tmp).await?;
     let converted = crate::media_processing::ffmpeg::run(
-        tokio::process::Command::new(&app.cfg.ffmpeg)
+        tokio::process::Command::from(os::command(&app.cfg.ffmpeg))
             .args(["-v", "error", "-nostdin", "-y", "-i"])
             .arg(src)
             .args(["-map", "0:a:0", "-map_metadata", "-1"])

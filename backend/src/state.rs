@@ -6,6 +6,7 @@ use crate::{
     events::Events,
     file_manager::Roots,
     metadata::opensubtitles::Login,
+    os,
     scanner::Scanner,
     settings::{self, Settings, Subtitles, Tmdb},
     streaming::hls::Hls,
@@ -81,7 +82,7 @@ impl App {
             ))
             .timeout(Duration::from_secs(30))
             .build()?;
-        let filters = tokio::process::Command::new(&cfg.ffmpeg)
+        let filters = tokio::process::Command::from(os::command(&cfg.ffmpeg))
             .args(["-hide_banner", "-filters"])
             .output()
             .await;

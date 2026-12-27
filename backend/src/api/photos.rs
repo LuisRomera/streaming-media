@@ -4,7 +4,7 @@ use crate::{
     db,
     error::{ApiResult, AppError},
     media_processing::dates,
-    now,
+    now, os,
     state::AppState,
 };
 use axum::{
@@ -471,9 +471,7 @@ pub async fn writable(State(app): State<AppState>) -> JsonResult {
     )
     .fetch_all(&app.db)
     .await?;
-    let writable = folders
-        .iter()
-        .any(|p| nix::unistd::access(p.as_str(), nix::unistd::AccessFlags::W_OK).is_ok());
+    let writable = folders.iter().any(|p| os::can_write(&os::path(p)));
     Ok(Json(json!({ "writable": writable })))
 }
 

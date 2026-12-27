@@ -2,6 +2,9 @@
 
 - `AGENT.md`: original specification. `README.md`: installation and use. `apple/README.md`: apps for iPhone, iPad, Mac, Apple TV and Apple Watch.
 - `backend/` is Rust (axum, sqlx), `frontend/` is React and `apple/` is SwiftUI. The three share the HTTP API under `/api`.
+- `tv/` is the interface for LG and Samsung (SolidJS), which the server gives in `/tv`: it is built into `frontend/dist/tv`, after the frontend. It imports types and helpers from `frontend/src/lib`. Its browsers are Chromium 68 and 69 (`tv/README.md`).
+- `desktop/` is the application for Windows, Linux and macOS (Tauri). It has the server inside: `backend` is a library that it starts with `server::run`.
+- The server also runs on Windows. Paths are text with `/` in the database and the API: use `os::text` and `os::path` instead of `to_str` and `Path::new`, `os::canonical` instead of `canonicalize`, and `os::command` to run programs (`src/os.rs`). To see if it compiles there: `cargo check --tests --target x86_64-pc-windows-gnu`.
 
 ## Database
 

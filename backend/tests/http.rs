@@ -52,6 +52,19 @@ async fn authentication() {
     assert_eq!(s.send(with("POST", "/api/auth/logout")).await.status, 200);
     assert_eq!(s.send(with("GET", "/api/home")).await.status, 401);
 
+    // The desktop application enters with an address that works only once.
+    let ticket = streaming_media::api::ticket(&s.app).await.ok().unwrap();
+    let r = s.call("GET", &ticket, Value::Null).await;
+    assert_eq!(
+        (r.status.as_u16(), &r.headers["location"]),
+        (303, &"/".parse().unwrap())
+    );
+    let cookie = r.headers["set-cookie"].to_str().unwrap().to_string();
+    let home = Request::get("/api/home").header("cookie", cookie.split(';').next().unwrap());
+    assert_eq!(s.send(home.body(Body::empty()).unwrap()).await.status, 200);
+    let r = s.call("GET", &ticket, Value::Null).await;
+    assert!(r.status == 303 && !r.headers.contains_key("set-cookie"));
+
     for _ in 0..10 {
         s.call("POST", "/api/auth/login", json!({"password": "nope"}))
             .await;
@@ -2211,6 +2224,7 @@ async fn openings_are_found() {
     }
 }
 
+#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn photos_and_titles_can_be_deleted() {
     use std::os::unix::fs::PermissionsExt;
@@ -2272,7 +2286,7 @@ async fn photos_and_titles_can_be_deleted() {
     let mode =
         |mode| std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(mode)).unwrap();
     mode(0o555);
-    if nix::unistd::access(&folder, nix::unistd::AccessFlags::W_OK).is_err() {
+    if !streaming_media::os::can_write(&folder) {
         let r = delete(json!([locked, other])).await;
         assert_eq!(r["deleted"], json!([other]), "{r}");
         assert_eq!(r["failed"][0]["id"], locked);

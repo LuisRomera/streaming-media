@@ -1,0 +1,11 @@
+This application comes with FFmpeg (streaming-ffmpeg and streaming-ffprobe), which are separate
+programs that it runs to read, convert and take images from videos and music.
+
+FFmpeg is free software under the GNU General Public License, version 3 or later:
+https://www.gnu.org/licenses/gpl-3.0.html
+
+Its source code:            https://ffmpeg.org/download.html
+The programs used here:     https://github.com/eugeneware/ffmpeg-static/releases/tag/b6.1.1
+Where they were compiled:   https://www.gyan.dev/ffmpeg/builds/ (Windows)
+                            https://johnvansickle.com/ffmpeg/ (Linux)
+                            https://www.osxexperts.net and https://evermeet.cx/ffmpeg/ (macOS)

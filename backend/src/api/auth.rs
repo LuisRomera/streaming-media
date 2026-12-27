@@ -4,7 +4,7 @@ use crate::{
     config::Config,
     db::{self, Db},
     error::{ApiResult, AppError},
-    now, settings,
+    now, os, settings,
     state::AppState,
 };
 use anyhow::{anyhow, Context, Result};
@@ -13,8 +13,8 @@ use argon2::{
     Argon2, PasswordHasher, PasswordVerifier,
 };
 use axum::{
-    extract::{ConnectInfo, Request, State},
-    http::{header, HeaderMap},
+    extract::{ConnectInfo, Path, Request, State},
+    http::{header, HeaderMap, StatusCode},
     middleware::Next,
     response::{IntoResponse, Response},
     Json,
@@ -27,7 +27,6 @@ use sha2::{Digest, Sha256};
 use std::{
     io::Write,
     net::{IpAddr, SocketAddr},
-    os::unix::fs::OpenOptionsExt,
     sync::Arc,
 };
 
@@ -47,6 +46,11 @@ pub enum Password {
 }
 
 impl Password {
+    /// Chosen in the web page, so nobody can read it again.
+    pub fn is_chosen(&self) -> bool {
+        matches!(self, Self::Argon2(_))
+    }
+
     /// Slow on purpose; runs outside the async threads.
     async fn matches(self: Arc<Self>, candidate: String) -> ApiResult<bool> {
         Ok(tokio::task::spawn_blocking(move || match &*self {
@@ -88,14 +92,15 @@ pub async fn load_password(cfg: &Config, db: &Db) -> Result<Option<Password>> {
                 .take(16)
                 .map(char::from)
                 .collect();
-            std::fs::OpenOptions::new()
-                .write(true)
-                .create(true)
-                .truncate(true)
-                .mode(0o600)
-                .open(&file)
-                .and_then(|mut f| writeln!(f, "{p}"))
-                .with_context(|| format!("writing {file:?}"))?;
+            os::private(
+                std::fs::OpenOptions::new()
+                    .write(true)
+                    .create(true)
+                    .truncate(true),
+            )
+            .open(&file)
+            .and_then(|mut f| writeln!(f, "{p}"))
+            .with_context(|| format!("writing {file:?}"))?;
             p
         }
     };
@@ -191,14 +196,24 @@ pub async fn login(
     let _lock = app.lock(LOCK.into()).await;
     verify(&app, addr.ip(), body.password, "Wrong password").await?;
 
+    signed(&app, &headers).await
+}
+
+/// Saves a new session and returns what its device has to present.
+async fn new_session(app: &AppState, lasts: TimeDelta) -> ApiResult<String> {
     let mut raw = [0u8; 32];
     rand::rngs::OsRng.fill_bytes(&mut raw);
     let token = hex::encode(raw);
     sqlx::query("INSERT INTO sessions (token_hash, expires_at) VALUES ($1, $2)")
         .bind(&sha(token.as_bytes())[..])
-        .bind(db::utc(Utc::now() + TimeDelta::days(DAYS)))
+        .bind(db::utc(Utc::now() + lasts))
         .execute(&app.db)
         .await?;
+    Ok(token)
+}
+
+async fn signed(app: &AppState, headers: &HeaderMap) -> ApiResult<Response> {
+    let token = new_session(app, TimeDelta::days(DAYS)).await?;
     let secure = headers
         .get("x-forwarded-proto")
         .is_some_and(|v| v.as_bytes() == b"https");
@@ -208,6 +223,37 @@ pub async fn login(
         if secure { "; Secure" } else { "" }
     );
     Ok(([(header::SET_COOKIE, cookie)], ok()).into_response())
+}
+
+/// Address that signs in without the password, once and only for a minute. It is for the desktop
+/// application, whose user is the owner of the server that runs inside.
+pub async fn ticket(app: &AppState) -> ApiResult<String> {
+    if !app.auth_enabled() {
+        return Ok("/".into());
+    }
+    let token = new_session(app, TimeDelta::minutes(1)).await?;
+    Ok(format!("/api/auth/enter/{token}"))
+}
+
+pub async fn enter(
+    State(app): State<AppState>,
+    Path(ticket): Path<String>,
+    headers: HeaderMap,
+) -> ApiResult<Response> {
+    let used = sqlx::query(concat!(
+        "DELETE FROM sessions WHERE token_hash = $1 AND expires_at > ",
+        now!()
+    ))
+    .bind(&sha(ticket.as_bytes())[..])
+    .execute(&app.db)
+    .await?;
+    let home = [(header::LOCATION, "/")];
+    if used.rows_affected() == 0 {
+        // The page asks for the password.
+        return Ok((StatusCode::SEE_OTHER, home).into_response());
+    }
+    let cookie = signed(&app, &headers).await?;
+    Ok((StatusCode::SEE_OTHER, home, cookie.headers().clone()).into_response())
 }
 
 pub async fn logout(State(app): State<AppState>, headers: HeaderMap) -> ApiResult<Response> {

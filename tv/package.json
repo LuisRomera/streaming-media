@@ -1,0 +1,25 @@
+{
+  "name": "streaming-media-tv",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "build": "tsc --noEmit && vite build",
+    "package": "node scripts/package.mjs"
+  },
+  "dependencies": {
+    "hls.js": "^1.7.5",
+    "solid-js": "~1.9.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20.19.43",
+    "@webos-tools/cli": "^3.2.6",
+    "typescript": "^5.9.3",
+    "vite": "^6.4.6",
+    "vite-plugin-solid": "^2.11.17",
+    "vitest": "^4.1.12"
+  }
+}

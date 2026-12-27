@@ -6,11 +6,8 @@
 use crate::{
     error::{ApiResult, AppError},
     media_processing::ffmpeg::{self, Stream},
+    os,
     state::AppState,
-};
-use nix::{
-    sys::signal::{kill, Signal},
-    unistd::Pid,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -204,7 +201,7 @@ impl Hls {
             return Err(e);
         }
 
-        let mut cmd = Command::new(&app.cfg.ffmpeg);
+        let mut cmd = Command::from(os::command(&app.cfg.ffmpeg));
         cmd.args(["-v", "error", "-nostdin", "-y"]);
         if start > 0.0 {
             // When copying, aim slightly after the keyframe: ffmpeg seeks a little early for
@@ -381,7 +378,6 @@ async fn supervise(
     failed: tokio::sync::oneshot::Sender<String>,
 ) {
     let mut failed = Some(failed);
-    let pid = child.id().map(|p| Pid::from_raw(p as i32));
     let stderr = child.stderr.take();
     // Drained continuously so a chatty ffmpeg can't block on a full pipe.
     let log = tokio::spawn(async move {
@@ -436,17 +432,10 @@ async fn supervise(
             let _ = tokio::fs::remove_file(seg(deleted)).await;
             deleted += 1;
         }
-        if let (true, Some(pid)) = (running, pid) {
+        if running {
             let far = produced > requested + AHEAD;
-            if far != suspended {
-                let sig = if far {
-                    Signal::SIGSTOP
-                } else {
-                    Signal::SIGCONT
-                };
-                if kill(pid, sig).is_ok() {
-                    suspended = far;
-                }
+            if far != suspended && os::suspend(&child, far) {
+                suspended = far;
             }
         }
     }
@@ -459,7 +448,7 @@ async fn supervise(
 
 async fn keyframe_before(ffprobe: &str, path: &Path, start: f64) -> Option<f64> {
     let out = ffmpeg::run(
-        Command::new(ffprobe)
+        Command::from(os::command(ffprobe))
             .args([
                 "-v",
                 "error",

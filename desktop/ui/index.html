@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Streaming Media</title>
+    <link rel="stylesheet" href="setup.css" />
+    <script src="setup.js" defer></script>
+  </head>
+  <body>
+    <header>
+      <img src="icon.svg" alt="" width="56" height="56" />
+      <h1>Streaming Media</h1>
+    </header>
+    <p id="problem" class="problem" role="alert" hidden></p>
+
+    <main id="choice" hidden>
+      <button class="card" data-go="client">
+        <strong>Connect to a server</strong>
+        <span>Your films, shows, music and photos are on another computer, a NAS or Docker.</span>
+      </button>
+      <button class="card" data-go="server">
+        <strong>Use this computer as the server</strong>
+        <span>Choose its folders. Your TV, phone and other computers can watch them while it is on.</span>
+      </button>
+    </main>
+
+    <form id="client" hidden>
+      <h2>Connect to a server</h2>
+      <label for="address">Its address</label>
+      <input id="address" placeholder="192.168.1.10:8096" autocomplete="off" autocapitalize="off" spellcheck="false" />
+      <p class="hint">It is the same one you write in the browser.</p>
+      <div class="actions">
+        <button type="button" class="plain" data-go="choice">Back</button>
+        <button class="main">Connect</button>
+      </div>
+    </form>
+
+    <form id="server" hidden>
+      <h2>This computer as the server</h2>
+      <section id="live" hidden>
+        <p class="state"><i></i> It is working</p>
+        <dl>
+          <dt>Address for your other devices</dt>
+          <dd id="addresses"></dd>
+          <dt>Password</dt>
+          <dd id="password"></dd>
+        </dl>
+        <p id="ffmpeg" class="problem" hidden>ffmpeg is missing, so videos can't be converted or have an image. Install it and open the application again.</p>
+      </section>
+      <h3>Folders with your files</h3>
+      <ul id="folders"></ul>
+      <button type="button" id="add">Add a folder…</button>
+      <label class="row"><input type="checkbox" id="autostart" /> Start with the computer</label>
+      <details>
+        <summary>More options</summary>
+        <label for="port">Port</label>
+        <input id="port" type="number" min="1024" max="65535" />
+      </details>
+      <div class="actions">
+        <button type="button" class="plain" data-go="choice">Back</button>
+        <button type="submit" id="apply">Start</button>
+        <button type="button" id="open" class="main" hidden>Open</button>
+      </div>
+    </form>
+    <footer id="version"></footer>
+  </body>
+</html>

@@ -4,6 +4,7 @@ use crate::{
     db,
     error::{ApiResult, AppError},
     events::Event,
+    os,
     scanner::{self, watcher, Mode},
     state::AppState,
 };
@@ -39,15 +40,11 @@ fn check_folders(app: &AppState, folders: &[String]) -> ApiResult<Vec<String>> {
     let mut out: Vec<String> = Vec::new();
     for f in folders {
         let p = app.roots.existing_dir(f)?;
-        out.push(
-            p.to_str()
-                .ok_or_else(|| AppError::bad("Unsupported folder name"))?
-                .to_string(),
-        );
+        out.push(os::utf8(&p).ok_or_else(|| AppError::bad("Unsupported folder name"))?);
     }
     out.sort();
     // Nested folders would index the same files twice.
-    out.dedup_by(|b, a| std::path::Path::new(b.as_str()).starts_with(a.as_str()));
+    out.dedup_by(|b, a| os::path(b).starts_with(os::path(a)));
     Ok(out)
 }
 

@@ -1,4 +1,5 @@
 //! Finds capture dates in file names and writes them into files with exiftool.
+use crate::os;
 use anyhow::{anyhow, Context, Result};
 use chrono::{NaiveDate, NaiveDateTime, NaiveTime};
 use regex::Regex;
@@ -34,9 +35,10 @@ pub fn from_name(name: &str) -> Option<(NaiveDate, Option<NaiveTime>)> {
 pub async fn write(files: &[(PathBuf, NaiveDateTime)]) -> Result<Vec<Result<(), String>>> {
     let mut args = String::new();
     for (i, (path, date)) in files.iter().enumerate() {
-        let path = path.to_str().unwrap_or_default();
+        let whole = path.is_absolute();
+        let path = os::utf8(path).unwrap_or_default();
         // Arguments are separated by line breaks.
-        if path.starts_with('/') && !path.contains(['\n', '\r']) {
+        if whole && !path.contains(['\n', '\r']) {
             let date = date.format("%Y:%m:%d %H:%M:%S");
             args.push_str(&format!(
                 "-m\n-P\n-overwrite_original\n-charset\nfilename=utf8\n-api\nQuickTimeUTC=1\n-AllDates={date}\n"
@@ -47,13 +49,13 @@ pub async fn write(files: &[(PathBuf, NaiveDateTime)]) -> Result<Vec<Result<(), 
                     "-TrackCreateDate={date}\n-MediaCreateDate={date}\n"
                 ));
             }
-            args.push_str(path);
+            args.push_str(&path);
             args.push('\n');
         }
         // -echo3 prints after the file was processed, separating the reports.
         args.push_str(&format!("-echo3\n{{ready{i}}}\n-execute\n"));
     }
-    let mut child = Command::new("exiftool")
+    let mut child = Command::from(os::command("exiftool"))
         .args(["-@", "-"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -83,10 +85,10 @@ pub async fn write(files: &[(PathBuf, NaiveDateTime)]) -> Result<Vec<Result<(), 
             if report.contains("1 image files updated") {
                 return Ok(());
             }
-            let path = path.to_string_lossy();
+            let path = os::text(path);
             Err(stderr
                 .lines()
-                .find_map(|l| l.strip_suffix(&*path))
+                .find_map(|l| l.strip_suffix(path.as_str()))
                 .map(|l| l.trim_end_matches([' ', '-']).to_string())
                 .unwrap_or_else(|| "The date can't be written to this file".into()))
         })

@@ -1,0 +1,15 @@
+{
+  "id": "media.streaming.tv",
+  "version": "1.0.0",
+  "vendor": "Streaming Media",
+  "type": "web",
+  "main": "index.html",
+  "title": "Streaming Media",
+  "icon": "icon80.png",
+  "largeIcon": "icon130.png",
+  "bgColor": "#0b0c0f",
+  "resolution": "1920x1080",
+  "disableBackHistoryAPI": true,
+  "requiredACG": [],
+  "handlesRelaunch": false
+}

@@ -4,6 +4,7 @@ use super::JsonResult;
 use crate::{
     error::{ApiResult, AppError},
     file_manager::{file_kind, validate_name},
+    os,
     scanner::{parser, MediaKind},
     state::AppState,
 };
@@ -33,8 +34,8 @@ pub async fn places(State(app): State<AppState>) -> JsonResult {
                 json!({
                     "library_id": id, "library": library, "kind": kind,
                     "name": Path::new(&folder).file_name().unwrap_or_default().to_string_lossy(),
-                    "writable": dir.as_deref().is_some_and(super::files::can_write),
-                    "free": dir.as_deref().and_then(super::files::space).map(|s| s.0),
+                    "writable": dir.as_deref().is_some_and(os::can_write),
+                    "free": dir.as_deref().and_then(os::space).map(|s| s.0),
                     "folder": folder,
                 })
             })
@@ -221,7 +222,7 @@ fn loose(root: &Path, sub: &Path, kind: &str, files: &[Sent]) -> Vec<Planned> {
                 }
                 path = wanted.with_file_name(format!("{stem} ({n}).{ext}"));
             }
-            out.path = Some(path.to_string_lossy().into_owned());
+            out.path = Some(os::text(&path));
             out
         })
         .collect()
@@ -392,7 +393,7 @@ fn place(
             .ok()
             .map(Path::to_path_buf)
     };
-    let text = |p: &Path| p.to_string_lossy().into_owned();
+    let text = os::text;
     let mut folder = title.clone();
     if let Some(y) = d.year {
         folder += &format!(" ({y})");

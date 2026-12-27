@@ -1,6 +1,7 @@
 //! Changes that the user makes to the details of a photo or song: over what the file says, and
 //! also inside the file.
 use super::{audio::AudioTags, exif::Exif};
+use crate::os;
 use anyhow::{bail, ensure, Context, Result};
 use lofty::{
     config::WriteOptions,
@@ -162,7 +163,7 @@ pub async fn write_photo(path: &Path, edits: &Edits) -> Result<()> {
     if args.is_empty() {
         return Ok(());
     }
-    let out = Command::new("exiftool")
+    let out = Command::from(os::command("exiftool"))
         .args(["-m", "-P", "-overwrite_original", "-api", "QuickTimeUTC=1"])
         .args(["-charset", "filename=utf8"])
         .args(args)

@@ -3,7 +3,7 @@ use crate::{
     db,
     error::{ApiResult, AppError},
     file_manager::{self as fm, TRASH_DIR},
-    scanner,
+    os, scanner,
     state::AppState,
 };
 use chrono::{TimeDelta, Utc};
@@ -117,10 +117,7 @@ fn measure(path: &Path) -> io::Result<(bool, i64, i64)> {
 /// Moves a file or folder, already checked to be inside the media folders, to the trash.
 /// The caller updates the index afterwards.
 pub async fn discard(app: &AppState, path: &Path) -> io::Result<()> {
-    let text = path
-        .to_str()
-        .ok_or_else(|| io::Error::other("unsupported name"))?
-        .to_string();
+    let text = os::utf8(path).ok_or_else(|| io::Error::other("unsupported name"))?;
     let name = path.file_name().unwrap_or_default().to_os_string();
     let (from, state) = (path.to_path_buf(), app.clone());
     let ((is_dir, size, files), own) = tokio::task::spawn_blocking(move || {
@@ -141,7 +138,7 @@ pub async fn discard(app: &AppState, path: &Path) -> io::Result<()> {
         )
         .bind(id.hyphenated())
         .bind(&text)
-        .bind(stored.to_str())
+        .bind(os::text(&stored))
         .bind(is_dir)
         .bind(size)
         .bind(files)
@@ -150,7 +147,7 @@ pub async fn discard(app: &AppState, path: &Path) -> io::Result<()> {
         .await?;
         if is_dir {
             // It may contain a trash of its own.
-            db::move_trash(&app.db, &text, &stored.to_string_lossy()).await?;
+            db::move_trash(&app.db, &text, &os::text(&stored)).await?;
         }
         Ok(())
     };
@@ -172,7 +169,7 @@ pub async fn discard(app: &AppState, path: &Path) -> io::Result<()> {
             .execute(&app.db)
             .await;
         if is_dir {
-            let _ = db::move_trash(&app.db, &stored.to_string_lossy(), &text).await;
+            let _ = db::move_trash(&app.db, &os::text(&stored), &text).await;
         }
         return Err(e);
     }
@@ -181,7 +178,7 @@ pub async fn discard(app: &AppState, path: &Path) -> io::Result<()> {
 
 /// The stored file, provided that it is where the server puts them.
 fn stored(app: &AppState, raw: &str) -> ApiResult<PathBuf> {
-    let path = PathBuf::from(raw);
+    let path = os::path(raw);
     let own = path.parent().and_then(Path::parent);
     let inside = app.roots.list().iter().any(|r| path.starts_with(r))
         && own.and_then(Path::file_name) == Some(OsStr::new(TRASH_DIR));
@@ -219,7 +216,7 @@ pub async fn restore(app: &AppState, id: Uuid) -> ApiResult<(Uuid, PathBuf)> {
     let from = raw.clone();
     let to = tokio::task::spawn_blocking(move || -> ApiResult<PathBuf> {
         let from = stored(&state, &from)?;
-        let to = PathBuf::from(&path);
+        let to = os::path(&path);
         let (Some(dir), Some(root)) = (
             to.parent(),
             state.roots.list().iter().find(|r| to.starts_with(r)),
@@ -235,7 +232,7 @@ pub async fn restore(app: &AppState, id: Uuid) -> ApiResult<(Uuid, PathBuf)> {
         } else {
             state
                 .roots
-                .prepare_nested(&root.to_string_lossy(), &nested.to_string_lossy())?
+                .prepare_nested(&os::text(root), &os::text(&nested))?
                 .with_file_name(to.file_name().unwrap_or_default())
         };
         let to = free_name(&to);
@@ -244,7 +241,7 @@ pub async fn restore(app: &AppState, id: Uuid) -> ApiResult<(Uuid, PathBuf)> {
         Ok(to)
     })
     .await??;
-    db::move_trash(&app.db, &raw, &to.to_string_lossy()).await?;
+    db::move_trash(&app.db, &raw, &os::text(&to)).await?;
     Ok((id, to))
 }
 
@@ -253,7 +250,7 @@ pub async fn reindex(app: &AppState, restored: Vec<(Uuid, PathBuf)>) -> ApiResul
     let paths: Vec<PathBuf> = restored.iter().map(|r| r.1.clone()).collect();
     scanner::refresh_paths(app, paths.clone()).await?;
     for (id, path) in restored {
-        let base = path.to_string_lossy();
+        let base = os::text(&path);
         let turned: Vec<(i64, i16)> = sqlx::query_as(&format!(
             "{K} SELECT id, rotation FROM k WHERE rotation <> 0"
         ))

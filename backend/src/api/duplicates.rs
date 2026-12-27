@@ -255,14 +255,13 @@ async fn remove_one(app: &AppState, keep: i64, id: i64) -> ApiResult<Vec<PathBuf
 
 /// Whether they are two files with the same bytes.
 fn identical(a: &Path, b: &Path) -> io::Result<bool> {
-    use std::os::unix::fs::MetadataExt;
-    if a == b {
+    // The same file reached through two folders isn't a copy; a hard link frees no space.
+    if a == b || same_file::is_same_file(a, b)? {
         return Ok(false);
     }
     let (mut a, mut b) = (File::open(a)?, File::open(b)?);
     let (ma, mb) = (a.metadata()?, b.metadata()?);
-    // The same file reached through two folders isn't a copy; a hard link frees no space.
-    if (ma.dev(), ma.ino()) == (mb.dev(), mb.ino()) || ma.len() != mb.len() || !ma.is_file() {
+    if ma.len() != mb.len() || !ma.is_file() {
         return Ok(false);
     }
     let (mut x, mut y) = (vec![0; 1 << 18], vec![0; 1 << 18]);

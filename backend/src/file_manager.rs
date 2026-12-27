@@ -3,7 +3,10 @@
 //! Every path coming from a client goes through [`Roots::existing`] (follows symlinks,
 //! result must be inside a root) or [`Roots::entry`] (the entry itself, whose *parent*
 //! must be inside a root, used for operations that act on a link rather than its target).
-use crate::error::{ApiResult, AppError};
+use crate::{
+    error::{ApiResult, AppError},
+    os,
+};
 use serde::Serialize;
 use std::{
     fs, io,
@@ -35,7 +38,7 @@ impl Roots {
     pub fn new(paths: &[PathBuf]) -> Self {
         let mut roots = Vec::new();
         for p in paths {
-            match p.canonicalize() {
+            match os::canonical(p) {
                 Ok(c) if c.is_dir() => {
                     if !roots.contains(&c) {
                         roots.push(c)
@@ -61,11 +64,14 @@ impl Roots {
 
     /// Absolute, NUL-free and without any `.`/`..` component.
     fn lexical(raw: &str) -> ApiResult<PathBuf> {
-        let p = Path::new(raw);
+        let p = os::path(raw);
         if raw.contains('\0') || !p.is_absolute() {
             return Err(AppError::bad("Invalid path"));
         }
-        if raw.split('/').any(|c| matches!(c, ".." | "." | TRASH_DIR)) {
+        if raw
+            .split(std::path::is_separator)
+            .any(|c| matches!(c, ".." | "." | TRASH_DIR))
+        {
             return Err(outside());
         }
         Ok(p.components().collect())
@@ -79,7 +85,7 @@ impl Roots {
         if !self.contains(&lexical) {
             return Err(outside());
         }
-        let canonical = lexical.canonicalize()?;
+        let canonical = os::canonical(&lexical)?;
         if !self.contains(&canonical) {
             return Err(outside());
         }
@@ -104,7 +110,7 @@ impl Roots {
         let (Some(parent), Some(name)) = (lexical.parent(), lexical.file_name()) else {
             return Err(outside());
         };
-        let path = self.existing(&parent.to_string_lossy())?.join(name);
+        let path = self.existing(&os::text(parent))?.join(name);
         if self.is_root(&path) {
             return Err(AppError::Forbidden("A media root can't be modified".into()));
         }
@@ -136,7 +142,7 @@ impl Roots {
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
                 Err(e) => return Err(e.into()),
             }
-            current = next.canonicalize()?;
+            current = os::canonical(&next)?;
             if !self.contains(&current) || !current.is_dir() {
                 return Err(outside());
             }
@@ -157,6 +163,7 @@ pub fn validate_name(name: &str) -> ApiResult<()> {
     );
     if !single
         || name.contains(['/', '\0'])
+        || !os::allowed_name(name)
         || name.len() > 255
         || name.trim().is_empty()
         || name.starts_with(UPLOAD_PREFIX)
@@ -184,7 +191,7 @@ pub fn list_dir(dir: &Path) -> ApiResult<Vec<Entry>> {
         };
         let is_dir = meta.is_dir();
         out.push(Entry {
-            path: entry.path().to_string_lossy().into_owned(),
+            path: os::text(&entry.path()),
             is_dir,
             is_symlink,
             size: if is_dir { 0 } else { meta.len() },
@@ -332,7 +339,6 @@ pub fn transfer_target(src: &Path, dest_dir: &Path) -> ApiResult<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::symlink;
 
     struct Env {
         _tmp: tempfile::TempDir,
@@ -343,7 +349,7 @@ mod tests {
 
     fn env() -> Env {
         let tmp = tempfile::tempdir().unwrap();
-        let base = tmp.path().canonicalize().unwrap();
+        let base = os::canonical(tmp.path()).unwrap();
         let root = base.join("media");
         fs::create_dir_all(root.join("movies/sub")).unwrap();
         fs::create_dir_all(base.join("media2")).unwrap();
@@ -359,7 +365,11 @@ mod tests {
         }
     }
     fn p(path: PathBuf) -> String {
-        path.to_string_lossy().into_owned()
+        os::text(&path)
+    }
+    /// Windows needs to know in which disk.
+    fn system(path: &str) -> String {
+        format!("{}{path}", if cfg!(windows) { "C:" } else { "" })
     }
     fn forbidden<T: std::fmt::Debug>(r: ApiResult<T>) {
         assert!(matches!(r, Err(AppError::Forbidden(_))), "{r:?}");
@@ -386,8 +396,8 @@ mod tests {
             p(e.base.join("secret.txt")),
             p(e.base.join("missing.txt")),
             format!("{r}/{TRASH_DIR}/x"),
-            "/etc/passwd".into(),
-            "/".into(),
+            system("/etc/passwd"),
+            system("/"),
         ] {
             forbidden(e.roots.existing(&bad));
             forbidden(e.roots.entry(&bad));
@@ -406,8 +416,10 @@ mod tests {
         forbidden(e.roots.existing(&p(e.base.join("media2/x.txt"))));
     }
 
+    #[cfg(unix)]
     #[test]
     fn rejects_symlink_escape() {
+        use std::os::unix::fs::symlink;
         let e = env();
         symlink(e.base.join("secret.txt"), e.root.join("link.txt")).unwrap();
         symlink(&e.base, e.root.join("linkdir")).unwrap();
@@ -471,7 +483,8 @@ mod tests {
     fn copy_move_delete() {
         let e = env();
         let src = e.root.join("movies");
-        symlink(e.base.join("secret.txt"), src.join("l")).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(e.base.join("secret.txt"), src.join("l")).unwrap();
         assert!(transfer_target(&src, &src.join("sub")).is_err());
         assert!(
             transfer_target(&src, &e.root).is_err(),

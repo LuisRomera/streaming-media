@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=1920" />
+    <title>Streaming Media</title>
+    <link rel="stylesheet" href="launcher.css" />
+  </head>
+  <body>
+    <img src="logo.png" alt="" />
+    <h1>Streaming Media</h1>
+    <div id="connecting" hidden>
+      <p>Connecting to <b id="where"></b>…</p>
+      <p class="hint">Press any button to use another server</p>
+    </div>
+    <form id="form" hidden>
+      <label for="address">Address of your server</label>
+      <input id="address" type="text" placeholder="192.168.1.20:8096" autocomplete="off" autocapitalize="off" spellcheck="false" />
+      <p id="error" role="alert"></p>
+      <button id="connect" type="submit">Connect</button>
+      <p class="hint">It is the one you open in the browser of a computer or a phone.</p>
+    </form>
+    <script src="address.js"></script>
+    <script src="launcher.js"></script>
+  </body>
+</html>

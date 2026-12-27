@@ -5,7 +5,7 @@ use crate::{
     error::{ApiResult, AppError},
     events::Event,
     file_manager::{self as fm, UPLOAD_PREFIX},
-    scanner,
+    os, scanner,
     state::AppState,
     streaming, trash,
 };
@@ -37,31 +37,19 @@ use uuid::Uuid;
 /// Cancellation flags of running copy/move/delete operations.
 static OPS: LazyLock<Mutex<HashMap<Uuid, Arc<AtomicBool>>>> = LazyLock::new(Default::default);
 
-/// Block counts are 32 bits wide on macOS and 64 on Linux.
-#[allow(clippy::unnecessary_cast)]
-pub fn space(p: &FsPath) -> Option<(u64, u64)> {
-    let s = nix::sys::statvfs::statvfs(p).ok()?;
-    let unit = s.fragment_size() as u64;
-    Some((s.blocks_available() as u64 * unit, s.blocks() as u64 * unit))
-}
-
-pub fn can_write(p: &FsPath) -> bool {
-    nix::unistd::access(p, nix::unistd::AccessFlags::W_OK).is_ok()
-}
-
 pub async fn roots(State(app): State<AppState>) -> JsonResult {
     let roots: Vec<Value> = app
         .roots
         .list()
         .iter()
         .map(|p| {
-            let space = space(p);
+            let space = os::space(p);
             json!({
-                "path": p,
+                "path": os::text(p),
                 "name": p.file_name().map_or_else(|| p.to_string_lossy(), |n| n.to_string_lossy()),
                 "free": space.map(|s| s.0),
                 "total": space.map(|s| s.1),
-                "writable": can_write(p),
+                "writable": os::can_write(p),
             })
         })
         .collect();
@@ -76,9 +64,9 @@ pub struct PathQuery {
 pub async fn list(State(app): State<AppState>, Query(q): Query<PathQuery>) -> JsonResult {
     let out = tokio::task::spawn_blocking(move || -> ApiResult<Value> {
         let dir = app.roots.existing_dir(&q.path)?;
-        let parent = (!app.roots.is_root(&dir)).then(|| dir.parent().map(FsPath::to_path_buf));
+        let parent = (!app.roots.is_root(&dir)).then(|| dir.parent().map(os::text));
         Ok(
-            json!({ "path": dir, "parent": parent.flatten(), "writable": can_write(&dir),
+            json!({ "path": os::text(&dir), "parent": parent.flatten(), "writable": os::can_write(&dir),
                     "entries": fm::list_dir(&dir)? }),
         )
     })
@@ -109,7 +97,7 @@ pub async fn mkdir(State(app): State<AppState>, Json(b): Json<Mkdir>) -> JsonRes
         Ok(path)
     })
     .await??;
-    Ok(Json(json!({ "path": path })))
+    Ok(Json(json!({ "path": os::text(&path) })))
 }
 
 #[derive(Deserialize)]
@@ -121,7 +109,7 @@ pub struct Rename {
 pub async fn rename(State(app): State<AppState>, Json(b): Json<Rename>) -> JsonResult {
     let to = rename_entry(&app, b.path, b.name).await?;
     reindex(&app, vec![to.clone()]);
-    Ok(Json(json!({ "path": to })))
+    Ok(Json(json!({ "path": os::text(&to) })))
 }
 
 /// Changes a name on the disk and in the catalogue; [`reindex`] has to be called afterwards.
@@ -152,8 +140,8 @@ pub async fn rename_entry(app: &AppState, path: String, name: String) -> ApiResu
 
 /// Carries the catalogue entries (progress, albums...) over to the new path.
 async fn moved(app: &AppState, from: &FsPath, to: &FsPath) -> ApiResult<()> {
-    if let (Some(from), Some(to)) = (from.to_str(), to.to_str()) {
-        db::move_entries(&app.db, from, to).await?;
+    if let (Some(from), Some(to)) = (os::utf8(from), os::utf8(to)) {
+        db::move_entries(&app.db, &from, &to).await?;
         app.paths.invalidate_all();
         app.invalidate();
     }
@@ -420,12 +408,11 @@ fn write_zip(paths: &[PathBuf], out: ChannelWriter) -> io::Result<()> {
             if !e.file_type().is_file() {
                 continue;
             }
-            let relative = e
-                .path()
-                .strip_prefix(base.parent().unwrap_or(base))
-                .unwrap_or(e.path())
-                .to_string_lossy()
-                .into_owned();
+            let relative = os::text(
+                e.path()
+                    .strip_prefix(base.parent().unwrap_or(base))
+                    .unwrap_or(e.path()),
+            );
             let mut name = relative.clone();
             let mut n = 1;
             while !used.insert(name.clone()) {
@@ -506,11 +493,7 @@ pub async fn upload_create(State(app): State<AppState>, Json(b): Json<UploadCrea
             // Next to the destination, so finishing is an atomic rename on the same disk.
             let temp = dest.with_file_name(format!("{UPLOAD_PREFIX}{id}"));
             std::fs::File::create_new(&temp)?;
-            let text = |p: &FsPath| {
-                p.to_str()
-                    .map(str::to_string)
-                    .ok_or_else(|| AppError::bad("Unsupported name"))
-            };
+            let text = |p: &FsPath| os::utf8(p).ok_or_else(|| AppError::bad("Unsupported name"));
             Ok((text(&temp)?, text(&dest)?))
         }
     })
@@ -607,13 +590,11 @@ async fn finish_upload(app: &AppState, id: Uuid) -> ApiResult<()> {
         let app = app.clone();
         move || -> ApiResult<PathBuf> {
             // Checked again: the folder may have changed during a long upload.
-            let dest = PathBuf::from(dest);
+            let dest = os::path(&dest);
             let (Some(dir), Some(name)) = (dest.parent(), dest.file_name()) else {
                 return Err(AppError::bad("Invalid destination"));
             };
-            let dest = app
-                .roots
-                .child(&dir.to_string_lossy(), &name.to_string_lossy())?;
+            let dest = app.roots.child(&os::text(dir), &name.to_string_lossy())?;
             if !overwrite {
                 fm::ensure_free(&dest)?;
             }

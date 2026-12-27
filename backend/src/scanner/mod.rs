@@ -7,7 +7,7 @@ use crate::{
     error::{ApiResult, AppError},
     events::{Event, JobState},
     media_processing::{audio, edits, exif, ffmpeg, images, raw},
-    metadata, now,
+    metadata, now, os,
     state::AppState,
 };
 use anyhow::{Context, Result};
@@ -369,7 +369,7 @@ async fn run(
             "SELECT count(*) FROM files WHERE library_id = $1 AND path >= $2 || '/' AND path < $2 || '0'",
         )
         .bind(lib.id)
-        .bind(root.to_str())
+        .bind(os::utf8(&root))
         .fetch_one(&app.db)
         .await?;
         if !complete || (found == 0 && known > 0) {
@@ -381,7 +381,7 @@ async fn run(
         )
         .bind(lib.id)
         .bind(generation)
-        .bind(root.to_str())
+        .bind(os::utf8(&root))
         .fetch_all(&app.db)
         .await?;
         forget_files(app, gone).await;
@@ -544,7 +544,7 @@ async fn index(
     cancel: &CancellationToken,
     progress: &mut Progress,
 ) -> Result<()> {
-    let paths: Vec<&str> = batch.iter().filter_map(|f| f.path.to_str()).collect();
+    let paths: Vec<String> = batch.iter().filter_map(|f| os::utf8(&f.path)).collect();
     let known: HashMap<String, (i64, i64, DateTime<Utc>, String)> = sqlx::query_as::<_, (String, i64, i64, DateTime<Utc>, String)>(
         "SELECT path, id, size, mtime, scan_status FROM files WHERE library_id = $1 AND path IN (SELECT value FROM json_each($2))",
     )
@@ -559,7 +559,7 @@ async fn index(
     let mut unchanged = Vec::new();
     let mut todo = Vec::new();
     for f in batch {
-        match f.path.to_str().and_then(|p| known.get(p)) {
+        match os::utf8(&f.path).and_then(|p| known.get(&p)) {
             Some((id, size, mtime, status))
                 if recheck != Recheck::All
                     && status != "pending"
@@ -619,12 +619,8 @@ async fn index(
 }
 
 async fn process(app: &AppState, lib: &Library, f: &Found, generation: i64) -> Result<()> {
-    let path = f.path.to_str().context("non UTF-8 path")?;
-    let dir = f
-        .path
-        .parent()
-        .and_then(Path::to_str)
-        .context("no parent")?;
+    let path = os::utf8(&f.path).context("non UTF-8 path")?;
+    let dir = f.path.parent().and_then(os::utf8).context("no parent")?;
     let name = f
         .path
         .file_name()
@@ -1435,8 +1431,7 @@ pub async fn refresh_paths(app: &AppState, paths: Vec<PathBuf>) -> Result<()> {
                 Ok(m) if m.is_file() => batch.extend(inspect(&lib.kind, root, path)),
                 Ok(_) => {}
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound && path != root => {
-                    let gone =
-                        db::remove_path(&app.db, Some(lib.id), &path.to_string_lossy()).await?;
+                    let gone = db::remove_path(&app.db, Some(lib.id), &os::text(path)).await?;
                     touched |= !gone.is_empty();
                     forget_files(app, gone).await;
                 }

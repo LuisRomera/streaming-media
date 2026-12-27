@@ -5,6 +5,13 @@
 Self-hosted server for movies, TV shows, documentaries, music and photos, with a file
 manager. Rust (axum, SQLite, ffmpeg) and React.
 
+| To watch it on | |
+| --- | --- |
+| Any browser | `http://SERVER_IP:8096` |
+| Windows, Linux, macOS | [Application](desktop/README.md), which can also **be the server, without Docker** |
+| LG and Samsung televisions (2020 or later) | [App for the remote control](tv/README.md), or `http://SERVER_IP:8096/tv/` in its browser |
+| iPhone, iPad, Mac, Apple TV, Apple Watch | [Apps](apple/README.md) |
+
 ## Start with Docker
 
 Requires Docker Compose 2.20 or later.
@@ -171,6 +178,7 @@ Requires Rust, Node 20 or later and ffmpeg. `heif-convert` is needed for HEIC an
 ```sh
 cd backend && MEDIA_ROOTS=/path cargo run
 cd frontend && npm ci && npm run dev          # proxies /api to port 8096
+cd tv && npm ci && npm run build               # the one for televisions, after building the frontend
 ```
 
 ```sh
@@ -178,4 +186,5 @@ cd backend && cargo test && cargo clippy --all-targets
 cd frontend && npm test && npm run build
 ```
 
-Each test uses its own database, in a temporary folder.
+Each test uses its own database, in a temporary folder. `node desktop/scripts/check.mjs PROGRAM` uses a
+compiled server from beginning to end, on any system.

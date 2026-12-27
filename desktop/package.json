@@ -1,0 +1,15 @@
+{
+  "name": "streaming-media-desktop",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "programs": "node scripts/programs.mjs",
+    "web": "npm --prefix ../frontend run build && npm --prefix ../tv run build",
+    "dev": "tauri dev",
+    "build": "tauri build"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.13.1"
+  }
+}

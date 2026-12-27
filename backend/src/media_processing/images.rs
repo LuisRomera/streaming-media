@@ -1,5 +1,6 @@
 //! Decoding, resizing and WebP encoding. All functions here are blocking.
 use super::raw;
+use crate::os;
 use anyhow::{anyhow, Context, Result};
 use base64::Engine;
 use fast_image_resize::{images::Image, IntoImageView, ResizeAlg, ResizeOptions, Resizer};
@@ -7,7 +8,6 @@ use image::{metadata::Orientation, DynamicImage, ImageDecoder, ImageReader};
 use std::{
     io::Cursor,
     path::{Path, PathBuf},
-    process::Command,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -162,7 +162,7 @@ fn decode<R: std::io::BufRead + std::io::Seek>(reader: ImageReader<R>) -> Result
 /// Uses libheif's command line converter, which handles tiled iPhone images.
 fn load_heif(path: &Path) -> Result<Picture> {
     let out = std::env::temp_dir().join(format!("{}.jpg", uuid::Uuid::new_v4()));
-    let status = Command::new("heif-convert")
+    let status = os::command("heif-convert")
         .args(["-q", "92"])
         .arg(path)
         .arg(&out)
@@ -183,7 +183,7 @@ fn load_heif(path: &Path) -> Result<Picture> {
 }
 
 fn via_ffmpeg(path: &Path, ffmpeg: &str) -> Result<Picture> {
-    let out = Command::new(ffmpeg)
+    let out = os::command(ffmpeg)
         .args(["-v", "error", "-nostdin", "-i"])
         .arg(path)
         .args(["-frames:v", "1", "-f", "image2pipe", "-c:v", "png", "-"])

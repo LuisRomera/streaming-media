@@ -6,6 +6,7 @@ use crate::{
     error::{ApiResult, AppError},
     events::Event,
     media_processing::edits::{self, Edits},
+    os,
     scanner::{self, parser},
     state::AppState,
 };
@@ -14,7 +15,6 @@ use axum::{
     Json,
 };
 use chrono::{Datelike, NaiveDate, NaiveDateTime, Timelike};
-use nix::unistd::{access, AccessFlags};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sqlx::{QueryBuilder, Sqlite, Transaction};
@@ -73,11 +73,8 @@ fn decimal(n: f64) -> String {
     ((n * 100.0).round() / 100.0).to_string()
 }
 
-fn can_write(path: &FsPath) -> bool {
-    access(path, AccessFlags::W_OK).is_ok()
-}
 fn can_rename(path: &FsPath) -> bool {
-    path.parent().is_some_and(can_write)
+    path.parent().is_some_and(os::can_write)
 }
 
 async fn names(app: &AppState, condition: &str, id: i64) -> ApiResult<Vec<Value>> {
@@ -138,7 +135,7 @@ async fn load(app: &AppState, what: What, id: i64) -> ApiResult<Value> {
                 .fetch_one(&app.db)
                 .await?;
             let path = PathBuf::from(path);
-            inside = edits::is_supported(&path) && can_write(&path) && can_rename(&path);
+            inside = edits::is_supported(&path) && os::can_write(&path) && can_rename(&path);
             edited = saved.is_some() || corrected;
             let (heading, fields) = if kind == "audio" {
                 ("Song", track(app, id).await?)
@@ -321,7 +318,7 @@ pub async fn by_path(State(app): State<AppState>, Query(q): Query<ByPath>) -> Js
     let path = app.roots.entry(&q.path)?;
     let id: Option<i64> =
         sqlx::query_scalar("SELECT id FROM files WHERE path = $1 ORDER BY id LIMIT 1")
-            .bind(path.to_str())
+            .bind(os::utf8(&path))
             .fetch_optional(&app.db)
             .await?;
     let id = id.ok_or_else(|| {
@@ -804,7 +801,7 @@ async fn rename(app: &AppState, id: i64, stem: &str) -> ApiResult<Vec<PathBuf>> 
     let mut done = vec![files::rename_entry(app, raw, name).await?];
     for path in others {
         let rest = path.file_name().unwrap_or_default().to_string_lossy()[old.len()..].to_string();
-        let raw = path.to_string_lossy().into_owned();
+        let raw = os::text(&path);
         match files::rename_entry(app, raw, format!("{stem}{rest}")).await {
             Ok(to) => done.push(to),
             Err(e) => tracing::warn!("renaming {path:?}: {}", e.message()),

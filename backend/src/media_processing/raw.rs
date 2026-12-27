@@ -1,8 +1,9 @@
 //! Camera RAW files (CR2, NEF, ARW, DNG...). They are TIFF containers holding one or more
 //! ready-made JPEG previews; reading the largest is far cheaper than developing the RAW.
+use crate::os::read_exact_at;
 use anyhow::{anyhow, bail, Result};
 use image::{metadata::Orientation, DynamicImage};
-use std::{fs::File, os::unix::fs::FileExt, path::Path};
+use std::{fs::File, path::Path};
 
 const MAX_PREVIEW: u32 = 64 << 20;
 const MAX_DIRECTORIES: usize = 32;
@@ -26,7 +27,7 @@ pub fn is_raw(ext: &str) -> bool {
 /// they converted to JPEG.
 pub fn is_container(path: &Path) -> bool {
     let mut head = [0u8; 2];
-    File::open(path).is_ok_and(|f| f.read_exact_at(&mut head, 0).is_ok())
+    File::open(path).is_ok_and(|f| read_exact_at(&f, &mut head, 0).is_ok())
         && matches!(&head, b"II" | b"MM")
 }
 
@@ -60,7 +61,7 @@ impl Tiff {
     }
     fn read(&self, offset: u32, len: usize) -> Result<Vec<u8>> {
         let mut buf = vec![0; len];
-        self.file.read_exact_at(&mut buf, u64::from(offset))?;
+        read_exact_at(&self.file, &mut buf, u64::from(offset))?;
         Ok(buf)
     }
     fn value(&self, e: &Entry) -> u32 {
@@ -96,7 +97,7 @@ impl Tiff {
 pub fn load(path: &Path) -> Result<DynamicImage> {
     let file = File::open(path)?;
     let mut head = [0u8; 8];
-    file.read_exact_at(&mut head, 0)?;
+    read_exact_at(&file, &mut head, 0)?;
     let tiff = Tiff {
         file,
         little: &head[..2] == b"II",

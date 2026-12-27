@@ -1,4 +1,5 @@
 //! ffprobe / ffmpeg helpers.
+use crate::os;
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -61,7 +62,7 @@ pub async fn run(cmd: &mut Command, timeout: Duration) -> Result<std::process::O
 
 pub async fn probe(ffprobe: &str, path: &Path) -> Result<Probe> {
     let out = run(
-        Command::new(ffprobe)
+        Command::from(os::command(ffprobe))
             .args([
                 "-v",
                 "error",
@@ -187,7 +188,7 @@ fn parse_iso6709(s: &str) -> Option<(f64, f64)> {
 /// Grabs one frame as JPEG bytes.
 pub async fn frame(ffmpeg: &str, path: &Path, at_ms: i64) -> Result<Vec<u8>> {
     let grab = |ms: i64| {
-        let mut cmd = Command::new(ffmpeg);
+        let mut cmd = Command::from(os::command(ffmpeg));
         cmd.args([
             "-v",
             "error",
