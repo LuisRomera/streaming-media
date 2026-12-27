@@ -3,7 +3,7 @@ use super::JsonResult;
 use crate::{
     db,
     error::{ApiResult, AppError},
-    scanner,
+    os, scanner,
     state::AppState,
     trash::{self, DAYS},
 };
@@ -78,7 +78,7 @@ pub async fn restore(State(app): State<AppState>, Json(b): Json<Ids>) -> JsonRes
             Err(e) => failed.push(json!({ "id": id, "error": e.message() })),
         }
     }
-    let paths: Vec<_> = restored.iter().map(|r| r.1.clone()).collect();
+    let paths: Vec<_> = restored.iter().map(|r| os::text(&r.1)).collect();
     if !restored.is_empty() {
         tokio::spawn(async move {
             if let Err(e) = trash::reindex(&app, restored).await {
