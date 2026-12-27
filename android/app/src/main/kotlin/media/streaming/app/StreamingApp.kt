@@ -17,6 +17,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import media.streaming.app.core.Vpn
 import media.streaming.app.core.Api
 import media.streaming.app.core.Cache
 import media.streaming.app.core.Session
@@ -43,6 +44,7 @@ class StreamingApp : Application(), SingletonImageLoader.Factory {
     lateinit var backup: Backup private set
     val music by lazy { Music(this) }
     val favorites by lazy { Favorites() }
+    val vpn by lazy { Vpn(this) }
 
     /** Grows with each change made from here, so that the screens ask again. */
     val changes = MutableStateFlow(0)

@@ -5,7 +5,7 @@ import { api, artwork, errorText, setSignedIn, thumb } from "../api";
 import { Icon } from "../icons";
 import { music } from "../music";
 import { fixedSource } from "../photos";
-import { exit, isTV } from "../platform";
+import { exit, hasVpn, isTV, showVpn } from "../platform";
 import { open, start } from "../screens";
 import { AlbumTile, ArtistTile, attempt, Button, Empty, load, PosterTile, Ready, Shelf, TextField, Tile } from "../ui";
 
@@ -78,6 +78,7 @@ export function Settings() {
               <Show when={s().auth_enabled}>
                 <Button label="Sign out" onSelect={() => void attempt(() => api.post("/auth/logout")).then((ok) => { if (ok) { music.stop(); setSignedIn(false); start({ page: "home" }); } })} />
               </Show>
+              <Show when={hasVpn}><Button label="VPN" onSelect={() => void showVpn(() => api.get("/vpn"))} /></Show>
               <Show when={isTV}><Button label="Close" onSelect={exit} /></Show>
             </div>
             <Show when={isTV}><p>To use another server, close the application and, when it opens again, press any button while it says “Connecting”.</p></Show>

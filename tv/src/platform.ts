@@ -34,6 +34,14 @@ export function registerKeys() {
   }
 }
 
+/** The application for Android TV can connect Tailscale. Those of LG and Samsung have no VPN. */
+const television = (window as { television?: { vpn?: (nodes: string) => void } }).television;
+export const hasVpn = !!television?.vpn;
+export async function showVpn(nodes: () => Promise<{ nodes: unknown[] }>) {
+  const list = await nodes().then((v) => v.nodes, () => []);
+  television?.vpn?.(JSON.stringify(list));
+}
+
 export function exit() {
   try {
     if (tizen) return tizen.application.getCurrentApplication().exit();

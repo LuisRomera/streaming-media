@@ -76,10 +76,21 @@
       try { return tizen.application.getCurrentApplication().exit(); } catch (x) {}
       return window.close();
     }
-    if (code === 40) { e.preventDefault(); $("connect").focus(); }
-    if (code === 38) { e.preventDefault(); $("address").focus(); }
+    var there = [$("address"), $("connect")].concat($("vpn").hidden ? [] : [$("vpn")]);
+    var at = there.indexOf(document.activeElement);
+    if (code === 40) { e.preventDefault(); there[Math.min(at + 1, there.length - 1)].focus(); }
+    if (code === 38) { e.preventDefault(); there[Math.max(at - 1, 0)].focus(); }
+    // They are side by side.
+    if (at > 0 && code === 39) there[there.length - 1].focus();
+    if (at > 0 && code === 37) $("connect").focus();
     if (code === 65376) $("connect").focus();
   });
+
+  // Only in the application for Android TV.
+  if (window.television && television.vpn) {
+    $("vpn").hidden = false;
+    $("vpn").addEventListener("click", function () { television.vpn(null); });
+  }
 
   var saved = localStorage.getItem(KEY);
   if (!saved) return ask();

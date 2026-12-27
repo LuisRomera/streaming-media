@@ -214,4 +214,5 @@ private fun NavGraphBuilder.screens() {
     screen("backup") { BackupScreen() }
     screen("upload") { UploadScreen() }
     screen("trash") { TrashScreen() }
+    screen("vpn") { VpnScreen() }
 }

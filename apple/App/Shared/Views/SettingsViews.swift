@@ -19,6 +19,7 @@ struct SettingsView: View {
                     }
                 }
             }
+            Section { NavigationLink(value: Route.vpn) { TileLabel("VPN", "network.badge.shield.half.filled", .indigo) } }
             #if !os(tvOS)
             OfflineRow()
             #endif
@@ -135,7 +136,7 @@ struct ServerForm: View {
                 field("Away from home (optional)", "100.101.102.103:8096", $fallback)
                 TextField("Name", text: $name, prompt: Text("Home"))
                 #if !os(tvOS)
-                Link(destination: URL(string: "https://tailscale.com/download")!) { Label("Get Tailscale", systemImage: "network") }
+                NavigationLink { VPNView() } label: { Label("Connect Tailscale", systemImage: "network") }
                 #endif
             } footer: { Text("The second address is used when the first one can't be reached. With Tailscale in the server and in this device, write the one that it gives to the server. Sign in to Tailscale with Google, Apple, Microsoft or GitHub, with the same account in both.") }
             if existing == nil, !discovery.servers.isEmpty {

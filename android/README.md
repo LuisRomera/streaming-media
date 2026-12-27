@@ -9,6 +9,7 @@ For phones, tablets and televisions with Android 8 or later. In Kotlin with Comp
 - Copies the photos of the phone to the server. Uploads any file, also from *Share* in other applications.
 - Downloads to watch and listen without a connection.
 - Uses another address [away from home](../README.md#with-tailscale), such as the one of Tailscale.
+- Connects Tailscale and chooses its exit node, in *More > VPN*.
 
 The file manager, duplicates, the map, the settings of the server and editing details are in the web
 page: *More > Open the web page*.

@@ -2,6 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod address;
+mod bridge;
 mod server;
 mod settings;
 
@@ -12,7 +13,10 @@ use std::{
     path::PathBuf,
     sync::{Mutex, MutexGuard, PoisonError},
 };
-use streaming_media::os;
+use streaming_media::{
+    os,
+    vpn::{self, Vpn},
+};
 use tauri::{
     menu::{Menu, MenuItem, PredefinedMenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
@@ -34,6 +38,7 @@ const BACKGROUND: &str = "--background";
 struct State {
     settings: Mutex<Settings>,
     server: Mutex<Option<server::Running>>,
+    bridge: Mutex<Option<bridge::Bridge>>,
     /// Why the first screen is shown instead of the server.
     problem: Mutex<Option<String>>,
 }
@@ -67,6 +72,10 @@ fn main() {
             open_library,
             open_address,
             get_tailscale,
+            vpn_state,
+            vpn_connect,
+            vpn_exit_node,
+            share,
             set_autostart,
             new_password
         ])
@@ -76,6 +85,7 @@ fn main() {
             app.manage(State {
                 settings: Mutex::new(Settings::load(&settings_file(handle)?)),
                 server: Mutex::default(),
+                bridge: Mutex::default(),
                 problem: Mutex::default(),
             });
             if let Err(e) = tray(handle) {
@@ -100,7 +110,11 @@ fn main() {
         // Without windows it goes on serving. `code` is there when "Quit" was chosen.
         RunEvent::ExitRequested {
             code: None, api, ..
-        } if lock(&app.state::<State>().server).is_some() => api.prevent_exit(),
+        } if lock(&app.state::<State>().server).is_some()
+            || lock(&app.state::<State>().bridge).is_some() =>
+        {
+            api.prevent_exit()
+        }
         RunEvent::Exit => drop(lock(&app.state::<State>().server).take()),
         #[cfg(target_os = "macos")]
         RunEvent::Reopen {
@@ -159,6 +173,14 @@ fn begin(app: &AppHandle, hidden: bool) {
         }
         if hidden {
             return;
+        }
+    }
+    if settings.mode == Mode::Client && settings.share {
+        // The network may not be ready yet, but listening doesn't need it.
+        match start_bridge(app, &settings) {
+            Ok(()) if hidden => return,
+            Ok(()) => {}
+            Err(e) => tracing::error!("cannot share: {e:#}"),
         }
     }
     show(app);
@@ -286,6 +308,19 @@ fn free_name(path: PathBuf) -> PathBuf {
         .unwrap_or_else(|| path.clone())
 }
 
+fn start_bridge(app: &AppHandle, settings: &Settings) -> Result<()> {
+    let state = app.state::<State>();
+    let mut bridge = lock(&state.bridge);
+    // The one before has to leave the port.
+    drop(bridge.take());
+    let server = settings
+        .address
+        .as_ref()
+        .context("Connect to a server first")?;
+    *bridge = Some(bridge::Bridge::start(server, settings.port())?);
+    Ok(())
+}
+
 fn start_server(app: &AppHandle, settings: &Settings) -> Result<()> {
     let state = app.state::<State>();
     let mut running = lock(&state.server);
@@ -379,6 +414,8 @@ struct Status {
     problem: Option<String>,
     running: bool,
     addresses: Vec<String>,
+    /// The ones for the devices of this network, when the server is another.
+    shared: Vec<String>,
     password: Option<String>,
     missing: Vec<String>,
     ffmpeg: bool,
@@ -393,11 +430,15 @@ fn status(app: AppHandle) -> Status {
     let server = lock(&state.server);
     let server = server.as_ref().filter(|s| s.alive());
     let problem = lock(&state.problem).take();
+    let shared = lock(&state.bridge)
+        .as_ref()
+        .map_or_else(Vec::new, |b| server::addresses(b.port));
     Status {
         port: settings.port(),
         problem,
         running: server.is_some(),
         addresses: server.map_or_else(Vec::new, |s| server::addresses(s.addr.port())),
+        shared,
         password: server.and_then(|s| s.password()),
         missing: server.map_or_else(Vec::new, |s| s.missing(&settings.folders)),
         ffmpeg: server.is_none_or(|s| s.ffmpeg()),
@@ -433,11 +474,19 @@ fn connect(app: AppHandle, address: String) -> Answer<()> {
         tauri::async_runtime::block_on(address::check(&url))?;
         save(&app, |s| {
             s.mode = Mode::Client;
+            // The same one goes on being shared.
+            s.share &= s.address.as_ref() == Some(&url);
             s.address = Some(url);
         })?;
+        let shared = lock(&app.state::<State>().settings).share;
+        if !shared {
+            drop(lock(&app.state::<State>().bridge).take());
+        }
         // This computer stops being a server.
         drop(lock(&app.state::<State>().server).take());
-        let _ = app.autolaunch().disable();
+        if !shared {
+            let _ = app.autolaunch().disable();
+        }
         close_server_window(&app)?;
         open(&app)
     };
@@ -457,7 +506,9 @@ fn serve(app: AppHandle, folders: Vec<PathBuf>, port: u16) -> Answer<()> {
             bail!("The port has to be between 1024 and 65535");
         }
         close_server_window(&app)?;
+        drop(lock(&app.state::<State>().bridge).take());
         let wanted = Settings {
+            share: false,
             mode: Mode::Server,
             folders,
             port: Some(port),
@@ -501,6 +552,43 @@ fn get_tailscale(app: AppHandle) {
     if let Ok(url) = Url::parse("https://tailscale.com/download") {
         browse(&app, &url);
     }
+}
+
+/// Also when the computer starts, since the television can't ask for it.
+#[tauri::command(async)]
+fn share(app: AppHandle, on: bool) -> Answer<()> {
+    let run = || {
+        if on {
+            let settings = lock(&app.state::<State>().settings).clone();
+            start_bridge(&app, &settings)?;
+        } else {
+            drop(lock(&app.state::<State>().bridge).take());
+        }
+        save(&app, |s| s.share = on)?;
+        let auto = app.autolaunch();
+        // There is nothing to disable the first time.
+        let done = if on { auto.enable() } else { auto.disable() };
+        if let Err(e) = done {
+            tracing::warn!("start with the computer: {e}");
+        }
+        Ok(())
+    };
+    run().map_err(text)
+}
+
+#[tauri::command(async)]
+fn vpn_state() -> Answer<Vpn> {
+    tauri::async_runtime::block_on(vpn::state()).map_err(text)
+}
+
+#[tauri::command(async)]
+fn vpn_connect(on: bool) -> Answer<()> {
+    tauri::async_runtime::block_on(vpn::connect(on)).map_err(text)
+}
+
+#[tauri::command(async)]
+fn vpn_exit_node(name: Option<String>) -> Answer<()> {
+    tauri::async_runtime::block_on(vpn::use_exit_node(name.as_deref())).map_err(text)
 }
 
 #[tauri::command(async)]

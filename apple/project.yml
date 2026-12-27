@@ -13,8 +13,8 @@ settings:
     SWIFT_STRICT_CONCURRENCY: complete
     # Views and models live on the main actor; what must not says so.
     SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
-    MARKETING_VERSION: "1.8"
-    CURRENT_PROJECT_VERSION: "16"
+    MARKETING_VERSION: "1.10"
+    CURRENT_PROJECT_VERSION: "18"
     CODE_SIGN_STYLE: Automatic
     PRODUCT_NAME: Streaming Media
     PRODUCT_MODULE_NAME: MediaApp
@@ -64,6 +64,9 @@ targets:
               # Names of Tailscale, which already encrypts everything.
               ts.net: { NSIncludesSubdomains: true, NSExceptionAllowsInsecureHTTPLoads: true }
         AppGroup: &group group.$(BUNDLE_PREFIX)
+        # Shortcuts comes back with it after changing the VPN. It opens the app and nothing else.
+        CFBundleURLTypes:
+          - { CFBundleURLName: $(PRODUCT_BUNDLE_IDENTIFIER), CFBundleURLSchemes: [streamingmedia] }
         UILaunchScreen: {}
         UIBackgroundModes: [audio, processing]
         BGTaskSchedulerPermittedIdentifiers: ["$(PRODUCT_BUNDLE_IDENTIFIER).photobackup"]

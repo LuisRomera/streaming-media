@@ -122,8 +122,34 @@ without opening anything on the router. It is free for personal use.
 The apps learn that address when they connect at home. From then on they use the one of home while
 it answers, and the other one when it doesn't. It can also be written by hand: *More > Away from
 home* in Android, and *Edit Server > Away from home* in the apps of Apple. In a browser, open
-`http://100.101.102.103:8096`. Televisions of LG and Samsung don't have Tailscale: they only work
-at home.
+`http://100.101.102.103:8096`.
+
+#### Connect it and choose an exit node from the apps
+
+With an exit node, everything in the device goes out to the Internet through another of your
+computers. The server doesn't need it. First, a computer has to offer itself in its Tailscale (*Run
+as exit node*) and you have to accept it in the [console](https://login.tailscale.com/admin/machines).
+
+| App | Where | How |
+| --- | --- | --- |
+| Windows, Linux, macOS | First screen, or *Server and folders…* in its icon next to the clock or in the menu bar | Connects and shows the nodes. In Linux run once `sudo tailscale set --operator=$USER` |
+| Android, Android TV | *More > VPN*; in televisions, *Settings > VPN* | Connects and shows the nodes that the server sees. If the server is in Docker, which can't see them, write the name |
+| iPhone, iPad, Mac | *Settings > VPN* | Apple only lets Tailscale do it through the Shortcuts app: the screen says which three shortcuts to make, only once |
+| Apple TV | In the application of Tailscale | |
+
+#### Televisions of LG and Samsung
+
+They can't have Tailscale or any VPN. At home they don't need it. In another house there are two ways:
+
+- **With a computer there**: open the application for Windows, Linux or macOS, connect it to the
+  Tailscale address of the server and turn on *Share it with the televisions of this network*. It
+  says the address to write in the television. The computer has to be on. Anyone in that network can
+  reach the server, which still asks for its password.
+- **Without one**: [Tailscale Funnel](https://tailscale.com/kb/1223/funnel) gives the server an
+  address with `https` that works anywhere. Run `tailscale funnel --bg 8096` on its computer, and
+  write the address that it shows. **The server is then open to the whole Internet**, protected only
+  by its password: use a long one, and never with `AUTH_DISABLED`. It is slower, and large films may
+  stop. To close it: `tailscale funnel --https=443 off`.
 
 ### With a proxy
 

@@ -25,7 +25,7 @@ enum Route: Hashable {
     case downloads
     case downloadGroup(String)
     case files(path: String?)
-    case libraries, servers, storage, settings, watchSync, photoBackup, search
+    case libraries, servers, storage, settings, watchSync, photoBackup, vpn, search
 }
 
 /// Sections of the sidebar and of the tab bar.

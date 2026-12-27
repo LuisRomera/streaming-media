@@ -96,8 +96,10 @@ async function refresh() {
     }),
   );
   if (!s.addresses.length) $("addresses").textContent = "This computer isn't connected to any network";
-  // With Tailscale its address is already among the others.
-  $("away").hidden = $("tailscale").hidden = s.addresses.some((a) => /^http:\/\/100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(a));
+  $("sharing").hidden = s.mode !== "client" || !s.address?.startsWith("http:");
+  $("share").checked = s.shared.length > 0;
+  $("shared").hidden = !s.shared.length;
+  if (s.shared.length) $("shared").querySelector("b").textContent = s.shared[0];
   $("password").textContent = s.password ?? "The one you chose in Settings. ";
   if (s.running && !s.password) {
     const forgot = document.createElement("button");
@@ -160,4 +162,51 @@ refresh().then(
   (s) => go(s.mode === "none" ? "choice" : s.mode),
   (e) => complain(String(e)),
 );
-$("get-tailscale").onclick = () => invoke("get_tailscale");
+
+$("share").onchange = async (e) => {
+  complain();
+  try {
+    await invoke("share", { on: e.target.checked });
+  } catch (error) {
+    complain(String(error));
+  }
+  await refresh();
+};
+
+async function refreshVpn() {
+  const v = await invoke("vpn_state");
+  $("vpn").hidden = false;
+  $("vpn-state").textContent = !v.installed ? "" : v.connected ? "Connected" : v.signed_in ? "Disconnected" : "Signed out";
+  $("vpn-state").className = v.connected ? "on" : "";
+  $("vpn-about").textContent = !v.installed
+    ? "It puts your server and your devices in the same private network wherever they are. Sign in with Google, Apple, Microsoft or GitHub, with the same account in all of them."
+    : !v.signed_in
+      ? "Open Tailscale and sign in with Google, Apple, Microsoft or GitHub, with the same account as in your devices."
+      : v.connected && !v.nodes.length
+        ? "There are no exit nodes. Any computer can be one: turn it on in its Tailscale."
+        : "With an exit node, everything goes out to the Internet through that computer.";
+  const button = $("vpn-button");
+  button.textContent = !v.installed ? "Get Tailscale" : v.connected ? "Disconnect" : "Connect";
+  button.hidden = v.installed && !v.signed_in;
+  button.onclick = () =>
+    v.installed ? busy(button, v.connected ? "Disconnecting…" : "Connecting…", () => invoke("vpn_connect", { on: !v.connected })).then(refreshVpn) : invoke("get_tailscale");
+  $("exit").hidden = !v.connected || !v.nodes.length;
+  $("node").replaceChildren(
+    new Option("None", ""),
+    ...v.nodes.map((n) => Object.assign(new Option(n.online ? n.name : `${n.name} (off)`, n.name, false, n.in_use), { disabled: !n.online && !n.in_use })),
+  );
+}
+$("node").onchange = async (e) => {
+  complain();
+  $("node").disabled = true;
+  try {
+    await invoke("vpn_exit_node", { name: e.target.value || null });
+  } catch (error) {
+    complain(String(error));
+  }
+  $("node").disabled = false;
+  refreshVpn().catch(() => {});
+};
+refreshVpn().catch((e) => complain(String(e)));
+// It can also be changed in Tailscale itself.
+window.addEventListener("focus", () => document.body.inert || refreshVpn().catch(() => {}));

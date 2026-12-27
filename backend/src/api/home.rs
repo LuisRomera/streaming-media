@@ -50,6 +50,16 @@ fn remote_url(cfg: &Config) -> Option<String> {
     })
 }
 
+/// The exit nodes of Tailscale, for the phones, which can use one but not list them. Nothing can be
+/// changed from here. Empty if this server can't see Tailscale, as inside Docker.
+pub async fn vpn() -> JsonResult {
+    let vpn = crate::vpn::state().await.unwrap_or_else(|e| {
+        tracing::warn!("{e:#}");
+        Default::default()
+    });
+    Ok(Json(json!(vpn)))
+}
+
 pub async fn system(State(app): State<AppState>) -> JsonResult {
     let counts: Value = sqlx::query(
         "SELECT (SELECT count(*) FROM titles WHERE category = 'movies') AS movies,

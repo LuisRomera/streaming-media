@@ -14,6 +14,8 @@ pub struct Settings {
     pub address: Option<Url>,
     pub folders: Vec<PathBuf>,
     pub port: Option<u16>,
+    /// Let the devices of this network use the other server through this computer.
+    pub share: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
@@ -61,6 +63,7 @@ mod tests {
             folders: vec!["/films".into()],
             address: Url::parse("http://nas:8096/").ok(),
             port: Some(9000),
+            share: true,
         };
         s.save(&file).unwrap();
         s.save(&file).unwrap();

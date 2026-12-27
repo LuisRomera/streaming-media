@@ -9,6 +9,10 @@ fn main() {
         "open_library",
         "open_address",
         "get_tailscale",
+        "vpn_state",
+        "vpn_connect",
+        "vpn_exit_node",
+        "share",
         "set_autostart",
         "new_password",
     ];

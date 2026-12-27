@@ -1,6 +1,6 @@
 [package]
 name = "streaming-media-desktop"
-version = "1.0.0"
+version = "1.1.0"
 description = "Your films, shows, music and photos"
 authors = ["Streaming Media"]
 edition = "2021"
@@ -22,7 +22,7 @@ tauri-plugin-autostart = "2"
 tauri-plugin-dialog = "2"
 tauri-plugin-opener = "2"
 tauri-plugin-single-instance = "2"
-tokio = { version = "1", features = ["rt-multi-thread", "sync", "time"] }
+tokio = { version = "1", features = ["io-util", "net", "rt-multi-thread", "sync", "time"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 url = "2"

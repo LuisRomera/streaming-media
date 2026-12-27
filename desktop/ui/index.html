@@ -30,6 +30,11 @@
       <label for="address">Its address</label>
       <input id="address" placeholder="192.168.1.10:8096" autocomplete="off" autocapitalize="off" spellcheck="false" />
       <p class="hint">It is the same one you write in the browser.</p>
+      <section id="sharing" hidden>
+        <label class="row"><input type="checkbox" id="share" /> Share it with the televisions of this network</label>
+        <p class="hint">For devices without Tailscale, like televisions of LG and Samsung. This computer has to be on; the application will start with it.</p>
+        <p id="shared" hidden>In the television, write <b></b></p>
+      </section>
       <div class="actions">
         <button type="button" class="plain" data-go="choice">Back</button>
         <button class="main">Connect</button>
@@ -45,11 +50,6 @@
           <dd id="addresses"></dd>
           <dt>Password</dt>
           <dd id="password"></dd>
-          <dt id="away">Away from home</dt>
-          <dd id="tailscale">
-            <button type="button" class="link" id="get-tailscale">Get Tailscale</button> and sign in with Google, Apple,
-            Microsoft or GitHub, with the same account here and in your devices. Then open this window again.
-          </dd>
         </dl>
         <p id="ffmpeg" class="problem" hidden>ffmpeg is missing, so videos can't be converted or have an image. Install it and open the application again.</p>
       </section>
@@ -68,6 +68,14 @@
         <button type="button" id="open" class="main" hidden>Open</button>
       </div>
     </form>
+    <section id="vpn" hidden>
+      <h3>Tailscale <span id="vpn-state"></span></h3>
+      <p class="hint" id="vpn-about">Your server and your devices, in the same private network wherever they are.</p>
+      <div class="line">
+        <button type="button" id="vpn-button"></button>
+        <label id="exit" hidden>Exit node <select id="node"></select></label>
+      </div>
+    </section>
     <footer id="version"></footer>
   </body>
 </html>

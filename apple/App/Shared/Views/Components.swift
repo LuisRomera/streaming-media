@@ -398,6 +398,7 @@ struct RouteView: View {
         case .watchlist: WatchlistView()
         case .settings: SettingsView()
         case .servers: ServersView()
+        case .vpn: VPNView()
         case .search: SearchView()
         case .downloads: DownloadsView()
         case .downloadGroup(let id): DownloadGroupView(id: id)

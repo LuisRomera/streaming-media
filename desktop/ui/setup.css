@@ -51,3 +51,11 @@ dd { font-weight: 600; overflow-wrap: anywhere; user-select: text; -webkit-user-
 #add { margin-top: 12px; }
 footer { margin-top: auto; padding-top: 26px; color: #6f7480; font-size: 12px; text-align: center; }
 @media (max-width: 560px) { dl { grid-template-columns: 1fr; gap: 0; } dd { margin-bottom: 10px; } }
+#vpn { margin-top: 28px; padding-top: 6px; border-top: 1px solid var(--line); }
+#vpn-state { margin-left: 8px; color: var(--soft); font-size: 13px; font-weight: 500; }
+#vpn-state.on { color: #56d68a; }
+#vpn .line { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; margin-top: 12px; }
+#exit { display: flex; align-items: center; gap: 8px; margin: 0; }
+select { max-width: 300px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 12px; background: #1b1e25; color: var(--text); font: inherit; }
+#shared { margin: 6px 0 14px; }
+#shared b { user-select: text; -webkit-user-select: text; }

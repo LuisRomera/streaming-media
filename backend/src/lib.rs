@@ -18,3 +18,4 @@ pub mod settings;
 pub mod state;
 pub mod streaming;
 pub mod trash;
+pub mod vpn;

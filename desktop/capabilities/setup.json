@@ -13,6 +13,10 @@
     "allow-open-library",
     "allow-open-address",
     "allow-get-tailscale",
+    "allow-vpn-state",
+    "allow-vpn-connect",
+    "allow-vpn-exit-node",
+    "allow-share",
     "allow-set-autostart",
     "allow-new-password"
   ]

@@ -36,12 +36,14 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.core.content.edit
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.encodeToJsonElement
 import media.streaming.app.BuildConfig
+import media.streaming.app.core.Vpn
 import media.streaming.app.offline.Backup
 import media.streaming.app.offline.Destination
 import media.streaming.app.offline.DeviceFolder
@@ -82,6 +84,7 @@ fun MoreScreen() {
                 Text(listOfNotNull(system.data?.version?.takeIf { it.isNotEmpty() }?.let { "Server $it" }, "app ${BuildConfig.VERSION_NAME}").joinToString(" · ").replaceFirstChar { it.uppercase() })
             }, leadingContent = { Icon(Icons.Rounded.Dns, null, tint = MaterialTheme.colorScheme.primary) })
             Line("Away from home", Icons.Rounded.VpnLock, server?.away?.let { if (app.session.using == it) "$it · in use now" else it } ?: "Add its Tailscale address to use it anywhere") { changing = true }
+            Line("VPN", Icons.Rounded.Shield, "Connect Tailscale and choose an exit node") { nav.go("vpn") }
             Line("Sign out", Icons.AutoMirrored.Rounded.Logout, danger = true) { leaving = true }
         }
     }
@@ -89,21 +92,21 @@ fun MoreScreen() {
     if (leaving) Confirm("Sign out?", "Your downloads stay in this device. The photo backup stops.", "Sign out", { leaving = false }) { app.signOut() }
 }
 
-/** Its application signs in with Google, Apple, Microsoft or GitHub. Without it, where to get it. */
+/** To connect it, also before there is a server. Its application signs in with Google, Apple, Microsoft or GitHub. */
 @Composable
 fun TailscaleButton() {
     val context = LocalContext.current
-    val inside = remember { context.packageManager.getLaunchIntentForPackage(TAILSCALE) }
+    var inside by remember { mutableStateOf(app.vpn.installed) }
+    LifecycleResumeEffect(Unit) { inside = app.vpn.installed; onPauseOrDispose { } }
     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
         OutlinedButton({
             fun open(address: String) = context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.parse(address)))
-            runCatching { if (inside != null) context.startActivity(inside) else open("market://details?id=$TAILSCALE") }
+            runCatching { if (inside) context.startActivity(VpnActivity.intent(context, null)) else open("market://details?id=${Vpn.PACKAGE}") }
                 .recoverCatching { open("https://tailscale.com/download") }.onFailure { say("There is no browser") }
-        }) { Text(if (inside != null) "Open Tailscale" else "Get Tailscale") }
+        }) { Text(if (inside) "Connect Tailscale" else "Get Tailscale") }
         Text("Sign in there with Google, Apple, Microsoft or GitHub, with the same account as in the server", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
     }
 }
-private const val TAILSCALE = "com.tailscale.ipn"
 
 /** The other address of the server. It is checked before keeping it, though it may only work from outside. */
 @Composable

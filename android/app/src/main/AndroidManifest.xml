@@ -73,6 +73,7 @@
             android:taskAffinity=".video"
             android:theme="@style/Dark" />
 
+        <activity android:name=".ui.VpnActivity" android:exported="false" />
         <activity
             android:name=".tv.TvActivity"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation"

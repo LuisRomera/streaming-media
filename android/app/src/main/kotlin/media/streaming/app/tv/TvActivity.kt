@@ -13,6 +13,7 @@ import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import android.window.OnBackInvokedDispatcher
 import media.streaming.app.ui.LOCAL_NETWORK
+import media.streaming.app.ui.VpnActivity
 
 /**
  * On televisions it is the same interface as in those of LG and Samsung, which the server gives in `/tv/`.
@@ -35,9 +36,10 @@ class TvActivity : Activity() {
             settings.loadWithOverviewMode = true
             isVerticalScrollBarEnabled = false
             isHorizontalScrollBarEnabled = false
-            // The only thing that the page can ask of the application is to close.
+            // All that the page can ask of the application: to close, and to show the VPN.
             addJavascriptInterface(object {
                 @JavascriptInterface fun close() = runOnUiThread { finish() }
+                @JavascriptInterface fun vpn(nodes: String?) = runOnUiThread { startActivity(VpnActivity.intent(this@TvActivity, nodes)) }
             }, "television")
             webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = request.url.scheme !in setOf("http", "https", "file")

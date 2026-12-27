@@ -8,6 +8,9 @@
 - `desktop/` is the application for Windows, Linux and macOS (Tauri). It has the server inside: `backend` is a library that it starts with `server::run`.
 - The server also runs on Windows. Paths are text with `/` in the database and the API: use `os::text` and `os::path` instead of `to_str` and `Path::new`, `os::canonical` instead of `canonicalize`, and `os::command` to run programs (`src/os.rs`). To see if it compiles there: `cargo check --tests --target x86_64-pc-windows-gnu`.
 
+- `/api/vpn` gives the exit nodes of Tailscale, by running its program (`backend/src/vpn.rs`, which `desktop/` also uses to connect and to choose one). Nothing can be changed through the API. Android sends orders to the application of Tailscale (`core/Vpn.kt`); Apple only allows shortcuts (`ServerConfig/Tailscale.swift`).
+- `desktop/src/bridge.rs` shares a server of Tailscale with the televisions of the network. Every new command of `desktop/` goes in `generate_handler!`, `build.rs` and `capabilities/setup.json`.
+
 ## Database
 
 SQLite, in the file `media.db` of `DATA_DIR` (the volume `data` with Docker). It was PostgreSQL until the change to `0001_init.sql` described below.

@@ -14,6 +14,8 @@ of `../backend` runs inside the same process. ffmpeg comes with it.
 - As the server, it keeps working after closing its window. Its icon, in the menu bar or next to the
   clock, opens it again, changes the folders, and quits. If your Linux desktop doesn't show the icon,
   open the application again and its window comes back.
+- It also connects [Tailscale](../README.md#with-tailscale), chooses its exit node, and shares a server
+  that is in another house with the televisions of this one, which can't have Tailscale.
 - **Start with the computer** opens it without any window. A computer that sleeps can't serve.
 - The first time, Windows and macOS ask whether other devices may connect to it. Say yes, on private
   networks, or only this computer will see it.

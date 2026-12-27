@@ -101,6 +101,7 @@ pub fn router(app: AppState) -> Router {
         .route("/home", get(home::home))
         .route("/search", get(home::search))
         .route("/system", get(home::system))
+        .route("/vpn", get(home::vpn))
         .route("/settings", get(settings::get))
         .route("/auth/password", post(auth::change_password))
         .route(
