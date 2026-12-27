@@ -3028,3 +3028,105 @@ async fn repeated_and_unknown_videos() {
         (&json!([]), &json!([]))
     );
 }
+
+#[tokio::test]
+async fn uploads_find_their_place() {
+    let s = server(false).await;
+    let movies = s.library("movies", "films").await;
+    let photos = s.library("photos", "pics").await;
+    let places = s.get("/api/uploads/places").await;
+    assert_eq!(places.as_array().unwrap().len(), 2, "{places}");
+    assert_eq!(places[0]["kind"], "movies");
+    assert_eq!(
+        (&places[0]["name"], &places[0]["writable"]),
+        (&json!("films"), &json!(true))
+    );
+    assert!(places[0]["free"].as_u64().unwrap() > 0);
+    let films = places[0]["folder"].clone();
+    let pics = places[1]["folder"].clone();
+
+    let plan = |body: Value| s.ok("POST", "/api/uploads/plan", body);
+    let file = &plan(json!({"library_id": movies, "folder": films, "files": [{"name": "some.movie.2001.1080p.mkv", "size": 5}]}))
+        .await["files"][0];
+    assert_eq!(
+        (&file["title"], &file["year"], &file["episodic"]),
+        (&json!("some movie"), &json!(2001), &json!(false))
+    );
+    assert_eq!(
+        file["path"],
+        "some movie (2001)/some movie (2001) - 1080p.mkv"
+    );
+    // What the user writes wins.
+    let named = json!({"library_id": movies, "folder": films, "files": [
+        {"name": "some.movie.2001.1080p.mkv", "size": 5, "details": {"title": "Another: One", "year": 1999, "season": null, "episode": null}}]});
+    let path = plan(named.clone()).await["files"][0]["path"].clone();
+    assert_eq!(
+        path,
+        "Another - One (1999)/Another - One (1999) - 1080p.mkv"
+    );
+
+    let up = s
+        .ok(
+            "POST",
+            "/api/fs/uploads",
+            json!({"dir": films, "name": path, "size": 5}),
+        )
+        .await;
+    let chunk = Request::put(format!(
+        "/api/fs/uploads/{}?offset=0",
+        up["id"].as_str().unwrap()
+    ))
+    .body(Body::from("12345"))
+    .unwrap();
+    assert_eq!(s.send(chunk).await.json()["done"], true);
+    let mut found = Value::Null;
+    for _ in 0..100 {
+        found = s.get("/api/titles?category=movies").await;
+        if found.to_string().contains("Another - One") {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert!(found.to_string().contains("1999"), "{found}");
+    let again = plan(named).await;
+    assert_eq!(again["files"][0]["exists"], true);
+    assert!(again["files"][0]["note"]
+        .as_str()
+        .unwrap()
+        .contains("already"));
+
+    // Photos keep their name, or get a free one if another photo has it.
+    std::fs::create_dir_all(s.media.join("pics/2026")).unwrap();
+    std::fs::write(s.media.join("pics/2026/a.jpg"), "123").unwrap();
+    let r = plan(json!({"library_id": photos, "folder": pics, "sub": " 2026/ ", "files": [
+        {"name": "a.jpg", "size": 3}, {"name": "a.jpg", "size": 4}, {"name": "trip/b.MOV", "size": 4}, {"name": "c.mp3", "size": 4}]}))
+        .await;
+    let got: Vec<_> = r["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| (f["path"].as_str(), f["exists"] == true))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            (Some("2026/a.jpg"), true),
+            (Some("2026/a (2).jpg"), false),
+            (Some("2026/trip/b.MOV"), false),
+            (None, false)
+        ]
+    );
+    for (folder, sub) in [
+        (json!("/etc"), ""),
+        (films.clone(), ""),
+        (pics.clone(), "../films"),
+        (pics.clone(), ".hidden"),
+    ] {
+        let body = json!({"library_id": photos, "folder": folder, "sub": sub, "files": []});
+        assert_eq!(
+            s.call("POST", "/api/uploads/plan", body).await.status,
+            400,
+            "{folder} {sub}"
+        );
+    }
+}

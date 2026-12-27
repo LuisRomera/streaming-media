@@ -60,6 +60,9 @@ struct MacCommands: Commands {
     @Environment(\.openWindow) private var openWindow
     var body: some Commands {
         SidebarCommands()
+        CommandGroup(after: .newItem) {
+            Button("Upload…") { nav.sheet = .upload(.photos) }.keyboardShortcut("u").disabled(app.isOffline)
+        }
         CommandGroup(after: .textEditing) {
             Button("Search") { nav.place = .search; nav.paths[.search] = [] }.keyboardShortcut("f")
         }

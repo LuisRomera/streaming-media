@@ -172,4 +172,19 @@ struct APIClientTests {
         #expect(Resource<Home>.home.key == "/home")
         #expect(Resource.titles(.movies, sort: .year, genre: "Drama").key == "/titles?category=movies&genre=Drama&limit=60&sort=year")
     }
+
+    @Test func asksWhereUploadsGo() async throws {
+        StubProtocol.on("uploads.test") { r in
+            if r.url?.path() == "/api/uploads/places" {
+                return (200, [:], Data(#"[{"library_id":3,"library":"TV","kind":"shows","folder":"/media/tv","name":"tv","writable":true,"free":null}]"#.utf8))
+            }
+            return (200, [:], Data(#"{"files":[{"name":"a.s01e02.mkv","media":"video","path":"a/Season 01/a - S01E02.mkv","title":"a","year":null,"season":1,"episode":"2","episodic":true,"follows":null,"exists":false,"error":null,"note":null}]}"#.utf8))
+        }
+        let c = client("uploads.test")
+        let place = try #require(try await c.uploadPlaces().first)
+        #expect(place.label == "TV · tv" && place.libraryId == 3)
+        let plan = try await c.planUploads([.init(name: "a.s01e02.mkv", size: 1)], to: place, sub: "")
+        #expect(plan.first?.details == UploadDetails(title: "a", season: 1, episode: "2"))
+        await #expect(throws: APIError.self) { try await c.planUploads([], to: place, sub: "") }
+    }
 }

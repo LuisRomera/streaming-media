@@ -16,6 +16,7 @@ mod shares;
 mod subtitles;
 mod titles;
 mod trash;
+mod uploads;
 mod videos;
 
 pub use auth::{load_password, Password};
@@ -252,6 +253,8 @@ pub fn router(app: AppState) -> Router {
         .route("/trash/erase", post(trash::erase))
         .route("/fs/ops/{id}", delete(files::cancel_op))
         .route("/fs/download", get(files::download))
+        .route("/uploads/places", get(uploads::places))
+        .route("/uploads/plan", post(uploads::plan))
         .route("/fs/uploads", post(files::upload_create))
         .route(
             "/fs/uploads/{id}",

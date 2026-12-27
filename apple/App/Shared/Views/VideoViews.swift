@@ -57,6 +57,7 @@ struct TitlesView: View {
         }
         #if !os(tvOS)
         Menu("More", systemImage: "ellipsis") {
+            UploadButton(kind: UploadKind(category))
             Button("Duplicates", systemImage: "square.on.square") { nav.push(.videoDuplicates(category)) }
             Button("Unrecognized", systemImage: "questionmark.circle") { nav.push(.unrecognized(category)) }
         }

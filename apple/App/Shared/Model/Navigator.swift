@@ -11,8 +11,9 @@ final class Navigator {
         case addToAlbum([MediaID])
         case shareAlbum(PhotoAlbum)
         case edit(MetadataTarget)
+        case upload(UploadKind)
         case server(new: Bool)
-        var id: String { switch self { case .addToPlaylist: "playlist"; case .addToAlbum: "album"; case .shareAlbum(let a): "share\(a.id)"; case .edit(let target): "edit\(target)"; case .server(let new): "server\(new)" } }
+        var id: String { switch self { case .addToPlaylist: "playlist"; case .addToAlbum: "album"; case .shareAlbum(let a): "share\(a.id)"; case .edit(let target): "edit\(target)"; case .upload: "upload"; case .server(let new): "server\(new)" } }
     }
 
     var place: Place

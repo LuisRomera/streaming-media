@@ -636,7 +636,7 @@ struct SlideshowScreen: View {
 
     private func keepAwake(_ on: Bool) {
         #if !os(macOS)
-        UIApplication.shared.isIdleTimerDisabled = on
+        UIApplication.shared.isIdleTimerDisabled = on || AppModel.shared.uploads.isActive
         #else
         DisplaySleep.shared.prevent(on)
         #endif

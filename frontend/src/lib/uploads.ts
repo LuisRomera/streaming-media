@@ -13,6 +13,8 @@ export interface Upload {
   status: "waiting" | "uploading" | "done" | "error" | "conflict";
   message?: string;
   overwrite: boolean;
+  /** Date of the file, for the copy to keep it. */
+  modified?: number;
 }
 
 export const useUploads = create<{ items: Upload[] }>(() => ({ items: [] }));
@@ -58,6 +60,7 @@ async function run(u: Upload) {
       name: u.name,
       size: u.file.size,
       overwrite: u.overwrite,
+      modified: u.modified && new Date(u.modified).toISOString(),
     });
     id = created.id;
     let offset = 0;
@@ -110,9 +113,9 @@ function pump() {
 }
 
 export const uploads = {
-  add(dir: string, files: { file: File; name: string }[]) {
+  add(dir: string, files: { file: File; name: string; modified?: number }[]) {
     const items = files.map(
-      ({ file, name }): Upload => ({ key: nextKey++, file, name, dir, sent: 0, status: "waiting", overwrite: false }),
+      ({ file, name, modified }): Upload => ({ key: nextKey++, file, name, modified, dir, sent: 0, status: "waiting", overwrite: false }),
     );
     useUploads.setState((s) => ({ items: [...s.items, ...items] }));
     pump();

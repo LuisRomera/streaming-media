@@ -24,6 +24,7 @@ import { DetailsEditor } from "../components/DetailsEditor";
 import { SectionTabs } from "../components/nav";
 import { VirtualGrid } from "../components/scroll";
 import { AddToPlaylist, TrackList } from "../components/tracks";
+import { UploadButton } from "../components/UploadDialog";
 import { Button, cx, Empty, Failure, inputClass, Menu, Modal, PageHeader, Picture, Select, Spinner } from "../components/ui";
 import { useAmbientImage } from "../lib/ambient";
 import { api, artwork, queryClient } from "../lib/api";
@@ -83,6 +84,7 @@ export function Albums() {
             ["year", "Year"],
           ]}
         />
+        <UploadButton kind="music" />
       </PageHeader>
       <Loaded query={q} empty={<NoMusic />}>
         <VirtualGrid items={q.items} minWidth={136} gap={16} height={COVER_HEIGHT} itemKey={(a) => a.id} onEnd={q.more} render={(a) => <AlbumCard item={a} />} />

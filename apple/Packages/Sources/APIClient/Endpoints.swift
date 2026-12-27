@@ -365,6 +365,16 @@ public extension APIClient {
     }
     nonisolated func cancelOperation(_ id: String) async throws { try await delete("/fs/ops/\(id)") }
 
+    nonisolated func uploadPlaces() async throws -> [UploadPlace] { try await get("/uploads/places") }
+    /// Asks where some files would go. Nothing is written.
+    nonisolated func planUploads(_ files: [UploadCandidate], to place: UploadPlace, sub: String) async throws -> [UploadPlan] {
+        struct Body: Encodable, Sendable { var library_id: MediaID; var folder, sub: String; var files: [UploadCandidate] }
+        struct Answer: Decodable, Sendable { var files: [UploadPlan] }
+        let answer: Answer = try await send("POST", "/uploads/plan", Body(library_id: place.libraryId, folder: place.folder, sub: sub, files: files))
+        guard answer.files.count == files.count else { throw APIError.badResponse("some files are missing") }
+        return answer.files
+    }
+
     /// Sends a file in chunks, resuming where the server says after an interruption.
     /// `name` may have folders, which are created. `modified` is the date for the copy; older servers ignore it.
     nonisolated func upload(_ file: URL, to dir: String, name: String, modified: Date? = nil, overwrite: Bool = false, chunk: Int = 8 << 20,

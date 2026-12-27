@@ -42,10 +42,11 @@ struct RootView<Content: View>: View {
                 case .addToPlaylist(let tracks): AddToPlaylistView(tracks: tracks)
                 case .addToAlbum(let ids): AddToAlbumView(ids: ids)
                 #if os(tvOS)
-                case .shareAlbum, .edit: EmptyView()
+                case .shareAlbum, .edit, .upload: EmptyView()
                 #else
                 case .shareAlbum(let album): ShareAlbumView(album: album)
                 case .edit(let target): DetailsEditor(target: target)
+                case .upload(let kind): UploadView(kind: kind)
                 #endif
                 case .server: NavigationStack { ServerForm() }
                 }

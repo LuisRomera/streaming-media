@@ -56,7 +56,7 @@ export function Activity() {
             <li key={u.key}>
               <div className="flex items-center gap-2">
                 <span className="min-w-0 flex-1 truncate" title={u.name}>
-                  {u.name}
+                  {u.name.split("/").pop()}
                 </span>
                 {u.status === "done" ? (
                   <Check className="size-4 text-accent" />

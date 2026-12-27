@@ -1,15 +1,17 @@
-import { FolderOpen, LibraryBig, LogOut, Menu as MenuIcon, Search, Settings, Trash2, X } from "lucide-react";
+import { FolderOpen, LibraryBig, LogOut, Menu as MenuIcon, Search, Settings, Trash2, Upload, X } from "lucide-react";
 import { Suspense, useEffect, useRef, useState } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate, useNavigationType, useSearchParams } from "react-router";
 import { api, queryClient } from "../lib/api";
 import { useLive } from "../lib/events";
 import { useAmbient } from "../lib/ambient";
 import { currentTrack, music, useMusic } from "../lib/music";
+import type { LibraryKind } from "../lib/types";
 import { Activity } from "./Activity";
 import { MusicBar } from "./MusicBar";
 import { useSections, type Section } from "./nav";
 import { ScrollContext } from "./scroll";
 import { cx, Menu, Spinner } from "./ui";
+import { openUpload, UploadHost } from "./UploadDialog";
 
 const MANAGE: Section[] = [
   { to: "/files", label: "Files", icon: FolderOpen },
@@ -207,8 +209,13 @@ function SideLink({ to, label, icon: Icon, end, pages }: Section) {
   );
 }
 
+/** What is most likely to be uploaded from a page. */
+const kindOf = (pathname: string): LibraryKind =>
+  (["movies", "shows", "documentaries", "photos", "music"] as const).find((k) => pathname.startsWith(`/${k}`)) ?? "photos";
+
 /** Menu at the left of wide screens. */
 function SideMenu({ sections, onSignOut }: { sections: Section[]; onSignOut?: () => void }) {
+  const { pathname } = useLocation();
   return (
     <aside className="glass absolute inset-y-3 left-3 z-20 hidden w-[calc(var(--side)-0.75rem)] flex-col rounded-3xl lg:flex">
       <div className="px-3 pt-5 pb-3">
@@ -225,6 +232,10 @@ function SideMenu({ sections, onSignOut }: { sections: Section[]; onSignOut?: ()
           <SideLink key={s.to} {...s} />
         ))}
         <div className="mx-3 my-2.5 h-px shrink-0 bg-ink/8" />
+        <button type="button" onClick={() => openUpload(kindOf(pathname))} className={cx(ROW, "text-soft hover:bg-ink/6 hover:text-ink")}>
+          <Upload size={18} strokeWidth={1.8} className="shrink-0" />
+          Upload
+        </button>
         {MANAGE.map((s) => (
           <SideLink key={s.to} {...s} />
         ))}
@@ -263,6 +274,7 @@ export function Layout({ authEnabled }: { authEnabled: boolean }) {
   const main = sections.filter((s) => !extra(s));
   const more = [...sections.filter(extra), ...MANAGE];
   const menu = [
+    { label: "Upload", icon: Upload, onSelect: () => openUpload(kindOf(pathname)) },
     ...more.map(({ to, label, icon }) => ({ label, icon, onSelect: () => void navigate(to) })),
     authEnabled && { label: "Sign out", icon: LogOut, separate: true, onSelect: () => void signOut() },
   ];
@@ -295,6 +307,7 @@ export function Layout({ authEnabled }: { authEnabled: boolean }) {
           </main>
       </div>
       <Activity />
+      <UploadHost />
       {/* They float over the page, which leaves room for them at its end. */}
       <div className="pointer-events-none absolute inset-x-0 bottom-0 z-30 flex flex-col gap-2 p-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] *:pointer-events-auto lg:left-(--side) lg:px-(--gutter) lg:pb-4">
       <MusicBar />

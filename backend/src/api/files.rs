@@ -39,13 +39,13 @@ static OPS: LazyLock<Mutex<HashMap<Uuid, Arc<AtomicBool>>>> = LazyLock::new(Defa
 
 /// Block counts are 32 bits wide on macOS and 64 on Linux.
 #[allow(clippy::unnecessary_cast)]
-fn space(p: &FsPath) -> Option<(u64, u64)> {
+pub fn space(p: &FsPath) -> Option<(u64, u64)> {
     let s = nix::sys::statvfs::statvfs(p).ok()?;
     let unit = s.fragment_size() as u64;
     Some((s.blocks_available() as u64 * unit, s.blocks() as u64 * unit))
 }
 
-fn can_write(p: &FsPath) -> bool {
+pub fn can_write(p: &FsPath) -> bool {
     nix::unistd::access(p, nix::unistd::AccessFlags::W_OK).is_ok()
 }
 

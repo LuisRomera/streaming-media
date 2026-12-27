@@ -74,7 +74,7 @@ docker compose up -d
 ## Your files
 
 `MEDIA_MODE=ro` (default) mounts the media read-only: the server cannot modify anything.
-With `MEDIA_MODE=rw` the Files page can upload, rename, move and delete, *Edit details* can change the
+With `MEDIA_MODE=rw` you can upload files, the Files page can copy, rename, move and delete, *Edit details* can change the
 name of a file, and the extra copies of a film can go to Trash. Thumbnails, artwork and
 metadata are always stored in the `data` volume.
 
@@ -129,6 +129,12 @@ responses. Don't forward the port directly on your router.
   or place, and the name of its files. It is stored in the database and stays after new scans; *Also
   write into the file* is for other programs to see it too, in photos and songs. The name and the file
   itself require write access (`MEDIA_MODE=rw`, or `PHOTOS_MODE=rw` for photos).
+- *Upload*, in the menu and in each section, adds films, shows, documentaries, photos and music. For
+  videos the server reads the name of the file and proposes the title, year, season and episode; you
+  correct them, and it is saved in its folder (`Title (Year)/`, `Show/Season 01/`) with the name that
+  the scanner understands, subtitles included. Photos and music keep their name. What is already there
+  is skipped and never replaced. It needs a library of that type and `MEDIA_MODE=rw`, or
+  `PHOTOS_MODE=rw` for photos.
 - *Movies > Duplicates*, and the same in shows and documentaries, lists the films and episodes that have
   several files, in any quality or language. You choose which one stays, and the others go to Trash.
 - *Movies > Unrecognized* lists the videos that TMDB doesn't know and those that can't be read. You can

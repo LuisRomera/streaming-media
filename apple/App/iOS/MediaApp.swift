@@ -136,10 +136,12 @@ struct MusicTab: View {
 
 struct MoreView: View {
     @Environment(AppModel.self) private var app
+    @Environment(Navigator.self) private var nav
     var body: some View {
         List {
             Section { StatusLabel() }
             Section {
+                Button { nav.sheet = .upload(.photos) } label: { TileLabel("Upload", "square.and.arrow.up.fill", .pink) }.foregroundStyle(.primary).disabled(app.isOffline)
                 row("Files", "externaldrive.fill", .blue, .files(path: nil))
                 row("Trash", "trash.fill", .red, .trash)
                 row("Downloads", "arrow.down", .green, .downloads)

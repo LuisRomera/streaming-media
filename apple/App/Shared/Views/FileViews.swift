@@ -29,6 +29,7 @@ struct FilesView: View {
                 .overlay { if roots.isEmpty { ContentUnavailableView("No Shared Folders", systemImage: "externaldrive.badge.xmark") } }
             }
             .navigationTitle("Files")
+            .toolbar { UploadButton(kind: .photos) }
         }
     }
 }
@@ -174,7 +175,7 @@ private struct FolderView: View {
 }
 
 /// Uploads and server operations in progress.
-private struct ActivityRows: View {
+struct ActivityRows: View {
     @Environment(AppModel.self) private var app
     var body: some View {
         let uploads = app.uploads.uploads, operations = app.operations.values.sorted { $0.id < $1.id }
@@ -264,7 +265,7 @@ struct FolderPicker: View {
     }
 }
 
-private struct ReadOnlyNote: View {
+struct ReadOnlyNote: View {
     var body: some View {
         Section {
             Label("The server can only read this folder, so nothing can be saved in it. With Docker, set PHOTOS_MODE=rw (only photos) or MEDIA_MODE=rw (everything) in the server's .env file and start it again.", systemImage: "lock.fill")

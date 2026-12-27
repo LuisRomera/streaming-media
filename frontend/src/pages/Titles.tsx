@@ -4,6 +4,7 @@ import { Link, useSearchParams } from "react-router";
 import { POSTER_HEIGHT, PosterCard } from "../components/cards";
 import { SectionTabs } from "../components/nav";
 import { VirtualGrid } from "../components/scroll";
+import { UploadButton } from "../components/UploadDialog";
 import { Empty, Failure, PageHeader, Select, Spinner, Toggle } from "../components/ui";
 import { api } from "../lib/api";
 import { usePages } from "../lib/pages";
@@ -60,6 +61,7 @@ export function Titles({ category }: { category: Category }) {
             ["rating", "Rating"],
           ]}
         />
+        <UploadButton kind={category} />
       </PageHeader>
       {error ? (
         <Failure error={error} retry={() => void refetch()} />

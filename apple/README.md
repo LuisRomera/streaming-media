@@ -127,6 +127,15 @@ The heart in the lists of songs and in every player, the Apple Watch and CarPlay
 - The song on air is shown if the station tells it. After losing the connection, as in a tunnel, the app tries again for about a minute.
 - *Add Station*, and *Edit* or *Remove* when holding one, change the list of the server, the same for every device. They need a server with migration 0009. With an older one the app shows the list it brings. On Apple TV the list can't be changed.
 
+## Uploading files
+
+On iPhone, iPad and Mac: *Upload* in the *More* tab of the iPhone, in the menus of Movies, TV Shows, Documentaries and Photos, in Files, and in the *File* menu of the Mac (⌘U).
+
+- Choose from Photos, from Files or a whole folder. On the Mac they can also be dropped on the window. For videos, check the title, year, season and episode that the server proposes. Changing the title or year of an episode changes the other episodes of the same show too.
+- Photos are sent as they are, without converting them. What the server already has is skipped, and nothing is replaced.
+- Keep the app open until it finishes; the screen stays on meanwhile.
+- The server must have `/api/uploads`; with an older one the app says that it needs an update. It must also be able to write in the folder, as for deleting.
+
 ## Deleting photos and videos
 
 On iPhone, iPad and Mac. Everything goes to the trash of the server for 30 days, and the app always asks first.
@@ -170,7 +179,7 @@ Settings › Photo Backup copies the photos and videos of the iPhone or iPad to 
 - Text subtitles are drawn by the app, so they don't appear in Picture in Picture or on an external AirPlay screen.
 - The volume slider and the Digital Crown remote change the volume of the player, not the system's. iOS doesn't let apps set the latter.
 - The watch remote controls the iPhone app only. WatchConnectivity can't reach a Mac or an iPad.
-- Whole folders can't be uploaded, only files.
+- The Files screen uploads files, not whole folders. *Upload* takes both.
 
 ## Profiling
 

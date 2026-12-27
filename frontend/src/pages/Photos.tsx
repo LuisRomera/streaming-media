@@ -6,6 +6,7 @@ import { SectionTabs, useUndated } from "../components/nav";
 import { createAlbum, PhotoGrid, usePhotoAlbums } from "../components/PhotoGrid";
 import { ShareAlbum } from "../components/ShareAlbum";
 import { VirtualGrid } from "../components/scroll";
+import { UploadButton } from "../components/UploadDialog";
 import { Button, Empty, Failure, IconButton, inputClass, Menu, Modal, PageHeader, Picture, Spinner } from "../components/ui";
 import { api, queryClient, thumb } from "../lib/api";
 import { count, parentFolder, shortDate } from "../lib/format";
@@ -132,7 +133,7 @@ export function Timeline() {
   return (
     <>
       <PhotoTabs />
-      <PhotoGrid filter={{}} title="Photos" actions={<UndatedButton />} empty={<NoLibrary />} />
+      <PhotoGrid filter={{}} title="Photos" actions={<><UndatedButton /><UploadButton kind="photos" /></>} empty={<NoLibrary />} />
     </>
   );
 }

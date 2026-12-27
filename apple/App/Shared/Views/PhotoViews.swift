@@ -191,6 +191,9 @@ struct PhotoGridView: View {
                 Button("Select", systemImage: "checkmark.circle") { isSelecting = true }.disabled(model.timeline.count == 0)
                 #endif
                 Menu("View", systemImage: "ellipsis") {
+                    #if !os(tvOS)
+                    if model.filter == .all { UploadButton(kind: .photos) }
+                    #endif
                     Picker("Group by", selection: Binding { model.grouping } set: { model.grouping = $0 }) {
                         Text("Days").tag(PhotoTimeline.Grouping.day)
                         Text("Months").tag(PhotoTimeline.Grouping.month)
