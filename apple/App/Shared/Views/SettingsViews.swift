@@ -77,7 +77,7 @@ struct ServersView: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(p.name).font(.headline)
                                 Text(p.baseURL.absoluteString).font(.footnote).foregroundStyle(.secondary)
-                                if let f = p.fallbackURL { Text("Fallback: \(f.absoluteString)").font(.footnote).foregroundStyle(.secondary) }
+                                if let f = p.fallbackURL { Text("Away: \(f.absoluteString)").font(.footnote).foregroundStyle(.secondary) }
                             }
                             Spacer()
                             if let ms = p.latencyMs { Text("\(ms) ms").font(.caption.monospacedDigit()).foregroundStyle(.secondary) }
@@ -132,9 +132,9 @@ struct ServerForm: View {
             }
             Section {
                 field("Address", "192.168.1.50:8096", $address)
-                field("Fallback (optional)", "https://media.example.com", $fallback)
+                field("Away from home (optional)", "100.101.102.103:8096", $fallback)
                 TextField("Name", text: $name, prompt: Text("Home"))
-            } footer: { Text("The fallback address is used when the first one can't be reached, for example away from home.") }
+            } footer: { Text("The second address is used when the first one can't be reached. With Tailscale in the server and in this device, write the one that it gives to the server.") }
             if existing == nil, !discovery.servers.isEmpty {
                 Section("Found on Your Network") { ForEach(discovery.servers) { s in Button { address = s.url.absoluteString; if name.isEmpty { name = s.name }; Task { await test() } } label: { LabeledContent(s.name, value: s.url.absoluteString) } } }
             }
@@ -202,7 +202,7 @@ struct ServerForm: View {
             if !fallback.trimmingCharacters(in: .whitespaces).isEmpty {
                 do { fallbackProbe = try await first(ServerAddress.candidates(fallback), token) } catch is ServerAddress.Failure { throw ServerAddress.Failure.invalid } catch {
                     // It may only work from outside, so this doesn't prevent saving.
-                    self.error = "The fallback address doesn't answer from here: \(error.localizedDescription)"
+                    self.error = "The address for away from home doesn't answer from here: \(error.localizedDescription)"
                 }
             }
         } catch { self.error = error.localizedDescription }

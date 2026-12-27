@@ -30,6 +30,7 @@ struct AddressTests {
         #expect(try ServerAddress.candidates("192.168.1.50").map(\.absoluteString) == ["http://192.168.1.50:8096", "http://192.168.1.50"])
         #expect(try ServerAddress.candidates("192.168.1.50:80").count == 2)
         #expect(try ServerAddress.candidates("nas:9000").map(\.absoluteString) == ["http://nas:9000"])
+        #expect(try ServerAddress.candidates("mac.tail1.ts.net").map(\.absoluteString) == ["http://mac.tail1.ts.net:8096", "http://mac.tail1.ts.net", "https://mac.tail1.ts.net"])
         #expect(try ServerAddress.candidates("media.example.com").map(\.absoluteString) == ["https://media.example.com"])
     }
 }

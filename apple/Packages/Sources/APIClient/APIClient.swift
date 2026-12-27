@@ -88,6 +88,9 @@ public actor APIClient {
         return c
     }
 
+    /// Another address of the same server, for when the others can't be reached.
+    public func add(alternative url: URL) { if !urls.contains(url) { urls.append(url) } }
+
     public func onConnectionChange(_ action: @escaping @Sendable (Connection) -> Void) { onSwitch = action }
 
     // Requests ---------------------------------------------------------------

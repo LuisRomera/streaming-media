@@ -148,7 +148,9 @@ pub fn addresses(port: u16) -> Vec<String> {
         .map(|a| a.ip())
         .ok()
         .filter(|ip| !ip.is_loopback() && !ip.is_unspecified());
-    ip.map(|ip| format!("http://{ip}:{port}"))
-        .into_iter()
-        .collect()
+    let mut all: Vec<_> = ip.into_iter().collect();
+    // For the devices that are away from home.
+    all.extend(streaming_media::os::tailscale().map(std::net::IpAddr::V4));
+    all.dedup();
+    all.iter().map(|ip| format!("http://{ip}:{port}")).collect()
 }

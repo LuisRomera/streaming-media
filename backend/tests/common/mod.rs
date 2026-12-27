@@ -175,6 +175,7 @@ pub async fn server(auth: bool) -> Server {
         bind_addr: "127.0.0.1:0".parse().unwrap(),
         media_roots: vec![media.clone()],
         data_dir: base.join("data"),
+        remote_url: None,
         static_dir: base.join("dist"),
         auth_password: Some(PASSWORD.into()),
         auth_disabled: !auth,

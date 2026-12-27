@@ -190,6 +190,23 @@ mod system {
     }
 }
 
+/// Address of this computer in Tailscale, if it is connected.
+pub fn tailscale() -> Option<std::net::Ipv4Addr> {
+    // Nothing is sent: it only asks which of its addresses would be used to reach Tailscale's own.
+    let socket = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
+    socket.connect("100.100.100.100:53").ok()?;
+    match socket.local_addr().ok()?.ip() {
+        std::net::IpAddr::V4(ip) if in_tailscale(ip) => Some(ip),
+        _ => None,
+    }
+}
+
+/// The range that it uses, 100.64.0.0/10.
+fn in_tailscale(ip: std::net::Ipv4Addr) -> bool {
+    let [a, b, ..] = ip.octets();
+    a == 100 && (64..128).contains(&b)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -235,5 +252,18 @@ mod tests {
         assert!(can_write(d.path()));
         assert!(!can_write(&d.path().join("missing")));
         assert!(space(d.path()).is_some_and(|(free, total)| free <= total && total > 0));
+    }
+
+    #[test]
+    fn knows_the_addresses_of_tailscale() {
+        for (ip, is) in [
+            ("100.64.0.1", true),
+            ("100.127.255.254", true),
+            ("100.128.0.1", false),
+            ("100.63.0.1", false),
+            ("192.168.1.2", false),
+        ] {
+            assert_eq!(in_tailscale(ip.parse().unwrap()), is, "{ip}");
+        }
     }
 }

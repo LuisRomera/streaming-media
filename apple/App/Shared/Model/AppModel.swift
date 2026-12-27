@@ -220,8 +220,19 @@ final class AppModel {
                 #if os(iOS)
                 backup.wake()
                 #endif
+                await learnRemoteAddress(client)
             }
         } catch { note(error) }
+    }
+
+    /// The server knows its address in Tailscale: nobody has to write it.
+    private func learnRemoteAddress(_ client: APIClient) async {
+        guard var profile = servers.active, profile.fallbackURL == nil,
+              let text = try? await client.load(.system).remoteUrl, let url = try? ServerAddress.normalize(text),
+              url != profile.baseURL, self.client === client else { return }
+        profile.fallbackURL = url
+        servers.save(profile)
+        await client.add(alternative: url)
     }
 
     private func setReach(_ new: Reach) {

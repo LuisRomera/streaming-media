@@ -1,7 +1,6 @@
 # Tests the server and makes the installers on Windows, Linux and macOS, and the packages for
-# televisions. By hand (Actions > Installers > Run workflow), when pushing to the branch
-# `installers`, or with a tag such as desktop-v1.0.0,
-# which also prepares a draft of the release with all of them.
+# televisions and Android. By hand (Actions > Installers > Run workflow), when pushing to the branch
+# `installers`, or with a tag such as desktop-v1.0.0, which also prepares a draft of the release with all of them.
 name: Installers
 
 on:
@@ -90,8 +89,10 @@ jobs:
         working-directory: desktop
         run: |
           npm ci --no-audit --no-fund
-          cargo test --locked --target ${{ matrix.target }}
-          npx tauri build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
+          { cargo test --locked --target ${{ matrix.target }} && npx tauri build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}; } 2>&1 | tee ../bundle.log || {
+            tail -25 ../bundle.log | sed 's/^/::error::/'
+            exit 1
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.name }}
@@ -121,9 +122,33 @@ jobs:
             tv/dist/*.ipk
             tv/dist/*.wgt
 
+  android:
+    name: Android
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: corretto, java-version: 17 }
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ hashFiles('android/gradle/libs.versions.toml', 'android/gradle/wrapper/gradle-wrapper.properties') }}
+      # Without a key of its own, each run signs with a different one: it is to try that it builds.
+      # README.md of `android/` says how to make the APK that is given to people.
+      - run: ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleRelease --console=plain
+        working-directory: android
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Android
+          if-no-files-found: error
+          path: android/app/build/outputs/apk/release/*.apk
+
   release:
     if: startsWith(github.ref, 'refs/tags/')
-    needs: [desktop, tv]
+    needs: [desktop, tv, android]
     runs-on: ubuntu-latest
     permissions:
       contents: write

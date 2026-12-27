@@ -12,6 +12,7 @@ services:
       # Only for the first start after a version that used PostgreSQL. See docker-compose.import.yml.
       DATABASE_URL: ${DATABASE_URL:-}
       MEDIA_ROOTS: /media/videos,/media/photos,/media/music
+      REMOTE_URL: ${REMOTE_URL:-}
       AUTH_PASSWORD: ${AUTH_PASSWORD:-}
       AUTH_DISABLED: ${AUTH_DISABLED:-false}
       TMDB_API_KEY: ${TMDB_API_KEY:-}

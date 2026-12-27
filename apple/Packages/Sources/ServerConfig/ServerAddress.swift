@@ -67,7 +67,11 @@ public enum ServerAddress {
         guard url.port == nil, let host = url.host(percentEncoded: false), isLocal(host: host), url.scheme == "http",
               var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return [url] }
         parts.port = defaultPort
-        return [parts.url, url].compactMap(\.self)
+        let own = parts.url
+        // Tailscale can give its names a certificate.
+        parts.port = nil
+        parts.scheme = "https"
+        return [own, url, host.hasSuffix(".ts.net") ? parts.url : nil].compactMap(\.self)
     }
 
     public static func isLocal(host raw: String) -> Bool {
@@ -79,7 +83,7 @@ public enum ServerAddress {
             return o[0] == 10 || o[0] == 127 || (o[0] == 192 && o[1] == 168) || (o[0] == 172 && (16...31).contains(o[1]))
                 || (o[0] == 169 && o[1] == 254) || (o[0] == 100 && (64...127).contains(o[1]))
         }
-        return !host.contains(".") || [".local", ".lan", ".home", ".internal", ".home.arpa"].contains { host.hasSuffix($0) }
+        return !host.contains(".") || [".local", ".lan", ".home", ".internal", ".home.arpa", ".ts.net"].contains { host.hasSuffix($0) }
     }
 
     private static func looksLikeIPv4(_ host: String) -> Bool { host.allSatisfy { $0.isNumber || $0 == "." } }

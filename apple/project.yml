@@ -61,6 +61,8 @@ targets:
               172.16.0.0/12: { NSExceptionAllowsInsecureHTTPLoads: true }
               192.168.0.0/16: { NSExceptionAllowsInsecureHTTPLoads: true }
               100.64.0.0/10: { NSExceptionAllowsInsecureHTTPLoads: true }
+              # Names of Tailscale, which already encrypts everything.
+              ts.net: { NSIncludesSubdomains: true, NSExceptionAllowsInsecureHTTPLoads: true }
         AppGroup: &group group.$(BUNDLE_PREFIX)
         UILaunchScreen: {}
         UIBackgroundModes: [audio, processing]

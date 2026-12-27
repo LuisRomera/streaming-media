@@ -9,6 +9,7 @@ manager. Rust (axum, SQLite, ffmpeg) and React.
 | --- | --- |
 | Any browser | `http://SERVER_IP:8096` |
 | Windows, Linux, macOS | [Application](desktop/README.md), which can also **be the server, without Docker** |
+| Android: phones, tablets and televisions | [App](android/README.md) |
 | LG and Samsung televisions (2020 or later) | [App for the remote control](tv/README.md), or `http://SERVER_IP:8096/tv/` in its browser |
 | iPhone, iPad, Mac, Apple TV, Apple Watch | [Apps](apple/README.md) |
 
@@ -102,9 +103,30 @@ docker compose restart app
 ## Access from outside
 
 The server listens on every interface of the host, protected by the password, over plain
-HTTP. Outside your network use a VPN such as Tailscale or WireGuard, or an HTTPS reverse
-proxy. The proxy must keep the `Host` header, send `X-Forwarded-Proto` and not buffer
-responses. Don't forward the port directly on your router.
+HTTP. Don't forward the port directly on your router.
+
+### With Tailscale
+
+It puts the server and your devices in the same private network wherever they are, encrypted,
+without opening anything on the router. It is free for personal use.
+
+1. Install [Tailscale](https://tailscale.com/download) on the computer of the server, and on each
+   phone, tablet or computer. Sign in to the same account on all of them.
+2. Look at the address of the server in Tailscale. It is like `100.101.102.103`.
+3. Only with Docker, which hides that network from the server: write it in `.env` as
+   `REMOTE_URL=http://100.101.102.103:8096` and run `docker compose up -d`. The application for
+   computers finds it by itself.
+
+The apps learn that address when they connect at home. From then on they use the one of home while
+it answers, and the other one when it doesn't. It can also be written by hand: *More > Away from
+home* in Android, and *Edit Server > Away from home* in the apps of Apple. In a browser, open
+`http://100.101.102.103:8096`. Televisions of LG and Samsung don't have Tailscale: they only work
+at home.
+
+### With a proxy
+
+Another way is an HTTPS reverse proxy. It must keep the `Host` header, send
+`X-Forwarded-Proto` and not buffer responses.
 
 ## Online metadata
 

@@ -8,6 +8,8 @@ pub struct Config {
     pub database_url: Option<String>,
     pub db_max_connections: u32,
     pub bind_addr: SocketAddr,
+    /// Address to reach it from outside, which is told to the apps.
+    pub remote_url: Option<String>,
     pub media_roots: Vec<PathBuf>,
     pub data_dir: PathBuf,
     pub static_dir: PathBuf,
@@ -72,10 +74,18 @@ impl Config {
         if let Some(bad) = media_roots.iter().find(|p| !p.is_absolute()) {
             bail!("MEDIA_ROOTS entries must be absolute paths: {bad:?}");
         }
+        let remote_url = var("REMOTE_URL").map(|u| u.trim_end_matches('/').to_string());
+        if let Some(bad) = remote_url
+            .as_ref()
+            .filter(|u| !u.starts_with("http://") && !u.starts_with("https://"))
+        {
+            bail!("REMOTE_URL must start with http:// or https://: {bad:?}");
+        }
         Ok(Self {
             database_url: var("DATABASE_URL"),
             db_max_connections: parsed("DB_MAX_CONNECTIONS", 8)?,
             bind_addr: parsed("BIND_ADDR", SocketAddr::from(([0, 0, 0, 0], 8096)))?,
+            remote_url,
             media_roots,
             data_dir: var("DATA_DIR").unwrap_or_else(|| "./data".into()).into(),
             static_dir: var("STATIC_DIR")

@@ -55,6 +55,8 @@ public struct SystemInfo: Codable, Sendable, Hashable {
         public var movies, shows, documentaries, tracks, photos, bytes: Int64
     }
     public var version: String
+    /// Where it can be reached away from home, such as its address in Tailscale. Older servers don't say it.
+    public var remoteUrl: String?
     public var tmdb: Bool
     public var musicMetadata: Bool
     public var ffmpeg: Bool

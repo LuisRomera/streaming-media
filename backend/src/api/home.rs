@@ -1,6 +1,7 @@
 //! Dashboard, search, server info and the event stream.
 use super::{hot, titles, JsonResult, Query};
 use crate::{
+    config::Config,
     daily,
     db::{self, Db},
     search,
@@ -40,6 +41,15 @@ pub async fn events(
     Sse::new(stream).keep_alive(KeepAlive::default())
 }
 
+/// Where the apps can find this server away from home: what the settings say, or Tailscale.
+/// Inside Docker its network can't be seen, so there it has to be in the settings.
+fn remote_url(cfg: &Config) -> Option<String> {
+    cfg.remote_url.clone().or_else(|| {
+        let ip = crate::os::tailscale().filter(|_| !cfg.bind_addr.ip().is_loopback())?;
+        Some(format!("http://{ip}:{}", cfg.bind_addr.port()))
+    })
+}
+
 pub async fn system(State(app): State<AppState>) -> JsonResult {
     let counts: Value = sqlx::query(
         "SELECT (SELECT count(*) FROM titles WHERE category = 'movies') AS movies,
@@ -58,6 +68,7 @@ pub async fn system(State(app): State<AppState>) -> JsonResult {
         "music_metadata": app.cfg.music_metadata,
         "ffmpeg": app.ffmpeg_ok,
         "auth_enabled": app.auth_enabled(),
+        "remote_url": remote_url(&app.cfg),
         "watch_errors": app.scanner.watcher.errors(),
         "counts": counts,
     })))
