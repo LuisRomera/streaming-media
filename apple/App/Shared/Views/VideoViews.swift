@@ -334,6 +334,8 @@ struct SearchView: View {
 
     var body: some View {
         ScrollView {
+            // The system removes a scroll view with nothing inside, and its overlay and search field with it.
+            Color.clear.frame(height: 0)
             if let results, !text.isEmpty {
                 LazyVStack(alignment: .leading, spacing: 30) {
                     if !results.titles.isEmpty { Shelf("Movies & TV") { ForEach(results.titles) { t in NavigationLink(value: Route.title(t.id)) { PosterCard(card: t) }.cardButton().frame(width: Theme.tile * 0.86) } } }
@@ -372,7 +374,7 @@ struct SearchView: View {
             else if results?.isEmpty == true { ContentUnavailableView.search(text: text) }
             else if let error, results == nil { Unavailable(error: error) }
         }
-        .searchable(text: $text, prompt: "Movies, music, photos")
+        .modifier(SearchBar(text: $text, prompt: "Movies, music, photos"))
         .navigationTitle("Search")
         .task(id: text) {
             let query = text.trimmingCharacters(in: .whitespaces)
@@ -390,4 +392,42 @@ struct SearchView: View {
             }
         }
     }
+}
+
+/// Where to write what to look for. On iPhone and iPad it has its own field: the one of the system
+/// goes where each version decides, and between the tab bar and the mini player it can be out of sight.
+private struct SearchBar: ViewModifier {
+    @Binding var text: String
+    let prompt: String
+    #if os(iOS)
+    @FocusState private var isFocused: Bool
+    func body(content: Content) -> some View {
+        content
+            .scrollDismissesKeyboard(.immediately)
+            .safeAreaInset(edge: .top, spacing: 0) {
+                HStack(spacing: 10) {
+                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
+                    TextField(prompt, text: $text)
+                        .focused($isFocused).submitLabel(.search).autocorrectionDisabled().textInputAutocapitalization(.never)
+                        .frame(maxHeight: .infinity)
+                    if !text.isEmpty {
+                        Button("Clear", systemImage: "xmark.circle.fill") { text = ""; isFocused = true }.buttonStyle(.icon(34, 34)).foregroundStyle(.secondary)
+                    }
+                }
+                .padding(.leading, 16).padding(.trailing, 8).frame(height: 48)
+                .contentShape(.capsule).onTapGesture { isFocused = true }
+                .floatingSurface()
+                .padding(.horizontal, Theme.margin).padding(.vertical, 8)
+            }
+            .inlineTitle()
+            .task {
+                // Ready to type when it opens, but not when coming back from a result.
+                guard text.isEmpty else { return }
+                try? await Task.sleep(for: .milliseconds(450))
+                if !Task.isCancelled { isFocused = true }
+            }
+    }
+    #else
+    func body(content: Content) -> some View { content.searchable(text: $text, prompt: prompt) }
+    #endif
 }
