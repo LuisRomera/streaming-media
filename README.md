@@ -111,7 +111,9 @@ It puts the server and your devices in the same private network wherever they ar
 without opening anything on the router. It is free for personal use.
 
 1. Install [Tailscale](https://tailscale.com/download) on the computer of the server, and on each
-   phone, tablet or computer. Sign in to the same account on all of them.
+   phone, tablet or computer. Sign in with Google, Apple, Microsoft or GitHub, with **the same
+   account** on all of them. It is an account of Tailscale: this server never sees it, and still asks
+   for its own password.
 2. Look at the address of the server in Tailscale. It is like `100.101.102.103`.
 3. Only with Docker, which hides that network from the server: write it in `.env` as
    `REMOTE_URL=http://100.101.102.103:8096` and run `docker compose up -d`. The application for

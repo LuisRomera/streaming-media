@@ -134,7 +134,10 @@ struct ServerForm: View {
                 field("Address", "192.168.1.50:8096", $address)
                 field("Away from home (optional)", "100.101.102.103:8096", $fallback)
                 TextField("Name", text: $name, prompt: Text("Home"))
-            } footer: { Text("The second address is used when the first one can't be reached. With Tailscale in the server and in this device, write the one that it gives to the server.") }
+                #if !os(tvOS)
+                Link(destination: URL(string: "https://tailscale.com/download")!) { Label("Get Tailscale", systemImage: "network") }
+                #endif
+            } footer: { Text("The second address is used when the first one can't be reached. With Tailscale in the server and in this device, write the one that it gives to the server. Sign in to Tailscale with Google, Apple, Microsoft or GitHub, with the same account in both.") }
             if existing == nil, !discovery.servers.isEmpty {
                 Section("Found on Your Network") { ForEach(discovery.servers) { s in Button { address = s.url.absoluteString; if name.isEmpty { name = s.name }; Task { await test() } } label: { LabeledContent(s.name, value: s.url.absoluteString) } } }
             }

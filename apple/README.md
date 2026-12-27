@@ -42,7 +42,7 @@ With a free account, apps expire after 7 days. An unsigned Mac build changes ide
 Enter the address on first launch and press **Test Connection**. Nothing is saved until the server answers.
 
 - **At home:** `192.168.1.50`, `nas.local:8096`... Without a scheme, local addresses use `http`, and port 8096 is tried first. iOS asks for permission to use the local network: without it the server looks unreachable (Settings › Privacy & Security › Local Network).
-- **From outside:** use `https` with a valid certificate, for example behind the reverse proxy described in the main README. The system blocks plain `http` to public addresses. Private ranges and Tailscale addresses (100.64.0.0/10) are allowed.
+- **From outside:** use `https` with a valid certificate, for example behind the reverse proxy described in the main README. The system blocks plain `http` to public addresses. Private ranges and Tailscale addresses (100.64.0.0/10) are allowed. The app learns the Tailscale address of the server when it connects at home, and uses it when the one of home doesn't answer. See *With Tailscale* in the main README.
 - **Fallback:** a second address for the same server. The app tries both and prefers the first.
 
 You can save several servers and switch between them in Settings. The password isn't stored; the session is, only in the Keychain, and is sent only to the server's own address.

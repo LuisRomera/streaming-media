@@ -12,6 +12,7 @@
     "allow-serve",
     "allow-open-library",
     "allow-open-address",
+    "allow-get-tailscale",
     "allow-set-autostart",
     "allow-new-password"
   ]

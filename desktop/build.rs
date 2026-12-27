@@ -8,6 +8,7 @@ fn main() {
         "serve",
         "open_library",
         "open_address",
+        "get_tailscale",
         "set_autostart",
         "new_password",
     ];

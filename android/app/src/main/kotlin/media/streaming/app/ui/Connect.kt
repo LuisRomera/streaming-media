@@ -102,6 +102,10 @@ fun ConnectScreen(known: String?) {
             Button(::start, Modifier.fillMaxWidth(), enabled = !busy && (if (url == null) address else password).isNotBlank()) {
                 if (busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp) else Text(if (url == null) "Connect" else "Sign in")
             }
+            if (url == null) {
+                Text("Away from home?", Modifier.padding(top = 24.dp), style = MaterialTheme.typography.titleSmall)
+                TailscaleButton()
+            }
             if (url != null) TextButton({ found = null; error = null }) { Text("Use another server") }
         }
     }

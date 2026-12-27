@@ -96,6 +96,8 @@ async function refresh() {
     }),
   );
   if (!s.addresses.length) $("addresses").textContent = "This computer isn't connected to any network";
+  // With Tailscale its address is already among the others.
+  $("away").hidden = $("tailscale").hidden = s.addresses.some((a) => /^http:\/\/100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(a));
   $("password").textContent = s.password ?? "The one you chose in Settings. ";
   if (s.running && !s.password) {
     const forgot = document.createElement("button");
@@ -158,3 +160,4 @@ refresh().then(
   (s) => go(s.mode === "none" ? "choice" : s.mode),
   (e) => complain(String(e)),
 );
+$("get-tailscale").onclick = () => invoke("get_tailscale");

@@ -66,6 +66,7 @@ fn main() {
             serve,
             open_library,
             open_address,
+            get_tailscale,
             set_autostart,
             new_password
         ])
@@ -490,6 +491,14 @@ fn open_address(app: AppHandle) {
         .first()
         .and_then(|u| Url::parse(u).ok())
     {
+        browse(&app, &url);
+    }
+}
+
+/// Where to download it, to use the library away from home.
+#[tauri::command(async)]
+fn get_tailscale(app: AppHandle) {
+    if let Ok(url) = Url::parse("https://tailscale.com/download") {
         browse(&app, &url);
     }
 }

@@ -89,6 +89,22 @@ fun MoreScreen() {
     if (leaving) Confirm("Sign out?", "Your downloads stay in this device. The photo backup stops.", "Sign out", { leaving = false }) { app.signOut() }
 }
 
+/** Its application signs in with Google, Apple, Microsoft or GitHub. Without it, where to get it. */
+@Composable
+fun TailscaleButton() {
+    val context = LocalContext.current
+    val inside = remember { context.packageManager.getLaunchIntentForPackage(TAILSCALE) }
+    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
+        OutlinedButton({
+            fun open(address: String) = context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.parse(address)))
+            runCatching { if (inside != null) context.startActivity(inside) else open("market://details?id=$TAILSCALE") }
+                .recoverCatching { open("https://tailscale.com/download") }.onFailure { say("There is no browser") }
+        }) { Text(if (inside != null) "Open Tailscale" else "Get Tailscale") }
+        Text("Sign in there with Google, Apple, Microsoft or GitHub, with the same account as in the server", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+    }
+}
+private const val TAILSCALE = "com.tailscale.ipn"
+
 /** The other address of the server. It is checked before keeping it, though it may only work from outside. */
 @Composable
 private fun AwayDialog(first: String, saved: Boolean, close: () -> Unit) {
@@ -116,6 +132,7 @@ private fun AwayDialog(first: String, saved: Boolean, close: () -> Unit) {
     }, title = { Text("Away from home") }, text = {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("With Tailscale in the server and in this device, both signed in to the same account, they are in the same network wherever you are. Write the address that Tailscale gives to the server.")
+            TailscaleButton()
             OutlinedTextField(text, { text = it; error = null }, Modifier.fillMaxWidth(), label = { Text("Address") }, placeholder = { Text("100.101.102.103") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
             error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         }
