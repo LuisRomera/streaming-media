@@ -65,13 +65,26 @@ jobs:
       - name: Tests of the server
         if: matrix.name != 'macOS-Intel'
         # Those that go through HTTP compare paths as Linux writes them. The next step does it on Windows.
-        run: cd backend && cargo test --locked ${{ runner.os != 'Linux' && '--lib' || '' }}
+        # With the ffmpeg that goes in the installer: the one of the system may be years old.
+        run: |
+          mkdir -p tools
+          for f in desktop/bin/*; do cp "$f" "tools/$(basename "$f" | sed 's/-${{ matrix.target }}//')"; done
+          for n in ffmpeg ffprobe; do for e in "" .exe; do if [ -f "tools/streaming-$n$e" ]; then cp "tools/streaming-$n$e" "tools/$n$e"; fi; done; done
+          export PATH="$PWD/tools:$PATH"
+          cd backend
+          cargo test --locked --no-fail-fast ${{ runner.os != 'Linux' && '--lib' || '' }} 2>&1 | tee ../tests.log || {
+            # What failed, where it can be read without opening the whole log.
+            grep -E "^error|panicked at|^test .*FAILED|^  (left|right):" -A2 ../tests.log | grep -v '^--' | head -60 | sed 's/^/::error::/'
+            exit 1
+          }
       - name: Use the server from beginning to end
         if: matrix.name != 'macOS-Intel'
         run: |
           (cd backend && cargo build --locked)
-          for f in desktop/bin/*; do mkdir -p tools && cp "$f" "tools/$(basename "$f" | sed 's/-${{ matrix.target }}//')"; done
-          node desktop/scripts/check.mjs backend/target/debug/streaming-media${{ runner.os == 'Windows' && '.exe' || '' }} tools
+          node desktop/scripts/check.mjs backend/target/debug/streaming-media${{ runner.os == 'Windows' && '.exe' || '' }} tools 2>&1 | tee check.log || {
+            tail -25 check.log | sed 's/^/::error::/'
+            exit 1
+          }
 
       - name: Installers
         working-directory: desktop
