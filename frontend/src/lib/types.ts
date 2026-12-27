@@ -51,6 +51,8 @@ export interface ServerSettings {
 
 export interface SystemInfo {
   version: string;
+  /** Where it can be reached away from home, such as its address in Tailscale. */
+  remote_url: string | null;
   tmdb: boolean;
   music_metadata: boolean;
   ffmpeg: boolean;

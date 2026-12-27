@@ -44,6 +44,7 @@ jobs:
             backend
             desktop
           key: ${{ matrix.target }}
+          cache-on-failure: true
       - name: Libraries of Linux
         if: runner.os == 'Linux'
         run: |
@@ -73,7 +74,8 @@ jobs:
           cd backend
           cargo test --locked --no-fail-fast ${{ runner.os != 'Linux' && '--lib' || '' }} 2>&1 | tee ../tests.log || {
             # What failed, where it can be read without opening the whole log.
-            grep -E "^error|panicked at|^test .*FAILED|^  (left|right):" -A2 ../tests.log | grep -v '^--' | head -60 | sed 's/^/::error::/'
+            # In a single line, as only ten are kept.
+            echo "::error::$(grep -E "^error|panicked at|^test .*FAILED|^  (left|right):" -A2 ../tests.log | grep -v '^--' | head -60 | awk '{printf "%s%%0A", $0}')"
             exit 1
           }
       - name: Use the server from beginning to end
@@ -81,7 +83,7 @@ jobs:
         run: |
           (cd backend && cargo build --locked)
           node desktop/scripts/check.mjs backend/target/debug/streaming-media${{ runner.os == 'Windows' && '.exe' || '' }} tools 2>&1 | tee check.log || {
-            tail -25 check.log | sed 's/^/::error::/'
+            echo "::error::$(tail -25 check.log | awk '{printf "%s%%0A", $0}')"
             exit 1
           }
 
@@ -90,7 +92,7 @@ jobs:
         run: |
           npm ci --no-audit --no-fund
           { cargo test --locked --target ${{ matrix.target }} && npx tauri build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}; } 2>&1 | tee ../bundle.log || {
-            tail -25 ../bundle.log | sed 's/^/::error::/'
+            echo "::error::$(tail -25 ../bundle.log | awk '{printf "%s%%0A", $0}')"
             exit 1
           }
       - uses: actions/upload-artifact@v4

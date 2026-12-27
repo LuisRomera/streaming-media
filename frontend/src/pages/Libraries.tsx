@@ -94,6 +94,7 @@ export function Libraries() {
       {system && (
         <p className="mt-8 text-[13px] text-faint">
           Version {system.version}
+          {system.remote_url && ` · Away from home: ${system.remote_url}`}
           {enrich && ` · Fetching music details: ${enrich.current}`}
         </p>
       )}

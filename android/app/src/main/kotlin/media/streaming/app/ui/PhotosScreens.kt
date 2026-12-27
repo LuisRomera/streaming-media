@@ -118,7 +118,7 @@ private fun PhotoActions(ids: List<Long>, album: Long?, done: () -> Unit) {
     if (album != null) MoreMenu(listOf(Choice("Remove from this album", Icons.Rounded.RemoveCircleOutline) { act { app.api.tell("DELETE", "/photos/albums/$album/items", body("ids" to ids)) }; done() }))
     IconButton(done) { Icon(Icons.Rounded.Close, "Stop choosing") }
     if (adding) AddToPhotoAlbum(ids) { adding = false; done() }
-    if (deleting) Confirm("Delete ${plural(ids.size, "photo")}?", "They go to the trash of the server, where they can be recovered for some days.", "Delete", { deleting = false }) { act { remove(ids) }; done() }
+    if (deleting) Confirm("Delete ${plural(ids.size, "photo")}?", "It can be recovered from the trash of the server for some days.", "Delete", { deleting = false }) { act { remove(ids) }; done() }
 }
 
 @Composable

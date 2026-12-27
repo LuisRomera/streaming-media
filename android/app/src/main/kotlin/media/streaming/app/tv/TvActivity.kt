@@ -6,8 +6,7 @@ import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
 import android.view.KeyEvent
-import android.view.WindowManager
-import android.webkit.WebChromeClient
+import android.webkit.JavascriptInterface
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -25,7 +24,6 @@ class TvActivity : Activity() {
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         web = WebView(this).apply {
             setBackgroundColor(Color.BLACK)
             settings.javaScriptEnabled = true
@@ -37,11 +35,14 @@ class TvActivity : Activity() {
             settings.loadWithOverviewMode = true
             isVerticalScrollBarEnabled = false
             isHorizontalScrollBarEnabled = false
-            webChromeClient = object : WebChromeClient() {
-                override fun onCloseWindow(window: WebView) = finish()
-            }
+            // The only thing that the page can ask of the application is to close.
+            addJavascriptInterface(object {
+                @JavascriptInterface fun close() = runOnUiThread { finish() }
+            }, "television")
             webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = request.url.scheme !in setOf("http", "https", "file")
+                /** A page can't close a window that it didn't open. */
+                override fun onPageFinished(view: WebView, url: String) = view.evaluateJavascript("window.close=function(){television.close()}", null)
                 /** The server went away: back to the screen of the address, which tries again. */
                 override fun onReceivedError(view: WebView, request: WebResourceRequest, error: android.webkit.WebResourceError) {
                     if (request.isForMainFrame && request.url.scheme != "file") view.loadUrl(LAUNCHER)

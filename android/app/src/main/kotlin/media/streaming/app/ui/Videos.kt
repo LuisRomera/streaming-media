@@ -295,7 +295,7 @@ private fun TitleContent(t: Title) {
         }
     }
     deleting?.let { ids ->
-        Confirm("Delete ${plural(ids.size, "file")}?", "They go to the trash of the server, where they can be recovered for some days.", "Delete", { deleting = null }) {
+        Confirm("Delete ${plural(ids.size, "file")}?", "It can be recovered from the trash of the server for some days.", "Delete", { deleting = null }) {
             act { remove(ids); if (ids.size == files.size) nav.back() }
         }
     }
