@@ -94,6 +94,17 @@ They need a server with migration 0007. With an older one the app hides them or 
 - **Map** and **Duplicates** (iPhone, iPad and Mac): in the *Collections* menu of Photos, or in the sidebar. The map is Apple's, which sees the area on screen but not the photos. Deleting copies needs `PHOTOS_MODE=rw` on the server.
 - **Share Link…** (iPhone, iPad and Mac): in the menu of an album. If the server has a second address, the link uses the public one unless you change it.
 
+## Editing details
+
+*Edit Details…*, on iPhone, iPad and Mac, is in the menu of songs, albums, photos, movies, shows, episodes and files. It changes their texts, date or place, and the name of their files. The fields come from the server (`GET /api/metadata/…`), so it needs one with migration 0003.
+
+## Repeated and unrecognized videos
+
+On iPhone, iPad and Mac, in the *More* menu of Movies, TV Shows and Documentaries:
+
+- **Duplicates:** films and episodes with several files. Tap the one to keep; the others go to the trash of the server, which needs `MEDIA_MODE=rw`.
+- **Unrecognized:** tap one to look for it in TMDB. Hold it, or swipe, to edit its details or to leave it as it is.
+
 ## Trash, subtitles, intros and play history
 
 They need a server with migration 0008. With an older one, deleting is permanent, as the app warns, and the rest isn't shown.
@@ -106,7 +117,7 @@ They need a server with migration 0008. With an older one, deleting is permanent
 
 ## Favorite songs
 
-The heart in every player, the Apple Watch and CarPlay included, adds the song to the playlist *Favorites* of the server. It is also in the menu of each song, album and playlist. With an older server it says that it needs an update.
+The heart in the lists of songs and in every player, the Apple Watch and CarPlay included, adds the song to the playlist *Favorites* of the server. It is also in the menu of each song, album and playlist; on the Apple TV the lists only have it there. With an older server it says that it needs an update.
 
 ## Radio
 

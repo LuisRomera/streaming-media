@@ -374,6 +374,7 @@ struct PhotoMenu: View {
         #if os(iOS)
         SendToWatchButton { app.watch.send(photos: ids) }
         #endif
+        if ids.count == 1 { Button("Edit Details…", systemImage: "pencil") { nav.sheet = .edit(.file(ids[0])) }.disabled(app.isOffline) }
     }
 }
 #endif

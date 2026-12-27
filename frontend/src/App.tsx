@@ -28,6 +28,10 @@ const Settings = page(() => import("./pages/Settings"), "Settings");
 const Search = page(() => import("./pages/Search"), "Search");
 const Memories = page(() => import("./pages/Memories"), "Memories");
 const PhotoMap = page(() => import("./pages/PhotoMap"), "PhotoMap");
+const videoCopies = () => import("./pages/VideoDuplicates");
+const VideoDuplicates = lazy(async () => ({ default: (await videoCopies()).VideoDuplicates }));
+const unrecognized = () => import("./pages/Unrecognized");
+const Unrecognized = lazy(async () => ({ default: (await unrecognized()).Unrecognized }));
 const Duplicates = page(() => import("./pages/Duplicates"), "Duplicates");
 const Watchlist = page(() => import("./pages/Watchlist"), "Watchlist");
 const Shared = page(() => import("./pages/Shared"), "Shared");
@@ -113,8 +117,14 @@ const router = createBrowserRouter([
           { path: "/", element: <Home /> },
           { path: "/search", element: <Search /> },
           { path: "/movies", element: <Titles key="movies" category="movies" /> },
+          { path: "/movies/duplicates", element: <VideoDuplicates key="movies" category="movies" /> },
+          { path: "/movies/unrecognized", element: <Unrecognized key="movies" category="movies" /> },
           { path: "/shows", element: <Titles key="shows" category="shows" /> },
+          { path: "/shows/duplicates", element: <VideoDuplicates key="shows" category="shows" /> },
+          { path: "/shows/unrecognized", element: <Unrecognized key="shows" category="shows" /> },
           { path: "/documentaries", element: <Titles key="documentaries" category="documentaries" /> },
+          { path: "/documentaries/duplicates", element: <VideoDuplicates key="documentaries" category="documentaries" /> },
+          { path: "/documentaries/unrecognized", element: <Unrecognized key="documentaries" category="documentaries" /> },
           { path: "/watchlist", element: <Watchlist /> },
           { path: "/title/:id", element: <TitleDetail /> },
           { path: "/photos", element: <Timeline /> },

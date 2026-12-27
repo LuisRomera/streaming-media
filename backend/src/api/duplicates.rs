@@ -103,7 +103,7 @@ pub async fn list(State(app): State<AppState>) -> JsonResult {
     let running = *app.hashing.lock().unwrap_or_else(PoisonError::into_inner);
     let mut found = sqlx::query(
         "WITH files_once AS (
-            SELECT f.id, f.path, f.name, f.dir, f.size, f.content_hash, f.rotation, f.added_at,
+            SELECT f.id, f.path, f.name, f.dir, f.size, f.content_hash, f.rotation, f.added_at, f.edits IS NOT NULL AS edited,
                 p.sort_at, p.is_video, p.favorite, p.corrected_at,
                 (SELECT count(*) FROM photo_album_items i WHERE i.file_id = f.id) AS albums,
                 EXISTS (SELECT 1 FROM photos m WHERE m.still_id = f.id) AS live,
@@ -114,7 +114,7 @@ pub async fn list(State(app): State<AppState>) -> JsonResult {
                 json_group_array(json_object('id', id, 'name', name, 'path', path, 'dir', dir, 'rotation', rotation,
                     'is_video', json(iif(is_video, 'true', 'false')), 'favorite', json(iif(favorite, 'true', 'false')), 'albums', albums,
                     'taken_at', CASE WHEN sort_at >= '0002-01-01' THEN sort_at END)
-                    ORDER BY live DESC, favorite DESC, albums > 0 DESC, rotation <> 0 DESC, corrected_at IS NOT NULL DESC, added_at, id) AS files
+                    ORDER BY live DESC, favorite DESC, albums > 0 DESC, rotation <> 0 DESC, corrected_at IS NOT NULL DESC, edited DESC, added_at, id) AS files
             FROM files_once WHERE again = 1 GROUP BY content_hash HAVING count(*) > 1)
          SELECT
             (SELECT json_group_array(json_object('size', size, 'files', json(files)) ORDER BY newest DESC, files)
@@ -158,6 +158,13 @@ pub async fn remove(State(app): State<AppState>, Json(b): Json<Remove>) -> JsonR
             match remove_one(&app, group.keep, id).await {
                 Ok(paths) => {
                     removed += 1;
+                    let kept: Option<String> = sqlx::query_scalar(
+                        "SELECT path FROM files WHERE id = $1 AND scan_status = 'pending'",
+                    )
+                    .bind(group.keep)
+                    .fetch_optional(&app.db)
+                    .await?;
+                    gone.extend(kept.map(PathBuf::from));
                     gone.extend(paths);
                 }
                 Err(e) => failed.push(json!({ "id": id, "error": e.message() })),
@@ -228,6 +235,15 @@ async fn remove_one(app: &AppState, keep: i64, id: i64) -> ApiResult<Vec<PathBuf
     sqlx::query(
         "UPDATE photos AS k SET favorite = k.favorite OR c.favorite, corrected_at = COALESCE(k.corrected_at, c.corrected_at)
          FROM photos c WHERE k.file_id = $1 AND c.file_id = $2",
+    )
+    .bind(keep)
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
+    // Read again with them when the index is brought up to date.
+    sqlx::query(
+        "UPDATE files AS k SET edits = c.edits, scan_status = 'pending'
+         FROM files c WHERE k.id = $1 AND c.id = $2 AND k.edits IS NULL AND c.edits IS NOT NULL",
     )
     .bind(keep)
     .bind(id)

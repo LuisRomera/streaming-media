@@ -481,12 +481,21 @@ private struct ClipControls: View {
 struct PhotoDetails: View {
     let id: MediaID
     @Environment(\.openURL) private var openURL
+    @Environment(AppModel.self) private var app
+    @State private var isEditing = false
     var body: some View {
         ResourceView(.photo(id)) { d, _ in
             List {
                 Section {
+                    if let title = d.title { Text(title).font(.headline) }
+                    if let text = d.description { Text(text).font(.footnote) }
+                    #if !os(tvOS)
+                    Button("Edit Details…", systemImage: "pencil") { isEditing = true }.disabled(app.isOffline)
+                    #endif
+                }
+                Section {
                     row("Name", d.name)
-                    if !d.undated, let date = ServerDate.capture(d.takenAt) { row("Taken", date.formatted(date: .long, time: .shortened)) }
+                    if !d.undated, let date = ServerDate.capture(d.correctedAt ?? d.takenAt) { row("Taken", date.formatted(date: .long, time: .shortened)) }
                     row("Size", "\(d.width) × \(d.height) · \(Formatting.bytes(d.size))")
                     if d.durationMs > 0 { row("Length", Formatting.clock(Double(d.durationMs) / 1000)) }
                     if d.motion != nil { row("Kind", "Live Photo") }
@@ -517,6 +526,7 @@ struct PhotoDetails: View {
             }
             #if !os(tvOS)
             .scrollContentBackground(.hidden)
+            .sheet(isPresented: $isEditing) { DetailsEditor(target: .file(id)) }
             #endif
         }
     }

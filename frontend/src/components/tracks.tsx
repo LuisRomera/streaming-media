@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { Heart, HeartOff, ListEnd, ListMusic, ListStart, MoreHorizontal, Music2, Pause, Play, Plus, User, Disc3, Trash2 } from "lucide-react";
+import { Heart, HeartOff, ListEnd, ListMusic, ListStart, MoreHorizontal, Music2, Pause, Pencil, Play, Plus, User, Disc3, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { api, artwork, queryClient } from "../lib/api";
@@ -7,6 +7,7 @@ import { clock, count } from "../lib/format";
 import { currentTrack, music, useMusic } from "../lib/music";
 import type { Playlist, Track } from "../lib/types";
 import { attempt, prompt } from "../lib/ui";
+import { DetailsEditor } from "./DetailsEditor";
 import { FavoriteButton, setFavorite, useFavorites } from "./FavoriteButton";
 import { VirtualList } from "./scroll";
 import { cx, IconButton, Menu, Modal, Picture, Spinner } from "./ui";
@@ -75,6 +76,7 @@ export function TrackList({ tracks, numbered, brief, onEnd, onRemove, onMove }: 
   const favorites = useFavorites();
   const navigate = useNavigate();
   const [adding, setAdding] = useState<Track | null>(null);
+  const [editing, setEditing] = useState<Track | null>(null);
   const [drag, setDrag] = useState<{ from: number; over: number } | null>(null);
   return (
     <>
@@ -141,12 +143,8 @@ export function TrackList({ tracks, numbered, brief, onEnd, onRemove, onMove }: 
                   {t.album}
                 </Link>
               )}
-              <FavoriteButton
-                track={t}
-                size={16}
-                className={favorite ? "" : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:hidden"}
-              />
-              <span className="text-xs text-faint tabular-nums">{clock(t.duration_ms / 1000)}</span>
+              <FavoriteButton track={t} size={16} className="-mx-2" quiet />
+              <span className={cx("text-xs text-faint tabular-nums", onRemove && "max-sm:hidden")}>{clock(t.duration_ms / 1000)}</span>
               {onRemove && (
                 <IconButton icon={Trash2} label={`Remove ${t.title}`} size={16} onClick={() => onRemove(i)} />
               )}
@@ -164,12 +162,14 @@ export function TrackList({ tracks, numbered, brief, onEnd, onRemove, onMove }: 
                   { label: "Add to playlist", icon: Plus, onSelect: () => setAdding(t) },
                   { label: "Go to album", icon: Disc3, onSelect: () => void navigate(`/music/album/${t.album_id}`) },
                   { label: "Go to artist", icon: User, onSelect: () => void navigate(`/music/artist/${t.artist_id}`) },
+                  { label: "Edit details", icon: Pencil, onSelect: () => setEditing(t) },
                 ]}
               />
             </div>
           );
         }}
       />
+      {editing && <DetailsEditor of={{ what: "file", id: editing.id }} onClose={() => setEditing(null)} />}
       {adding && <AddToPlaylist tracks={[adding]} onClose={() => setAdding(null)} />}
     </>
   );

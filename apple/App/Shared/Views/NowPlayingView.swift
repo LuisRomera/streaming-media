@@ -224,7 +224,6 @@ struct TransportButtons: View {
         .buttonStyle(.icon(size * 1.5, size * 1.5))
         #endif
         #if os(iOS)
-        .sensoryFeedback(.impact(weight: .light), trigger: skips)
         .sensoryFeedback(.impact(weight: .medium), trigger: audio.isPlaying)
         #endif
         .disabled(!audio.hasQueue)

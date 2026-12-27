@@ -112,6 +112,9 @@ public struct PhotoDetail: Codable, Sendable, Hashable, Identifiable {
     public var dir: String
     public var size: Int64
     public var durationMs: Int64
+    /// Written by hand.
+    public var title: String?
+    public var description: String?
     public var takenAt: String
     public var correctedAt: String?
     public var undated: Bool

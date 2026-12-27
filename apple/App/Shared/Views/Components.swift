@@ -119,36 +119,46 @@ struct TrackRow: View {
         let isCurrent = app.audio.current?.id == track.id
         let download = app.downloads.item(track.id)
         let unavailable = app.isOffline && download?.state != .finished
-        Button(action: action) {
-            HStack(spacing: 12) {
-                switch leading {
-                case .number:
-                    Group { if isCurrent { PlayingIndicator(isPlaying: app.audio.isPlaying) } else { Text(track.trackNo > 0 ? "\(track.trackNo)" : "–").foregroundStyle(.secondary).monospacedDigit() } }
-                        .frame(width: 28)
-                case .artwork:
-                    Artwork(Art.artwork(track.cover), side: 46).frame(width: 46, height: 46).artworkShape(Theme.Radius.small)
-                        .overlay { if isCurrent { RoundedRectangle(cornerRadius: Theme.Radius.small).fill(.black.opacity(0.5)).overlay { PlayingIndicator(isPlaying: app.audio.isPlaying) } } }
-                }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(track.title).foregroundStyle(isCurrent ? Theme.accent : .primary)
-                    if showsArtist { Text(track.artist).font(.footnote).foregroundStyle(.secondary) }
-                }
-                .lineLimit(1)
-                Spacer(minLength: 8)
-                if app.favorites.ids.contains(track.id) { Image(systemName: "heart.fill").font(.caption).foregroundStyle(Theme.favorite).accessibilityLabel("Favorite") }
-                if let download { DownloadBadge(item: download) }
-                Text(Formatting.clock(track.seconds)).font(.time).foregroundStyle(.secondary)
+        HStack(spacing: 4) {
+            Button(action: action) { content(isCurrent, download).contentShape(.rect).opacity(unavailable ? 0.4 : 1) }
+                #if !os(tvOS)
+                .buttonStyle(.touch)
+                #endif
+                .disabled(unavailable)
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(.isButton)
+            // With a remote it would be one more stop in each row: there it is in the menu.
+            #if !os(tvOS)
+            if !track.isLive {
+                FavoriteButton(track: track, isInList: true).buttonStyle(.icon(44, 44)).disabled(app.isOffline).padding(.trailing, -12)
             }
-            .contentShape(.rect)
-            .opacity(unavailable ? 0.4 : 1)
+            #endif
         }
-        #if !os(tvOS)
-        .buttonStyle(.touch)
-        #endif
-        .disabled(unavailable)
         .contextMenu { TrackMenu(tracks: [track]) }
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isButton)
+    }
+
+    private func content(_ isCurrent: Bool, _ download: DownloadItem?) -> some View {
+        HStack(spacing: 12) {
+            switch leading {
+            case .number:
+                Group { if isCurrent { PlayingIndicator(isPlaying: app.audio.isPlaying) } else { Text(track.trackNo > 0 ? "\(track.trackNo)" : "–").foregroundStyle(.secondary).monospacedDigit() } }
+                    .frame(width: 28)
+            case .artwork:
+                Artwork(Art.artwork(track.cover), side: 46).frame(width: 46, height: 46).artworkShape(Theme.Radius.small)
+                    .overlay { if isCurrent { RoundedRectangle(cornerRadius: Theme.Radius.small).fill(.black.opacity(0.5)).overlay { PlayingIndicator(isPlaying: app.audio.isPlaying) } } }
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(track.title).foregroundStyle(isCurrent ? Theme.accent : .primary)
+                if showsArtist { Text(track.artist).font(.footnote).foregroundStyle(.secondary) }
+            }
+            .lineLimit(1)
+            Spacer(minLength: 8)
+            #if os(tvOS)
+            if app.favorites.ids.contains(track.id) { Image(systemName: "heart.fill").font(.caption).foregroundStyle(Theme.favorite).accessibilityLabel("Favorite") }
+            #endif
+            if let download { DownloadBadge(item: download) }
+            Text(Formatting.clock(track.seconds)).font(.time).foregroundStyle(.secondary)
+        }
     }
 }
 
@@ -177,16 +187,15 @@ struct ProgressRing: View {
 /// Adds the song to the playlist of favorites, or removes it. Radio stations don't have it.
 struct FavoriteButton: View {
     let track: Track
+    /// Softer, and without a message for each one when several are added.
+    var isInList = false
     @Environment(AppModel.self) private var app
     var body: some View {
         let on = app.favorites.ids.contains(track.id)
-        Button(on ? "Remove from Favorites" : "Add to Favorites", systemImage: on ? "heart.fill" : "heart") { app.setFavorite([track], !on) }
+        Button(on ? "Remove from Favorites" : "Add to Favorites", systemImage: on ? "heart.fill" : "heart") { app.setFavorite([track], !on, isQuiet: isInList) }
             .labelStyle(.iconOnly)
-            .foregroundStyle(on ? AnyShapeStyle(Theme.favorite) : AnyShapeStyle(.primary))
+            .foregroundStyle(on ? AnyShapeStyle(Theme.favorite) : AnyShapeStyle(isInList ? .secondary : .primary))
             .contentTransition(.symbolEffect(.replace)).symbolEffect(.bounce, value: on).animation(Theme.quick, value: on)
-            #if os(iOS)
-            .sensoryFeedback(.impact(weight: .light), trigger: on)
-            #endif
     }
 }
 
@@ -215,6 +224,9 @@ struct TrackMenu: View {
             Divider()
             Button("Go to Album", systemImage: "square.stack") { nav.push(.album(track.albumId)) }
             Button("Go to Artist", systemImage: "music.mic") { nav.push(.artist(track.artistId)) }
+            #if !os(tvOS)
+            Button("Edit Details…", systemImage: "pencil") { nav.sheet = .edit(.file(track.id)) }.disabled(app.isOffline)
+            #endif
         }
     }
 }
@@ -392,12 +404,14 @@ struct RouteView: View {
         case .storage: StorageView()
         case .libraries: LibrariesView()
         #if os(tvOS)
-        case .files, .trash, .watchSync, .photoBackup, .photoMap, .duplicates: ContentUnavailableView("Not Available on Apple TV", systemImage: "appletv")
+        case .files, .trash, .watchSync, .photoBackup, .photoMap, .duplicates, .videoDuplicates, .unrecognized: ContentUnavailableView("Not Available on Apple TV", systemImage: "appletv")
         #else
         case .files(let path): FilesView(path: path)
         case .trash: TrashView()
         case .photoMap: PhotoMapView()
         case .duplicates: DuplicatesView()
+        case .videoDuplicates(let c): VideoDuplicatesView(category: c)
+        case .unrecognized(let c): UnrecognizedView(category: c)
         case .photoBackup:
             #if os(iOS)
             PhotoBackupView()

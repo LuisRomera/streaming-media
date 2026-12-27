@@ -2451,3 +2451,580 @@ async fn photos_are_found_by_name() {
         assert_eq!(found(q).await, n, "{q}");
     }
 }
+
+fn value<'a>(form: &'a Value, key: &str) -> &'a Value {
+    let fields = form["fields"].as_array().unwrap();
+    &fields.iter().find(|f| f["key"] == key).unwrap()["value"]
+}
+
+fn song(path: &std::path::Path, title: &str) -> bool {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let title = format!("title={title}");
+    let mut args = vec!["-f", "lavfi", "-i", "sine=d=1"];
+    for tag in ["artist=Someone", "album=First", "track=1", &title] {
+        args.extend(["-metadata", tag]);
+    }
+    args.push(path.to_str().unwrap());
+    ffmpeg(&args)
+}
+
+#[tokio::test]
+async fn song_details() {
+    let s = server(false).await;
+    let dir = s.media.join("music");
+    for (name, title) in [("a.mp3", "A"), ("b.flac", "B"), ("c.m4a", "C")] {
+        if !song(&dir.join(name), title) {
+            return;
+        }
+    }
+    std::fs::write(dir.join("a.lrc"), "[00:00.00]la").unwrap();
+    let lib = s.library("music", "music").await;
+    let id = |title: &'static str| {
+        let db = s.db.clone();
+        async move {
+            sqlx::query_scalar::<_, i64>("SELECT file_id FROM tracks WHERE title = $1")
+                .bind(title)
+                .fetch_one(&db)
+                .await
+                .unwrap()
+        }
+    };
+    let a = id("A").await;
+    let uri = format!("/api/metadata/file/{a}");
+    let form = s.get(&uri).await;
+    assert_eq!(
+        (&form["heading"], &form["edited"], &form["can_write"]),
+        (&json!("Song"), &json!(false), &json!(true))
+    );
+    assert_eq!(value(&form, "album"), "First");
+    assert_eq!(form["files"][0]["name"], "a");
+    assert_eq!(form["files"][0]["ext"], ".mp3");
+
+    // Only in the server: the file is the same, and a scan doesn't undo it.
+    let before = std::fs::read(dir.join("a.mp3")).unwrap();
+    let form = s
+        .ok(
+            "PATCH",
+            &uri,
+            json!({ "changes": { "title": " Ámbar ", "album": "Second", "year": "1987", "genre": "Pop" },
+                    "names": { a.to_string(): "Nueva canción" } }),
+        )
+        .await;
+    assert_eq!(
+        (&form["edited"], &form["warning"]),
+        (&json!(true), &Value::Null)
+    );
+    assert_eq!(form["files"][0]["name"], "Nueva canción");
+    assert_eq!(
+        std::fs::read(dir.join("Nueva canción.mp3")).unwrap(),
+        before
+    );
+    assert!(
+        dir.join("Nueva canción.lrc").exists(),
+        "its lyrics go along"
+    );
+    assert!(!dir.join("a.mp3").exists());
+    for full in [false, true] {
+        if full {
+            sqlx::query("UPDATE files SET scan_status = 'pending'")
+                .execute(&s.db)
+                .await
+                .unwrap();
+        }
+        s.scan(lib).await;
+        let form = s.get(&uri).await;
+        for (key, expected) in [
+            ("title", json!("Ámbar")),
+            ("artist", json!("Someone")),
+            ("album", json!("Second")),
+            ("track_no", json!("1")),
+            ("year", json!("1987")),
+            ("genre", json!("Pop")),
+        ] {
+            assert_eq!(value(&form, key), &expected, "{key}");
+        }
+    }
+    let albums = s.get("/api/music/albums").await;
+    assert_eq!(albums["items"].as_array().unwrap().len(), 2, "{albums}");
+
+    // Bad values change nothing.
+    for bad in [
+        json!({"year": "soon"}),
+        json!({"title": "  "}),
+        json!({"path": "x"}),
+    ] {
+        let r = s.call("PATCH", &uri, json!({ "changes": bad })).await;
+        assert_eq!(r.status, 400);
+    }
+    for (name, status) in [("b/c", 400), ("..", 400), ("", 400)] {
+        let r = s
+            .call("PATCH", &uri, json!({"names": { a.to_string(): name }}))
+            .await;
+        assert_eq!(r.status, status, "{name:?}");
+    }
+    let other = json!({"names": { (a + 1000).to_string(): "x" }});
+    assert_eq!(s.call("PATCH", &uri, other).await.status, 404);
+    std::fs::write(dir.join("taken.mp3"), "x").unwrap();
+    let taken = json!({"changes": {"title": "No"}, "names": { a.to_string(): "taken" }});
+    assert_eq!(s.call("PATCH", &uri, taken).await.status, 409);
+    assert_eq!(value(&s.get(&uri).await, "title"), "Ámbar");
+    std::fs::remove_file(dir.join("taken.mp3")).unwrap();
+
+    // Only the capitals of an artist.
+    s.ok("PATCH", &uri, json!({"changes": {"artist": "SOMEONE"}}))
+        .await;
+    assert_eq!(value(&s.get(&uri).await, "artist"), "SOMEONE");
+
+    // Back to what the file says.
+    let form = s.ok("DELETE", &uri, Value::Null).await;
+    assert_eq!(form["edited"], false);
+    assert_eq!(value(&form, "title"), "A");
+    assert_eq!(value(&form, "album"), "First");
+
+    // Inside the file, in each format.
+    for title in ["A", "B", "C"] {
+        let id = id(title).await;
+        let uri = format!("/api/metadata/file/{id}");
+        let form = s
+            .ok(
+                "PATCH",
+                &uri,
+                json!({ "write": true, "changes": { "title": format!("Inside {title}"), "artist": "Another",
+                    "album": "Written", "album_artist": "Another", "track_no": "7", "disc_no": "2", "year": "2005", "genre": null } }),
+            )
+            .await;
+        assert_eq!(form["warning"], Value::Null, "{title}");
+        let form = s.ok("DELETE", &uri, Value::Null).await;
+        assert_eq!(form["edited"], false);
+        for (key, expected) in [
+            ("title", json!(format!("Inside {title}"))),
+            ("artist", json!("Another")),
+            ("album", json!("Written")),
+            ("track_no", json!("7")),
+            ("disc_no", json!("2")),
+            ("year", json!("2005")),
+        ] {
+            assert_eq!(value(&form, key), &expected, "{title} {key}");
+        }
+    }
+    let left: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .filter(|n| n.starts_with('.') && n != ".streaming-media-trash")
+        .collect();
+    assert!(left.is_empty(), "{left:?}");
+
+    // An album given to another artist stays that way.
+    let album = s.get("/api/music/albums").await["items"][0]["id"].clone();
+    let uri = format!("/api/metadata/album/{album}");
+    s.ok(
+        "PATCH",
+        &uri,
+        json!({"changes": {"artist": "Third", "title": "Renamed"}}),
+    )
+    .await;
+    sqlx::query("UPDATE files SET scan_status = 'pending'")
+        .execute(&s.db)
+        .await
+        .unwrap();
+    s.scan(lib).await;
+    let form = s.get(&uri).await;
+    assert_eq!(value(&form, "artist"), "Third");
+    assert_eq!(value(&form, "title"), "Renamed");
+    let albums = s.get("/api/music/albums").await;
+    assert_eq!(albums["items"].as_array().unwrap().len(), 1, "{albums}");
+}
+
+#[tokio::test]
+async fn photo_details() {
+    let s = server(false).await;
+    let dir = s.media.join("photos");
+    jpeg(&dir.join("a.jpg"), 60, 40, Some("2020:01:02 10:00:00"), 1);
+    let lib = s.library("photos", "photos").await;
+    let id = s.get("/api/photos/ids").await[0][0].as_i64().unwrap();
+    let uri = format!("/api/metadata/file/{id}");
+    assert_eq!(value(&s.get(&uri).await, "taken"), "2020-01-02T10:00:00");
+    let changes = json!({
+        "title": "Playa", "description": "Dos\nlíneas", "taken": "2019-05-06T07:08", "location": "41.385 2.173",
+        "camera_model": "Old camera", "iso": "200", "aperture": "2,8", "exposure": "1/60",
+    });
+    let form = s.ok("PATCH", &uri, json!({ "changes": changes })).await;
+    let check = |form: &Value| {
+        for (key, expected) in [
+            ("title", "Playa"),
+            ("description", "Dos\nlíneas"),
+            ("taken", "2019-05-06T07:08:00"),
+            ("location", "41.385, 2.173"),
+            ("camera_model", "Old camera"),
+            ("iso", "200"),
+            ("aperture", "2.8"),
+            ("exposure", "1/60"),
+        ] {
+            assert_eq!(value(form, key), expected, "{key}");
+        }
+    };
+    check(&form);
+    for bad in [
+        json!({"location": "91, 0"}),
+        json!({"exposure": "fast"}),
+        json!({"taken": "2019-13-01T00:00"}),
+    ] {
+        let r = s.call("PATCH", &uri, json!({ "changes": bad })).await;
+        assert_eq!(r.status, 400);
+    }
+    let reread = || async {
+        sqlx::query("UPDATE files SET scan_status = 'pending'")
+            .execute(&s.db)
+            .await
+            .unwrap();
+        s.scan(lib).await;
+    };
+    reread().await;
+    check(&s.get(&uri).await);
+    let detail = s.get(&format!("/api/photos/{id}")).await;
+    assert_eq!(
+        (&detail["title"], &detail["latitude"]),
+        (&json!("Playa"), &json!(41.385))
+    );
+    for q in ["playa", "l%C3%ADneas"] {
+        let found = s.get(&format!("/api/search?q={q}")).await;
+        assert_eq!(found["photos"].as_array().unwrap().len(), 1, "{q}");
+    }
+    let found = s.get("/api/search?q=pl%25ya").await;
+    assert_eq!(found["photos"], json!([]));
+
+    // From the file manager.
+    let path = enc(&dir.join("a.jpg"));
+    let same = s.get(&format!("/api/metadata?path={path}")).await;
+    assert_eq!(same["id"], id);
+
+    // The trash gives them back.
+    s.ok(
+        "POST",
+        "/api/fs/delete",
+        json!({ "paths": [dir.join("a.jpg")] }),
+    )
+    .await;
+    wait(|| !dir.join("a.jpg").exists()).await;
+    let entry = s.get("/api/trash").await["items"][0]["id"].clone();
+    let r = s
+        .ok("POST", "/api/trash/restore", json!({ "ids": [entry] }))
+        .await;
+    assert_eq!(r["failed"], json!([]), "{entry}");
+    // It is indexed afterwards.
+    for _ in 0..200 {
+        let ready: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM files WHERE edits IS NOT NULL AND scan_status <> 'pending')
+             AND NOT EXISTS (SELECT 1 FROM trash)",
+        )
+        .fetch_one(&s.db)
+        .await
+        .unwrap();
+        if ready {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let id = s.get("/api/photos/ids").await[0][0].as_i64().unwrap();
+    let uri = format!("/api/metadata/file/{id}");
+    check(&s.get(&uri).await);
+
+    let form = s.ok("DELETE", &uri, Value::Null).await;
+    assert_eq!(value(&form, "taken"), "2020-01-02T10:00:00");
+    assert_eq!(value(&form, "title"), &Value::Null);
+    assert_eq!(value(&form, "location"), &Value::Null);
+
+    if std::process::Command::new("exiftool")
+        .arg("-ver")
+        .output()
+        .is_err()
+    {
+        eprintln!("exiftool is missing: not testing writes");
+        return;
+    }
+    let form = s
+        .ok(
+            "PATCH",
+            &uri,
+            json!({ "write": true, "changes": changes, "names": { id.to_string(): "Playa ñ" } }),
+        )
+        .await;
+    assert_eq!(form["warning"], Value::Null);
+    let out = std::process::Command::new("exiftool")
+        .args(["-s3", "-Title", "-ImageDescription"])
+        .arg(dir.join("Playa ñ.jpg"))
+        .output()
+        .unwrap();
+    assert!(
+        String::from_utf8_lossy(&out.stdout).starts_with("Playa\nDos"),
+        "{out:?}"
+    );
+    // What the file says now is the same, except for the texts that are only read from here.
+    let form = s.ok("DELETE", &uri, Value::Null).await;
+    for (key, expected) in [
+        ("taken", "2019-05-06T07:08:00"),
+        ("location", "41.385, 2.173"),
+        ("camera_model", "Old camera"),
+        ("iso", "200"),
+        ("aperture", "2.8"),
+    ] {
+        assert_eq!(value(&form, key), expected, "{key}");
+    }
+    // A damaged file keeps the change in the server, and says why.
+    std::fs::write(dir.join("Playa ñ.jpg"), b"damaged").unwrap();
+    let form = s
+        .ok(
+            "PATCH",
+            &uri,
+            json!({ "write": true, "changes": { "title": "Rota" } }),
+        )
+        .await;
+    assert!(form["warning"].is_string(), "{form}");
+    assert_eq!(value(&form, "title"), "Rota");
+    assert_eq!(std::fs::read(dir.join("Playa ñ.jpg")).unwrap(), b"damaged");
+}
+
+#[tokio::test]
+async fn video_details() {
+    let s = server(false).await;
+    let (movies, tv) = (s.media.join("movies"), s.media.join("tv/Some Show"));
+    std::fs::create_dir_all(&movies).unwrap();
+    std::fs::create_dir_all(&tv).unwrap();
+    for name in [
+        "Some Movie (2001).mkv",
+        "Some Movie (2001).es.srt",
+        "Some Movie (2001) extra.srt",
+    ] {
+        std::fs::write(movies.join(name), "x").unwrap();
+    }
+    std::fs::write(tv.join("Some Show S01E01.mkv"), "x").unwrap();
+    s.ok("PUT", "/api/settings/tmdb", json!({ "key": TMDB_KEY }))
+        .await;
+    let lib = s.library("movies", "movies").await;
+    let shows = s.library("shows", "tv").await;
+    let title = s.get("/api/titles?category=movies").await["items"][0]["id"].clone();
+    s.ok(
+        "PUT",
+        &format!("/api/titles/{title}/watchlist"),
+        json!({"listed": true}),
+    )
+    .await;
+    let uri = format!("/api/metadata/title/{title}");
+    let form = s.get(&uri).await;
+    assert_eq!(form["heading"], "Movie");
+    let file = form["files"][0]["id"].as_i64().unwrap();
+    // The same form from its file.
+    let same = s.get(&format!("/api/metadata/file/{file}")).await;
+    assert_eq!((&same["what"], &same["id"]), (&json!("title"), &title));
+
+    // A file with a wrong name gets another one: it is the same film, looked up again.
+    s.ok(
+        "PATCH",
+        &uri,
+        json!({"names": { file.to_string(): "Other Film (1999)" }}),
+    )
+    .await;
+    s.idle().await;
+    s.scan(lib).await;
+    let list = s.get("/api/titles?category=movies").await;
+    assert_eq!(list["items"].as_array().unwrap().len(), 1, "{list}");
+    assert_eq!(list["items"][0]["id"], title);
+    assert_eq!(s.get("/api/watchlist").await[0]["id"], title);
+    assert!(movies.join("Other Film (1999).es.srt").exists());
+    assert!(movies.join("Some Movie (2001) extra.srt").exists());
+
+    // Edited by hand and renamed at once: the texts stay.
+    let form = s
+        .ok(
+            "PATCH",
+            &uri,
+            json!({ "changes": { "title": "Mi película", "year": "1990", "rating": "8,5", "genres": "Drama, , Terror", "tagline": null },
+                    "names": { file.to_string(): "Third Name (2010)" } }),
+        )
+        .await;
+    assert_eq!(value(&form, "genres"), "Drama, Terror");
+    s.idle().await;
+    s.ok(
+        "POST",
+        &format!("/api/libraries/{lib}/scan"),
+        json!({"mode": "metadata"}),
+    )
+    .await;
+    s.idle().await;
+    let list = s.get("/api/titles?category=movies").await;
+    assert_eq!(list["items"].as_array().unwrap().len(), 1, "{list}");
+    let form = s.get(&uri).await;
+    for (key, expected) in [
+        ("title", "Mi película"),
+        ("year", "1990"),
+        ("rating", "8.5"),
+    ] {
+        assert_eq!(value(&form, key), expected);
+    }
+    assert_eq!(form["files"][0]["name"], "Third Name (2010)");
+
+    // Episodes.
+    let show = s.get("/api/titles?category=shows").await["items"][0]["id"].clone();
+    let show = format!("/api/titles/{show}");
+    let episode = s.get(&show).await["episodes"][0]["id"].clone();
+    let uri = format!("/api/metadata/episode/{episode}");
+    let form = s.get(&uri).await;
+    assert_eq!(value(&form, "title"), "One");
+    let file = form["files"][0]["id"].as_i64().unwrap();
+    s.ok(
+        "PATCH",
+        &uri,
+        json!({ "changes": { "title": "Piloto", "date": "2001-02-03" }, "names": { file.to_string(): "Some Show S01E01 Piloto" } }),
+    )
+    .await;
+    s.idle().await;
+    s.ok(
+        "POST",
+        &format!("/api/libraries/{shows}/scan"),
+        json!({"mode": "metadata"}),
+    )
+    .await;
+    s.idle().await;
+    let form = s.get(&uri).await;
+    assert_eq!(value(&form, "title"), "Piloto");
+    assert_eq!(value(&form, "date"), "2001-02-03");
+    assert_eq!(value(&form, "overview"), "Plot 1");
+    assert_eq!(s.get(&show).await["episodes"].as_array().unwrap().len(), 1);
+    let r = s.call("DELETE", &uri, Value::Null).await;
+    assert_eq!(r.status, 400);
+}
+
+#[tokio::test]
+async fn repeated_and_unknown_videos() {
+    let s = server(false).await;
+    let (movies, tv) = (s.media.join("movies"), s.media.join("tv/Nobody Knows"));
+    let video = |path: &std::path::Path, size: &str, seconds: &str| {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let source = format!("testsrc=d={seconds}:s={size}:r=5");
+        ffmpeg(&["-f", "lavfi", "-i", &source, path.to_str().unwrap()])
+    };
+    let good = movies.join("Some Movie (2001) 720p.mkv");
+    let small = movies.join("old/Some Movie (2001).mp4");
+    if !video(&good, "1280x720", "4")
+        || !video(&small, "320x180", "4")
+        || !video(&movies.join("Some Movie (2001) trailer.mkv"), "64x36", "1")
+        || !video(&tv.join("Nobody Knows S01E07.mkv"), "64x36", "1")
+    {
+        return;
+    }
+    std::fs::write(movies.join("Broken (1990).mkv"), "x").unwrap();
+    let lib = s.library("movies", "movies").await;
+    // Nothing is looked up yet.
+    let list = s.get("/api/videos/unrecognized?category=movies").await;
+    assert_eq!(
+        (&list["searchable"], &list["titles"]),
+        (&json!(false), &json!([]))
+    );
+    assert_eq!(list["unreadable"][0]["name"], "Broken (1990).mkv");
+
+    let found = s.get("/api/videos/duplicates?category=movies").await;
+    assert_eq!(
+        (&found["total"], &found["copies"]),
+        (&json!(1), &json!(1)),
+        "{found}"
+    );
+    let files = &found["groups"][0]["files"];
+    assert_eq!(
+        (&files[0]["height"], &files[1]["height"]),
+        (&json!(720), &json!(180))
+    );
+    assert_eq!(found["groups"][0]["identical"], false);
+    assert_eq!(
+        s.get("/api/videos/duplicates?category=shows").await["total"],
+        0
+    );
+
+    // What was watched in the one that goes isn't lost.
+    let (keep, other) = (
+        files[0]["id"].as_i64().unwrap(),
+        files[1]["id"].as_i64().unwrap(),
+    );
+    sqlx::query("INSERT INTO playback_progress (file_id, watched) VALUES ($1, true)")
+        .bind(other)
+        .execute(&s.db)
+        .await
+        .unwrap();
+    let uri = "/api/videos/duplicates/remove";
+    let trailer: i64 = sqlx::query_scalar("SELECT id FROM files WHERE name LIKE '%trailer%'")
+        .fetch_one(&s.db)
+        .await
+        .unwrap();
+    for wrong in [
+        json!({"keep": keep, "remove": [keep]}),
+        json!({"keep": keep, "remove": [trailer]}),
+        json!({"keep": trailer, "remove": [keep]}),
+    ] {
+        assert_eq!(s.call("POST", uri, wrong).await.status, 409);
+    }
+    std::fs::rename(&good, movies.join("away")).unwrap();
+    let r = s
+        .call("POST", uri, json!({"keep": keep, "remove": [other]}))
+        .await;
+    assert_eq!(r.status, 409, "the only one left isn't deleted");
+    assert!(small.exists());
+    std::fs::rename(movies.join("away"), &good).unwrap();
+    let r = s
+        .ok("POST", uri, json!({"keep": keep, "remove": [other]}))
+        .await;
+    assert_eq!(r, json!({"removed": 1, "failed": []}));
+    assert!(good.exists() && !small.exists());
+    let watched: bool =
+        sqlx::query_scalar("SELECT watched FROM playback_progress WHERE file_id = $1")
+            .bind(keep)
+            .fetch_one(&s.db)
+            .await
+            .unwrap();
+    assert!(watched);
+    assert_eq!(s.get("/api/videos/duplicates").await["total"], 0);
+    assert_eq!(
+        s.get("/api/trash").await["items"].as_array().unwrap().len(),
+        1
+    );
+
+    // An exact copy with a name that says nothing.
+    std::fs::copy(&good, movies.join("zzz.mkv")).unwrap();
+    s.scan(lib).await;
+    let found = s.get("/api/videos/duplicates").await;
+    assert_eq!(found["groups"][0]["identical"], true, "{found}");
+
+    // Titles and episodes that TMDB doesn't have. The test one only has season 1, episodes 1 and 2.
+    s.ok("PUT", "/api/settings/tmdb", json!({ "key": TMDB_KEY }))
+        .await;
+    s.library("shows", "tv").await;
+    sqlx::query("UPDATE titles SET match_state = 'unmatched' WHERE parsed_title = 'Broken'")
+        .execute(&s.db)
+        .await
+        .unwrap();
+    s.app.invalidate();
+    let list = s.get("/api/videos/unrecognized").await;
+    let titles = list["titles"].as_array().unwrap();
+    let broken = titles
+        .iter()
+        .find(|t| t["parsed_title"] == "Broken")
+        .unwrap();
+    assert_eq!(
+        (&broken["parsed_year"], &broken["files"]),
+        (&json!(1990), &json!(1))
+    );
+    let episodes = list["episodes"].as_array().unwrap().clone();
+    let show = titles.iter().any(|t| t["kind"] == "show");
+    assert!(show || episodes.len() == 1, "{list}");
+    let accepted: Vec<_> = titles.iter().map(|t| t["id"].clone()).collect();
+    let fine: Vec<_> = episodes.iter().map(|t| t["id"].clone()).collect();
+    s.ok(
+        "POST",
+        "/api/videos/unrecognized/accept",
+        json!({"titles": accepted, "episodes": fine}),
+    )
+    .await;
+    let list = s.get("/api/videos/unrecognized").await;
+    assert_eq!(
+        (&list["titles"], &list["episodes"]),
+        (&json!([]), &json!([]))
+    );
+}

@@ -88,9 +88,44 @@ private struct Press: ViewModifier {
     let opacity: Double
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     func body(content: Content) -> some View {
-        content.scaleEffect(isPressed && !reduceMotion ? scale : 1).opacity(isPressed ? opacity : 1)
-            // Down at once, so that a quick tap is seen too.
-            .animation(isPressed ? .easeOut(duration: 0.08) : .spring(response: 0.34, dampingFraction: 0.55), value: isPressed)
+        Held(isPressed: isPressed) { down in
+            content.scaleEffect(down && !reduceMotion ? scale : 1).opacity(down ? opacity : 1).animation(.press(down), value: down)
+        }
+    }
+}
+
+/// Inside a list the system only says that a quick tap was pressed when it has already ended, so
+/// it wouldn't be seen: here it always lasts a moment.
+private struct Held<Content: View>: View {
+    let isPressed: Bool
+    @ViewBuilder let content: (Bool) -> Content
+    @State private var since: ContinuousClock.Instant?
+    var body: some View {
+        content(isPressed || since != nil)
+            .onChange(of: isPressed) { _, pressed in
+                if pressed { since = .now } else if let start = since {
+                    Task {
+                        try? await Task.sleep(until: start + .milliseconds(130))
+                        // Not if it was pressed again meanwhile.
+                        if since == start { since = nil }
+                    }
+                }
+            }
+    }
+}
+
+private extension Animation {
+    static func press(_ down: Bool) -> Animation { down ? .easeOut(duration: 0.09) : .spring(response: 0.36, dampingFraction: 0.5) }
+}
+
+private extension View {
+    /// A light tap in the hand when the finger lands.
+    @ViewBuilder func tapFeedback(_ isPressed: Bool) -> some View {
+        #if os(iOS)
+        sensoryFeedback(trigger: isPressed) { _, new in new ? .impact(weight: .light, intensity: 0.7) : nil }
+        #else
+        self
+        #endif
     }
 }
 
@@ -99,7 +134,7 @@ public struct PressableStyle: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
     public init() {}
     public func makeBody(configuration: Configuration) -> some View {
-        configuration.label.opacity(isEnabled ? 1 : 0.5).modifier(Press(isPressed: configuration.isPressed, scale: 0.95, opacity: 0.75))
+        configuration.label.opacity(isEnabled ? 1 : 0.5).modifier(Press(isPressed: configuration.isPressed, scale: 0.95, opacity: 0.7))
     }
 }
 public extension ButtonStyle where Self == PressableStyle { static var pressable: PressableStyle { .init() } }
@@ -110,14 +145,15 @@ public extension PrimitiveButtonStyle where Self == PlainButtonStyle { static va
 public extension ButtonStyle where Self == PressableStyle { static var touch: PressableStyle { .init() } }
 #endif
 
-/// Wide "Play" and "Shuffle" buttons.
+/// Wide "Play" and "Shuffle" buttons: one with the colour of the app, the others translucent.
 public struct PillStyle: ButtonStyle {
     var prominent: Bool
     @Environment(\.isEnabled) private var enabled
     @Environment(\.isFocused) private var focused
+    @State private var hovers = false
     public init(prominent: Bool = false) { self.prominent = prominent }
     public func makeBody(configuration: Configuration) -> some View {
-        configuration.label
+        let label = configuration.label
             .font(.system(.body, weight: .semibold))
             .lineLimit(1)
             .padding(.horizontal, 22)
@@ -125,18 +161,38 @@ public struct PillStyle: ButtonStyle {
             #if os(iOS)
             .frame(maxWidth: 320)
             #endif
+        Group {
             #if os(tvOS)
             // White is for the focused one.
-            .foregroundStyle(focused ? AnyShapeStyle(.black) : AnyShapeStyle(.primary))
-            .background(focused ? AnyShapeStyle(.white) : AnyShapeStyle(.primary.opacity(prominent ? 0.28 : 0.12)), in: .capsule)
+            label.foregroundStyle(focused ? AnyShapeStyle(.black) : AnyShapeStyle(.primary))
+                .background(focused ? AnyShapeStyle(.white) : AnyShapeStyle(.primary.opacity(prominent ? 0.28 : 0.12)), in: .capsule)
             #else
-            .foregroundStyle(prominent ? AnyShapeStyle(Theme.background) : AnyShapeStyle(.primary))
-            .background(prominent ? AnyShapeStyle(.primary) : AnyShapeStyle(.primary.opacity(0.12)), in: .capsule)
+            if prominent {
+                label.foregroundStyle(Theme.onAccent)
+                    .background {
+                        Capsule().fill(Theme.accent.gradient)
+                            .overlay { Capsule().strokeBorder(LinearGradient(colors: [.white.opacity(0.55), .white.opacity(0.05)], startPoint: .top, endPoint: .bottom), lineWidth: 1) }
+                            .shadow(color: Theme.accent.opacity(configuration.isPressed ? 0.15 : 0.35), radius: configuration.isPressed ? 4 : 12, y: configuration.isPressed ? 1 : 5)
+                    }
+            } else {
+                label.foregroundStyle(.primary)
+                    .background {
+                        Capsule().fill(.primary.opacity(configuration.isPressed ? 0.24 : 0.13))
+                            .overlay { Capsule().strokeBorder(LinearGradient(colors: [.primary.opacity(0.28), .primary.opacity(0.06)], startPoint: .top, endPoint: .bottom), lineWidth: 1) }
+                    }
+            }
             #endif
-            .scaleEffect(focused ? 1.06 : 1)
-            .opacity(enabled ? 1 : 0.45)
-            .modifier(Press(isPressed: configuration.isPressed, scale: 0.94, opacity: 0.85))
-            .animation(Theme.quick, value: focused)
+        }
+        .contentShape(.capsule)
+        .brightness(hovers ? 0.06 : 0)
+        .scaleEffect(focused ? 1.06 : hovers ? 1.02 : 1)
+        .opacity(enabled ? 1 : 0.45)
+        .modifier(Press(isPressed: configuration.isPressed, scale: 0.92, opacity: 0.9))
+        .tapFeedback(configuration.isPressed)
+        .animation(Theme.quick, value: focused).animation(Theme.quick, value: hovers)
+        #if os(macOS) || os(iOS)
+        .onHover { hovers = $0 && enabled }
+        #endif
     }
 }
 public extension ButtonStyle where Self == PillStyle {
@@ -225,10 +281,31 @@ public struct IconButtonStyle: ButtonStyle {
     var width: CGFloat?
     var height: CGFloat
     @Environment(\.isEnabled) private var isEnabled
+    @State private var hovers = false
     public func makeBody(configuration: Configuration) -> some View {
         configuration.label.labelStyle(.iconOnly)
             .frame(minWidth: width, minHeight: height).contentShape(.rect)
-            .opacity(isEnabled ? 1 : 0.4).modifier(Press(isPressed: configuration.isPressed, scale: 0.8, opacity: 0.6))
+            .modifier(Press(isPressed: configuration.isPressed, scale: 0.78, opacity: 1))
+            // A round light under the finger or the pointer.
+            .background { Halo(isPressed: configuration.isPressed, hovers: hovers, side: max(30, min(width ?? height, height))) }
+            .opacity(isEnabled ? 1 : 0.4)
+            .tapFeedback(configuration.isPressed)
+            #if os(macOS) || os(iOS)
+            .onHover { hovers = $0 && isEnabled }
+            #endif
+    }
+}
+private struct Halo: View {
+    let isPressed: Bool
+    var hovers = false
+    let side: CGFloat
+    var body: some View {
+        Held(isPressed: isPressed) { down in
+            Circle().fill(.primary.opacity(down ? 0.18 : hovers ? 0.1 : 0)).frame(width: side, height: side)
+                .scaleEffect(down || hovers ? 1 : 0.6)
+                .animation(down ? .easeOut(duration: 0.09) : .easeOut(duration: 0.3), value: down).animation(Theme.quick, value: hovers)
+        }
+        .allowsHitTesting(false).accessibilityHidden(true)
     }
 }
 public extension ButtonStyle where Self == IconButtonStyle {
@@ -242,6 +319,10 @@ public struct IconRowStyle: ButtonStyle {
     public init() {}
     public func makeBody(configuration: Configuration) -> some View {
         configuration.label.labelStyle(.iconOnly).frame(maxWidth: .infinity, minHeight: 36).contentShape(.rect)
-            .modifier(Press(isPressed: configuration.isPressed, scale: 0.85, opacity: 0.6))
+            .modifier(Press(isPressed: configuration.isPressed, scale: 0.82, opacity: 1))
+            #if !os(tvOS)
+            .background { Halo(isPressed: configuration.isPressed, side: 40) }
+            #endif
+            .tapFeedback(configuration.isPressed)
     }
 }

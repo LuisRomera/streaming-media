@@ -87,7 +87,7 @@ pub async fn list(State(app): State<AppState>, Query(q): Query<PathQuery>) -> Js
 }
 
 /// Updates the index in the background after a change made through the app.
-fn reindex(app: &AppState, paths: Vec<PathBuf>) {
+pub fn reindex(app: &AppState, paths: Vec<PathBuf>) {
     let app = app.clone();
     tokio::spawn(async move {
         if let Err(e) = scanner::refresh_paths(&app, paths).await {
@@ -119,11 +119,18 @@ pub struct Rename {
 }
 
 pub async fn rename(State(app): State<AppState>, Json(b): Json<Rename>) -> JsonResult {
+    let to = rename_entry(&app, b.path, b.name).await?;
+    reindex(&app, vec![to.clone()]);
+    Ok(Json(json!({ "path": to })))
+}
+
+/// Changes a name on the disk and in the catalogue; [`reindex`] has to be called afterwards.
+pub async fn rename_entry(app: &AppState, path: String, name: String) -> ApiResult<PathBuf> {
     let (from, to) = tokio::task::spawn_blocking({
         let app = app.clone();
         move || -> ApiResult<(PathBuf, PathBuf)> {
-            let from = app.roots.entry(&b.path)?;
-            let name = b.name.trim();
+            let from = app.roots.entry(&path)?;
+            let name = name.trim();
             fm::validate_name(name)?;
             let to = from.with_file_name(name);
             if to != from {
@@ -139,9 +146,8 @@ pub async fn rename(State(app): State<AppState>, Json(b): Json<Rename>) -> JsonR
         }
     })
     .await??;
-    moved(&app, &from, &to).await?;
-    reindex(&app, vec![to.clone()]);
-    Ok(Json(json!({ "path": to })))
+    moved(app, &from, &to).await?;
+    Ok(to)
 }
 
 /// Carries the catalogue entries (progress, albums...) over to the new path.

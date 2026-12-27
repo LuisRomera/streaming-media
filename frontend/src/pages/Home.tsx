@@ -22,7 +22,7 @@ export function Home() {
     return (
       <Empty icon={LibraryBig} title="Your library is empty">
         <p>Choose which folders of the server contain your movies, shows, music and photos.</p>
-        <Link to="/libraries" className="inline-flex h-10 items-center rounded-full bg-ink px-5 font-semibold text-bg hover:bg-white">
+        <Link to="/libraries" className="inline-flex h-10 items-center rounded-full btn-main press px-5 font-semibold">
           Add a library
         </Link>
       </Empty>
@@ -73,7 +73,7 @@ export function Home() {
   );
 }
 
-const LINK = "inline-flex h-12 items-center gap-2.5 rounded-full px-7 text-[15px] font-semibold transition active:scale-[0.97]";
+const LINK = "inline-flex h-12 items-center gap-2.5 rounded-full px-7 text-[15px] font-semibold press";
 
 /** Today's selection, over the picture of the chosen title. */
 function Showcase({ titles }: { titles: Featured[] }) {
@@ -104,11 +104,11 @@ function Showcase({ titles }: { titles: Featured[] }) {
           <p className="mt-3 line-clamp-3 max-w-xl text-[15px] leading-relaxed text-ink/80">{t.overview}</p>
           <div className="mt-6 flex flex-wrap gap-3">
             {!show && t.file_id !== null && (
-              <Link to={`/watch/${t.file_id}`} className={cx(LINK, "bg-ink text-bg hover:bg-white")}>
+              <Link to={`/watch/${t.file_id}`} className={cx(LINK, "btn-main")}>
                 <Play size={18} fill="currentColor" /> Play
               </Link>
             )}
-            <Link to={`/title/${t.id}`} className={cx(LINK, show ? "bg-ink text-bg hover:bg-white" : "glass flat hover:bg-ink/20")}>
+            <Link to={`/title/${t.id}`} className={cx(LINK, show ? "btn-main" : "glass flat hover:bg-ink/20")}>
               {show ? <ListVideo size={19} /> : <Info size={19} />} {show ? "Episodes" : "Details"}
             </Link>
           </div>

@@ -15,6 +15,7 @@ struct TitlesView: View {
     @State private var genre: String?
     @State private var unwatched = false
     @Environment(AppModel.self) private var app
+    @Environment(Navigator.self) private var nav
 
     var body: some View {
         PagedScreen(loader: loader, empty: (unwatched || genre != nil ? "No Matches" : "Nothing Here Yet", category.symbol)) {
@@ -54,6 +55,13 @@ struct TitlesView: View {
         Menu("Sort", systemImage: "arrow.up.arrow.down") {
             Picker("Sort", selection: $sort) { ForEach(TitleSort.allCases) { Text($0.label).tag($0) } }
         }
+        #if !os(tvOS)
+        Menu("More", systemImage: "ellipsis") {
+            Button("Duplicates", systemImage: "square.on.square") { nav.push(.videoDuplicates(category)) }
+            Button("Unrecognized", systemImage: "questionmark.circle") { nav.push(.unrecognized(category)) }
+        }
+        .disabled(app.isOffline)
+        #endif
     }
 }
 
@@ -72,6 +80,7 @@ struct VideoTabView: View {
 struct TitleView: View {
     let id: MediaID
     @Environment(AppModel.self) private var app
+    @Environment(Navigator.self) private var nav
     @State private var season: Int?
     @State private var deleting: PendingDeletion?
     /// All the files that the title had when the person was asked.
@@ -108,6 +117,8 @@ struct TitleView: View {
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
                     Menu("More", systemImage: "ellipsis") {
+                        Button("Edit Details…", systemImage: "pencil") { nav.sheet = .edit(.title(title.id)) }
+                        Divider()
                         if title.kind == .show, title.seasonNumbers.count > 1, let current {
                             Button("Delete \(title.seasonName(current))…", systemImage: "trash", role: .destructive) {
                                 let own = Set(title.episodes.filter { $0.season == current }.map(\.id))
@@ -115,8 +126,9 @@ struct TitleView: View {
                             }
                         }
                         Button(title.kind == .show ? "Delete Show…" : "Delete Movie…", systemImage: "trash", role: .destructive) { delete("“\(title.title)”", title.files, of: title) }
+                            .disabled(title.files.isEmpty)
                     }
-                    .disabled(app.isOffline || title.files.isEmpty)
+                    .disabled(app.isOffline)
                 }
             }
             #endif
@@ -264,6 +276,7 @@ struct EpisodeRow: View {
     let episode: Episode
     let onDelete: () -> Void
     @Environment(AppModel.self) private var app
+    @Environment(Navigator.self) private var nav
     private let width: CGFloat = Theme.tile * 0.9
 
     var body: some View {
@@ -304,6 +317,7 @@ struct EpisodeRow: View {
                     }
                 }
                 #if !os(tvOS)
+                Button("Edit Details…", systemImage: "pencil") { nav.sheet = .edit(.episode(episode.id)) }.disabled(app.isOffline)
                 Button("Delete from Server…", systemImage: "trash", role: .destructive, action: onDelete).disabled(app.isOffline)
                 #endif
             }

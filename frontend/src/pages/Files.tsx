@@ -19,6 +19,7 @@ import {
   HardDrive,
   Lock,
   Image,
+  Info,
   MoreHorizontal,
   Music,
   Pencil,
@@ -29,6 +30,7 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
+import { DetailsEditor } from "../components/DetailsEditor";
 import { FolderPicker, useListing, useRoots } from "../components/FolderPicker";
 import { VirtualList } from "../components/scroll";
 import { Button, cx, Empty, Failure, IconButton, linkButton, Menu, PageHeader, ProgressBar, Spinner } from "../components/ui";
@@ -111,6 +113,7 @@ function Browser({ path }: { path: string }) {
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const anchor = useRef(0);
   const [sort, setSort] = useState<{ key: SortKey; desc: boolean }>({ key: "name", desc: false });
+  const [editing, setEditing] = useState<string | null>(null);
   const [transfer, setTransfer] = useState<{ paths: string[]; move: boolean } | null>(null);
   const [dropping, setDropping] = useState(false);
   const [hidden, setHidden] = useState(false);
@@ -360,6 +363,7 @@ function Browser({ path }: { path: string }) {
                   items={[
                     { label: "Download", icon: Download, onSelect: () => get([e.path]) },
                     writable && { label: "Rename", icon: Pencil, onSelect: () => void rename(e) },
+                    ["video", "audio", "photo"].includes(e.kind) && { label: "Edit details", icon: Info, onSelect: () => setEditing(e.path) },
                     writable && { label: "Move", icon: FolderInput, onSelect: () => setTransfer({ paths: [e.path], move: true }) },
                     { label: "Copy", icon: Copy, onSelect: () => setTransfer({ paths: [e.path], move: false }) },
                     writable && { label: "Delete", icon: Trash2, danger: true, onSelect: () => void remove([e.path]) },
@@ -370,6 +374,7 @@ function Browser({ path }: { path: string }) {
           }}
         />
       )}
+      {editing && <DetailsEditor of={{ path: editing }} onClose={() => setEditing(null)} />}
       {transfer && (
         <FolderPicker
           title={`${transfer.move ? "Move" : "Copy"} ${count(transfer.paths.length, "item")} to…`}

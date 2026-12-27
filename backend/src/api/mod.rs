@@ -4,6 +4,7 @@ mod duplicates;
 mod files;
 mod home;
 mod libraries;
+mod metadata;
 mod music;
 mod photos;
 mod playback;
@@ -15,6 +16,7 @@ mod shares;
 mod subtitles;
 mod titles;
 mod trash;
+mod videos;
 
 pub use auth::{load_password, Password};
 
@@ -108,6 +110,8 @@ pub fn router(app: AppState) -> Router {
             "/settings/subtitles",
             put(settings::set_subtitles).delete(settings::remove_subtitles),
         )
+        .merge(metadata::router())
+        .merge(videos::router())
         // libraries
         .route("/libraries", get(libraries::list).post(libraries::create))
         .route(

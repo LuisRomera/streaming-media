@@ -372,6 +372,60 @@ export interface Duplicates {
   running: { done: number; total: number } | null;
 }
 
+export interface VideoCopy {
+  id: number;
+  name: string;
+  path: string;
+  size: number;
+  duration_ms: number;
+  height: number;
+  codec: string | null;
+  quality: string | null;
+  error: string | null;
+  watched: boolean;
+  title_id: number;
+  title: string;
+  year: number;
+  poster: string | null;
+  season: number | null;
+  /** Several are separated by hyphens. */
+  episode: string | null;
+  episode_name: string | null;
+}
+export interface VideoGroup {
+  identical: boolean;
+  /** The first one is the suggestion to keep. */
+  files: VideoCopy[];
+}
+export interface VideoDuplicates {
+  groups: VideoGroup[];
+  total: number;
+  copies: number;
+  bytes: number;
+}
+
+export interface UnknownTitle {
+  id: number;
+  title: string;
+  year: number;
+  parsed_title: string;
+  parsed_year: number | null;
+  files: number;
+  file: number | null;
+  path: string | null;
+}
+export interface UnrecognizedVideos {
+  /** Whether there is a key to look them up. */
+  searchable: boolean;
+  /** Still to be looked up. */
+  pending: number;
+  titles: UnknownTitle[];
+  total: number;
+  episodes: { id: number; title_id: number; show: string; season: number; number: number; name: string | null; path: string; file: number }[];
+  episodes_total: number;
+  unreadable: { id: number; name: string; path: string; error: string; title_id: number }[];
+}
+
 export interface Share {
   id: number;
   token: string;

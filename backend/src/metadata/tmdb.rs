@@ -388,8 +388,9 @@ async fn apply_seasons(app: &AppState, title_id: i64, tmdb_id: i64) -> ApiResult
         let updates = stream::iter(episodes).map(|e| async move {
             let still = image(app, text(&e["still_path"]), "w300", 400).await;
             sqlx::query(
-                "UPDATE episodes SET name = COALESCE($4, name), overview = $5, still = COALESCE($6, still),
-                    air_date = $7, runtime = $8, rating = $9
+                "UPDATE episodes SET name = CASE WHEN locked THEN name ELSE COALESCE($4, name) END,
+                    overview = CASE WHEN locked THEN overview ELSE $5 END, still = COALESCE($6, still),
+                    air_date = CASE WHEN locked THEN air_date ELSE $7 END, runtime = $8, rating = $9
                  WHERE title_id = $1 AND season = $2 AND number = $3",
             )
             .bind(title_id)

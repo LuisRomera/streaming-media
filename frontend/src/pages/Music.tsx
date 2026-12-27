@@ -20,10 +20,11 @@ import {
 import { useRef, useState, type ReactNode } from "react";
 import { Link, Outlet, useNavigate, useParams, useSearchParams } from "react-router";
 import { AlbumCard, ArtistCard, COVER_HEIGHT, SectionTitle, Shelf } from "../components/cards";
+import { DetailsEditor } from "../components/DetailsEditor";
 import { SectionTabs } from "../components/nav";
 import { VirtualGrid } from "../components/scroll";
 import { AddToPlaylist, TrackList } from "../components/tracks";
-import { Button, cx, Empty, Failure, Field, inputClass, Menu, Modal, PageHeader, Picture, Select, Spinner } from "../components/ui";
+import { Button, cx, Empty, Failure, inputClass, Menu, Modal, PageHeader, Picture, Select, Spinner } from "../components/ui";
 import { useAmbientImage } from "../lib/ambient";
 import { api, artwork, queryClient } from "../lib/api";
 import { count, parentFolder, runtime } from "../lib/format";
@@ -380,44 +381,9 @@ export function AlbumPage() {
       </Hero>
       <TrackList tracks={a.tracks} numbered />
       {dialog === "playlist" && <AddToPlaylist tracks={a.tracks} onClose={close} />}
-      {dialog === "edit" && <EditAlbum album={a} onClose={close} />}
+      {dialog === "edit" && <DetailsEditor of={{ what: "album", id }} onClose={close} />}
       {dialog === "match" && <MatchAlbum album={a} onClose={close} />}
     </>
-  );
-}
-
-function EditAlbum({ album, onClose }: { album: AlbumData; onClose: () => void }) {
-  const [title, setTitle] = useState(album.title);
-  const [year, setYear] = useState(album.year ? String(album.year) : "");
-  const [genre, setGenre] = useState(album.genre ?? "");
-  const save = async () => {
-    const body = { title, year: parseInt(year, 10) || null, genre };
-    if (await attempt(() => api.patch(`/music/albums/${album.id}`, body), "Saved")) {
-      void refreshMusic();
-      onClose();
-    }
-  };
-  return (
-    <Modal
-      title="Edit album"
-      onClose={onClose}
-      footer={
-        <>
-          <Button variant="ghost" onClick={onClose}>
-            Cancel
-          </Button>
-          <Button variant="primary" disabled={!title.trim()} onClick={() => void save()}>
-            Save
-          </Button>
-        </>
-      }
-    >
-      <div className="space-y-4">
-        <Field label="Title" value={title} onChange={(e) => setTitle(e.target.value)} />
-        <Field label="Year" inputMode="numeric" value={year} onChange={(e) => setYear(e.target.value)} />
-        <Field label="Genre" value={genre} onChange={(e) => setGenre(e.target.value)} />
-      </div>
-    </Modal>
   );
 }
 

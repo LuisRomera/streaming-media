@@ -74,7 +74,8 @@ docker compose up -d
 ## Your files
 
 `MEDIA_MODE=ro` (default) mounts the media read-only: the server cannot modify anything.
-With `MEDIA_MODE=rw` the Files page can upload, rename, move and delete. Thumbnails, artwork and
+With `MEDIA_MODE=rw` the Files page can upload, rename, move and delete, *Edit details* can change the
+name of a file, and the extra copies of a film can go to Trash. Thumbnails, artwork and
 metadata are always stored in the `data` volume.
 
 What you delete goes to **Trash** for 30 days, with its favorites, albums, playlists and progress,
@@ -124,6 +125,14 @@ responses. Don't forward the port directly on your router.
   apps. A song counts after 20 seconds, or half of it if it is shorter.
 - The heart of a song adds it to the playlist *Favorites*, which is made the first time and is the
   same in the web and the apps.
+- *Edit details*, in the menu of any song, album, photo, film, show or episode, changes its texts, date
+  or place, and the name of its files. It is stored in the database and stays after new scans; *Also
+  write into the file* is for other programs to see it too, in photos and songs. The name and the file
+  itself require write access (`MEDIA_MODE=rw`, or `PHOTOS_MODE=rw` for photos).
+- *Movies > Duplicates*, and the same in shows and documentaries, lists the films and episodes that have
+  several files, in any quality or language. You choose which one stays, and the others go to Trash.
+- *Movies > Unrecognized* lists the videos that TMDB doesn't know and those that can't be read. You can
+  look for the right one, write the details yourself or leave them as they are.
 - *Music > Radio* plays stations live from the internet. It starts with thirty, most of them from Spain
   (RockFM, LOS40, Cadena 100…), and you can add, edit or remove them. An address must be the one of
   the sound itself, in MP3 or AAC, and start with `https://`. Each device connects directly to the station,

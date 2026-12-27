@@ -159,7 +159,7 @@ pub async fn delete_files(State(app): State<AppState>, Json(b): Json<Files>) -> 
     Ok(Json(json!({ "deleted": deleted, "failed": failed })))
 }
 
-async fn discard(app: &AppState, path: &str, gone: &mut Vec<PathBuf>) -> ApiResult<()> {
+pub async fn discard(app: &AppState, path: &str, gone: &mut Vec<PathBuf>) -> ApiResult<()> {
     let entry = app.roots.entry(path)?;
     trash::discard(app, &entry).await.map_err(|e| match e.kind() {
         ErrorKind::ReadOnlyFilesystem | ErrorKind::PermissionDenied => AppError::Forbidden(

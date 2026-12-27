@@ -18,10 +18,11 @@ final class Favorites {
     /// Shows it at once, and goes back if the server doesn't accept it.
     func set(_ tracks: [MediaID], _ favorite: Bool, _ client: APIClient) async throws {
         changes += 1
-        let turn = changes, before = ids
-        if favorite { ids.formUnion(tracks) } else { ids.subtract(tracks) }
+        // Only these: meanwhile other songs may get their heart.
+        let changed = Set(tracks.filter { ids.contains($0) != favorite })
+        if favorite { ids.formUnion(changed) } else { ids.subtract(changed) }
         do { try await client.setFavoriteSongs(tracks, favorite) } catch {
-            if turn == changes { ids = before }
+            if favorite { ids.subtract(changed) } else { ids.formUnion(changed) }
             if let status = (error as? APIError)?.status, [400, 404, 405].contains(status) {
                 throw APIError.server(status: status, message: "Update your server to use favorite songs.")
             }

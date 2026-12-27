@@ -35,6 +35,14 @@ public enum ServerDate {
         ))
     }
 
+    /// The opposite of `capture`: `2026-01-31T20:15:00`, or only the day.
+    public static func text(_ date: Date, hasTime: Bool, calendar: Calendar = .current) -> String {
+        let c = calendar.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
+        let pad = { (n: Int?, size: Int) in String(repeating: "0", count: max(0, size - String(n ?? 0).count)) + String(n ?? 0) }
+        let day = "\(pad(c.year, 4))-\(pad(c.month, 2))-\(pad(c.day, 2))"
+        return hasTime ? "\(day)T\(pad(c.hour, 2)):\(pad(c.minute, 2)):\(pad(c.second, 2))" : day
+    }
+
     /// Instants such as `updated_at`, which carry an offset and microseconds.
     public static func instant(_ text: String) -> Date? {
         let whole = Date.ISO8601FormatStyle(includingFractionalSeconds: false)

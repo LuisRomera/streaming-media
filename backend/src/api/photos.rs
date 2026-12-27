@@ -383,6 +383,7 @@ pub async fn detail(State(app): State<AppState>, Path(id): Path<i64>) -> JsonRes
             p.sort_at < '0002-01-01' AS \"undated:bool\", p.is_video,
             p.width, p.height, p.camera_make, p.camera_model, p.lens, p.iso, p.aperture, p.exposure,
             p.focal_length, p.latitude, p.longitude, p.favorite, f.rotation,
+            f.edits ->> 'title' AS title, f.edits ->> 'description' AS description,
             (SELECT m.file_id FROM photos m WHERE m.still_id = p.file_id LIMIT 1) AS motion,
             (SELECT json_group_array(json_object('id', a.id, 'name', a.name) ORDER BY a.id)
              FROM photo_album_items i JOIN photo_albums a ON a.id = i.album_id WHERE i.file_id = p.file_id) AS \"albums:json\"

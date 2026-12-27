@@ -56,7 +56,7 @@ function PlayPause({ large }: { large?: boolean }) {
       type="button"
       onClick={music.toggle}
       aria-label={playing ? "Pause" : "Play"}
-      className={cx("flex shrink-0 items-center justify-center rounded-full bg-ink text-bg transition hover:bg-white active:scale-95", large ? "size-14" : "size-10")}
+      className={cx("flex shrink-0 items-center justify-center rounded-full btn-main press press-icon", large ? "size-14" : "size-10")}
     >
       <Icon size={large ? 22 : 17} fill="currentColor" className={cx(!playing && "ml-0.5")} />
     </button>

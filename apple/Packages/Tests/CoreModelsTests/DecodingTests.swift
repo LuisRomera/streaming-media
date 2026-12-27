@@ -88,6 +88,36 @@ struct DecodingTests {
         #expect(PhotoFilter(memories: "2026-12-25", area: "1,2,3,4").query.map(\.name) == ["memories", "area"])
     }
 
+    @Test func repeatedAndUnknownVideos() throws {
+        let found = try decode(VideoDuplicates.self, "video_duplicates")
+        #expect(found.groups.count == found.total && found.groups.allSatisfy { $0.files.count > 1 })
+        #expect(found.groups[0].identical && found.groups[0].files[0].label == "Aurora (2021)")
+        #expect(found.groups.contains { $0.files[0].label.hasPrefix("Harbor Lights · S1E2") })
+        let unknown = try decode(UnrecognizedVideos.self, "unrecognized")
+        #expect(unknown.titles.count == 2 && !unknown.searchable && unknown.unreadable.first?.name == "Roto (1999).mkv")
+    }
+
+    @Test func detailsForm() throws {
+        let form = try decode(MetadataForm.self, "metadata")
+        #expect(form.files[0].name == "IMG_2001" && form.files[0].canRename && form.canWrite && !form.edited)
+        #expect(form.fields.contains { $0.key == "taken" && $0.kind == .moment })
+        // What wasn't touched isn't sent, nor what was left as it was.
+        var changes = MetadataChanges(form, values: ["title": " Playa ", "lens": "", "camera_make": "Canon", "taken": ""], names: [164: "IMG_2001"], write: true)
+        let expected: [String: String?] = ["title": "Playa", "camera_make": "Canon", "taken": nil]
+        #expect(changes.changes == expected && changes.names.isEmpty && changes.isValid(for: form))
+        let json = try #require(JSONSerialization.jsonObject(with: ServerJSON.encode(changes)) as? [String: Any])
+        let sent = try #require(json["changes"] as? [String: Any])
+        #expect(sent["taken"] is NSNull && sent["camera_make"] as? String == "Canon" && json["write"] as? Bool == true)
+        changes = MetadataChanges(form, values: [:], names: [164: "Playa"], write: false)
+        #expect(changes.names == ["164": "Playa"] && !changes.isEmpty)
+        #expect(!MetadataChanges(form, values: [:], names: [164: " "], write: false).isValid(for: form))
+        #expect(MetadataChanges(form, values: [:], names: [:], write: true).isEmpty)
+        let unknown = Data(#"{"key":"x","label":"X","kind":"colour","value":null,"required":false}"#.utf8)
+        #expect(try ServerJSON.decode(MetadataForm.Field.self, from: unknown).kind == .text)
+        let date = try #require(ServerDate.capture("2026-01-05T07:08:09"))
+        #expect(ServerDate.text(date, hasTime: true) == "2026-01-05T07:08:09" && ServerDate.text(date, hasTime: false) == "2026-01-05")
+    }
+
     @Test func photos() throws {
         let buckets = try decode([PhotoBucket].self, "buckets")
         let ids = try decode([PhotoReference].self, "photo_ids")

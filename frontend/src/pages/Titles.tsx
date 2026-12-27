@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { ArrowDownWideNarrow, Clapperboard, EyeOff } from "lucide-react";
 import { Link, useSearchParams } from "react-router";
 import { POSTER_HEIGHT, PosterCard } from "../components/cards";
+import { SectionTabs } from "../components/nav";
 import { VirtualGrid } from "../components/scroll";
 import { Empty, Failure, PageHeader, Select, Spinner, Toggle } from "../components/ui";
 import { api } from "../lib/api";
@@ -28,6 +29,7 @@ export function Titles({ category }: { category: Category }) {
   });
   return (
     <>
+      <SectionTabs section={`/${category}`} />
       <PageHeader
         title={
           <>

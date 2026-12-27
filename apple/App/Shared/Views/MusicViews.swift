@@ -467,6 +467,9 @@ struct AlbumView: View {
             SendToWatchButton { app.watch.send(tracks: album.tracks, collection: WatchCollection(id: "album-\(album.id)", name: album.title, subtitle: album.artist, tracks: album.tracks.map(\.id))) }
             #endif
             Button("Go to Artist", systemImage: "music.mic") { nav.push(.artist(album.artistId)) }
+            #if !os(tvOS)
+            Button("Edit Album…", systemImage: "pencil") { nav.sheet = .edit(.album(album.id)) }.disabled(app.isOffline)
+            #endif
         }
         .labelStyle(.iconOnly)
     }

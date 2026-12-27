@@ -190,45 +190,46 @@ pub async fn search(State(app): State<AppState>, Query(s): Query<Search>) -> Jso
 
 /// Photos by file or folder name, ignoring the part above the library's own folder.
 async fn photos(db: &Db, q: &str) -> sqlx::Result<Vec<Value>> {
-    let mut only: Option<String> = None;
+    let escaped = q
+        .replace('\\', "\\\\")
+        .replace('%', "\\%")
+        .replace('_', "\\_");
     // The index has every three letters, so it can't find less than that.
-    let (matches, text) = if q.chars().count() >= 3 {
+    let (matches, text, second) = if q.chars().count() >= 3 {
         (
-            "p.file_id IN (SELECT rowid FROM photo_paths WHERE photo_paths MATCH $1)",
+            r"p.file_id IN (SELECT rowid FROM photo_paths WHERE photo_paths MATCH $1
+                UNION ALL SELECT id FROM files WHERE edits IS NOT NULL
+                AND ((edits ->> 'title') LIKE $2 ESCAPE '\' OR (edits ->> 'description') LIKE $2 ESCAPE '\'))",
             search::quoted(q),
+            Some(format!("%{escaped}%")),
         )
     } else {
-        let text = q
-            .replace('\\', "\\\\")
-            .replace('%', "\\%")
-            .replace('_', "\\_");
         // Few with these letters are found in the index of the paths. When there are many, the first
         // ones of the timeline appear soon.
-        only = sqlx::query_scalar(
+        let few: Option<String> = sqlx::query_scalar(
             r"SELECT CASE WHEN count(*) <= 1000 THEN json_group_array(id) END
               FROM (SELECT id FROM files WHERE path LIKE '%' || $1 || '%' ESCAPE '\' LIMIT 1001)",
         )
-        .bind(&text)
+        .bind(&escaped)
         .fetch_one(db)
         .await?;
-        (
-            r"EXISTS (SELECT 1 FROM library_folders l WHERE l.library_id = f.library_id
+        let matches = r"EXISTS (SELECT 1 FROM library_folders l WHERE l.library_id = f.library_id
               AND f.path >= l.path || '/' AND f.path < l.path || '0'
-              AND substr(f.path, length(l.path) + 2) LIKE '%' || $1 || '%' ESCAPE '\')",
-            text,
-        )
+              AND substr(f.path, length(l.path) + 2) LIKE '%' || $1 || '%' ESCAPE '\')";
+        (matches, escaped, few)
     };
-    let among = match only {
-        Some(_) => "AND p.file_id IN (SELECT value FROM json_each($2))",
-        None => "",
+    let among = if second.is_some() && q.chars().count() < 3 {
+        "AND p.file_id IN (SELECT value FROM json_each($2))"
+    } else {
+        ""
     };
     let sql = format!(
         "SELECT {} WHERE p.still_id IS NULL AND {matches} {among} ORDER BY p.sort_at DESC, p.file_id DESC LIMIT 30",
         super::photos::ITEM
     );
     let mut query = sqlx::query(&sql).bind(text);
-    if let Some(ids) = only {
-        query = query.bind(ids);
+    if let Some(second) = second {
+        query = query.bind(second);
     }
     query.try_map(db::object).fetch_all(db).await
 }

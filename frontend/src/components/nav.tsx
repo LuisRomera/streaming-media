@@ -11,6 +11,8 @@ import {
   Guitar,
   Heart,
   Home,
+  HelpCircle,
+  LayoutGrid,
   Image,
   Images,
   ListMusic,
@@ -61,6 +63,12 @@ const PHOTOS: Section[] = [
   { to: "/photos/duplicates", label: "Duplicates", icon: CopyCheck },
 ];
 
+const videos = (to: "/movies" | "/shows" | "/documentaries"): Section[] => [
+  { to, label: "All", icon: LayoutGrid, end: true },
+  { to: `${to}/duplicates`, label: "Duplicates", icon: CopyCheck },
+  { to: `${to}/unrecognized`, label: "Unrecognized", icon: HelpCircle },
+];
+
 /** Everything that can be browsed, in the order of the menu. */
 export function useSections(): Section[] {
   const { pathname } = useLocation();
@@ -69,9 +77,9 @@ export function useSections(): Section[] {
   const photos = undated?.total ? [...PHOTOS, { to: "/photos/undated", label: "No date", icon: CalendarOff }] : PHOTOS;
   return [
     { to: "/", label: "Home", icon: Home, end: true },
-    { to: "/movies", label: "Movies", icon: Clapperboard },
-    { to: "/shows", label: "TV shows", icon: Tv },
-    ...(system?.counts.documentaries ? [{ to: "/documentaries", label: "Documentaries", icon: BookOpen }] : []),
+    { to: "/movies", label: "Movies", icon: Clapperboard, pages: videos("/movies") },
+    { to: "/shows", label: "TV shows", icon: Tv, pages: videos("/shows") },
+    ...(system?.counts.documentaries ? [{ to: "/documentaries", label: "Documentaries", icon: BookOpen, pages: videos("/documentaries") }] : []),
     { to: "/watchlist", label: "My list", icon: Bookmark },
     { to: "/music", label: "Music", icon: Music, pages: MUSIC },
     { to: "/photos", label: "Photos", icon: Image, pages: photos },
@@ -79,7 +87,7 @@ export function useSections(): Section[] {
 }
 
 /** Pages of a section as tabs, for the screens without the side menu. */
-export function SectionTabs({ section }: { section: "/music" | "/photos" }) {
+export function SectionTabs({ section }: { section: string }) {
   const pages = useSections().find((s) => s.to === section)?.pages ?? [];
   const { pathname } = useLocation();
   const row = useRef<HTMLElement>(null);

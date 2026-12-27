@@ -270,6 +270,33 @@ public extension APIClient {
         return try await send("POST", "/photos/duplicates/remove", Body(groups: groups), timeout: 600)
     }
 
+    // Repeated and unknown videos
+    nonisolated func videoDuplicates(_ category: CoreModels.Category) async throws -> VideoDuplicates { try await videos("duplicates", category) }
+    nonisolated func unrecognizedVideos(_ category: CoreModels.Category) async throws -> UnrecognizedVideos { try await videos("unrecognized", category) }
+    private nonisolated func videos<T: Decodable & Sendable>(_ what: String, _ category: CoreModels.Category) async throws -> T {
+        do { return try Self.decode(T.self, await data("GET", "/videos/\(what)", query: [.init(name: "category", value: category.rawValue)])) } catch let error as APIError where [404, 405].contains(error.status) {
+            throw APIError.server(status: 404, message: "Your server needs an update for this.")
+        }
+    }
+    /// Moves the other versions to the trash.
+    nonisolated func keepVideo(_ keep: MediaID, removing others: [MediaID]) async throws -> DuplicateRemoval {
+        try await send("POST", "/videos/duplicates/remove", DuplicateChoice(keep: keep, remove: others), timeout: 600)
+    }
+    /// They won't be looked up nor listed again.
+    nonisolated func acceptUnrecognized(titles: [MediaID], episodes: [MediaID]) async throws {
+        struct Body: Encodable, Sendable { var titles, episodes: [MediaID] }
+        try await send("POST", "/videos/unrecognized/accept", Body(titles: titles, episodes: episodes), as: Acknowledged.self)
+    }
+    nonisolated func candidates(for title: MediaID, _ text: String, year: Int?) async throws -> [TitleCandidate] {
+        let query = [URLQueryItem(name: "q", value: text)] + (year.map { [.init(name: "year", value: String($0))] } ?? [])
+        return try Self.decode([TitleCandidate].self, await data("GET", "/titles/\(title)/match", query: query, timeout: 60))
+    }
+    nonisolated func match(_ title: MediaID, to tmdb: Int64) async throws {
+        struct Body: Encodable, Sendable { var tmdbId: Int64 }
+        // The server downloads its images before answering.
+        _ = try await data("POST", "/titles/\(title)/match", body: ServerJSON.encode(Body(tmdbId: tmdb)), timeout: 120)
+    }
+
     // Libraries
     nonisolated func scan(_ library: MediaID, _ mode: ScanMode = .scan) async throws {
         struct Body: Encodable, Sendable { var mode: ScanMode }
@@ -306,6 +333,28 @@ public extension APIClient {
             throw APIError.server(status: 404, message: "Update your server to delete from here.")
         }
     }
+    // Details
+    nonisolated func metadata(_ target: MetadataTarget) async throws -> MetadataForm {
+        let form: Resource<MetadataForm> = switch target {
+        case .file(let id): .init("/metadata/file/\(id)")
+        case .title(let id): .init("/metadata/title/\(id)")
+        case .episode(let id): .init("/metadata/episode/\(id)")
+        case .album(let id): .init("/metadata/album/\(id)")
+        case .path(let path): .init("/metadata", [.init(name: "path", value: path)])
+        }
+        do { return try await load(form) } catch let error as APIError where [404, 405].contains(error.status) {
+            throw APIError.server(status: 404, message: "It is no longer there, or your server needs an update to edit details.")
+        }
+    }
+    /// Only what was changed. Writing a large file may take a while.
+    nonisolated func editMetadata(_ form: MetadataForm, _ changes: MetadataChanges) async throws -> MetadataForm {
+        try await send("PATCH", "/metadata/\(form.what)/\(form.id)", changes, timeout: 600)
+    }
+    /// Goes back to what the file says.
+    nonisolated func undoMetadata(_ form: MetadataForm) async throws -> MetadataForm {
+        try Self.decode(MetadataForm.self, await data("DELETE", "/metadata/\(form.what)/\(form.id)", timeout: 600))
+    }
+
     // Trash
     nonisolated func restore(_ ids: [UUID]) async throws -> TrashResult { try await trash("restore", ids) }
     nonisolated func erase(_ ids: [UUID]) async throws -> TrashResult { try await trash("erase", ids) }

@@ -162,13 +162,39 @@ struct WatchSongRow: View {
     let track: Track
     let play: () -> Void
     @Environment(WatchModel.self) private var model
+    @State private var failure: String?
     var body: some View {
-        Button(action: play) {
-            VStack(alignment: .leading) {
-                Text(track.title).foregroundStyle(model.audio.current?.id == track.id ? Theme.accent : .primary)
-                Text(track.artist).font(.caption2).foregroundStyle(.secondary)
+        HStack(spacing: 2) {
+            Button(action: play) {
+                VStack(alignment: .leading) {
+                    Text(track.title).foregroundStyle(model.audio.current?.id == track.id ? Theme.accent : .primary)
+                    Text(track.artist).font(.caption2).foregroundStyle(.secondary)
+                }
+                .lineLimit(1).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading).contentShape(.rect)
             }
-            .lineLimit(1)
+            .buttonStyle(.plain)
+            WatchFavoriteButton(track: track, failure: $failure).buttonStyle(.icon(34, 40)).padding(.trailing, -6)
+        }
+        .alert(failure ?? "", isPresented: Binding { failure != nil } set: { if !$0 { failure = nil } }) {}
+    }
+}
+/// Only with a server: the heart is kept there.
+struct WatchFavoriteButton: View {
+    let track: Track
+    @Binding var failure: String?
+    @Environment(WatchModel.self) private var model
+    var body: some View {
+        if !track.isLive, let client = model.client {
+            let on = model.favorites.ids.contains(track.id)
+            Button(on ? "Remove from Favorites" : "Add to Favorites", systemImage: on ? "heart.fill" : "heart") {
+                Task {
+                    failure = nil
+                    do { try await model.favorites.set([track.id], !on, client) } catch { failure = WatchFailure.text(error) }
+                }
+            }
+            .labelStyle(.iconOnly)
+            .foregroundStyle(on ? Theme.favorite : .secondary)
+            .contentTransition(.symbolEffect(.replace)).symbolEffect(.bounce, value: on).animation(Theme.quick, value: on)
         }
     }
 }

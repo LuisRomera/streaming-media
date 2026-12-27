@@ -398,11 +398,11 @@ final class AppModel {
         guard servers.active != nil else { return }
         await favorites.load { try await fetchOrCached(.favoriteSongs) }
     }
-    func setFavorite(_ tracks: [Track], _ favorite: Bool) {
+    func setFavorite(_ tracks: [Track], _ favorite: Bool, isQuiet: Bool = false) {
         let ids = tracks.filter { !$0.isLive }.map(\.id)
         Task {
             guard await attempt(nil, { try await favorites.set(ids, favorite, $0) }) else { return }
-            toast = Toast(message: favorite ? "Added to Favorites" : "Removed from Favorites", symbol: favorite ? "heart.fill" : "heart.slash.fill")
+            if !isQuiet { toast = Toast(message: favorite ? "Added to Favorites" : "Removed from Favorites", symbol: favorite ? "heart.fill" : "heart.slash.fill") }
             contentsChanged()
         }
     }

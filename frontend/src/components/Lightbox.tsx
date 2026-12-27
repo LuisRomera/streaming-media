@@ -1,20 +1,24 @@
 import { useQuery } from "@tanstack/react-query";
-import { ArrowLeft, ChevronLeft, ChevronRight, Download, Heart, Info, MapPin, Play, RotateCw, X, ZoomIn, ZoomOut } from "lucide-react";
+import { ArrowLeft, ChevronLeft, ChevronRight, Download, Heart, Info, MapPin, Pencil, Play, RotateCw, X, ZoomIn, ZoomOut } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Link } from "react-router";
 import { api, download, fsDownload, thumb } from "../lib/api";
 import { bytes, clock, dateTimeLabel } from "../lib/format";
 import { DateEditor } from "./DateEditor";
+import { DetailsEditor } from "./DetailsEditor";
 import { music } from "../lib/music";
 import { rotate, setFavorite, type LoadedSource } from "../lib/photos";
 import type { Photo } from "../lib/types";
 import { VideoClip } from "./VideoClip";
 import { toast } from "../lib/ui";
-import { cx, IconButton, LiveIcon } from "./ui";
+import { Button, cx, IconButton, LiveIcon } from "./ui";
 
 interface Detail {
   id: number;
+  /** Written by hand. */
+  title?: string | null;
+  description?: string | null;
   name: string;
   path: string;
   dir: string;
@@ -324,19 +328,19 @@ export function Lightbox({
             aria-label={photo?.f ? "Remove from favorites" : "Add to favorites"}
             aria-pressed={photo?.f}
             onClick={favorite}
-            className={cx("inline-flex size-10 items-center justify-center rounded-full hover:bg-white/10", photo?.f ? "text-accent" : "text-soft")}
+            className={cx("inline-flex size-10 items-center justify-center rounded-full press press-icon hover:bg-white/10 active:bg-white/20", photo?.f ? "text-accent" : "text-soft")}
           >
             <Heart size={20} fill={photo?.f ? "currentColor" : "none"} />
           </button>
           <IconButton icon={Info} label="Details" active={info} onClick={() => setInfo(!info)} />
         </div>
         {chrome && index > 0 && (
-          <button type="button" aria-label="Previous" onClick={() => go(-1)} className="absolute top-1/2 left-4 hidden -translate-y-1/2 rounded-full bg-black/50 p-3 text-white hover:bg-black/75 md:block">
+          <button type="button" aria-label="Previous" onClick={() => go(-1)} className="absolute top-1/2 left-4 hidden -translate-y-1/2 rounded-full bg-black/50 p-3 text-white press press-icon hover:bg-black/75 md:block">
             <ChevronLeft />
           </button>
         )}
         {chrome && index < count - 1 && (
-          <button type="button" aria-label="Next" onClick={() => go(1)} className="absolute top-1/2 right-4 hidden -translate-y-1/2 rounded-full bg-black/50 p-3 text-white hover:bg-black/75 md:block">
+          <button type="button" aria-label="Next" onClick={() => go(1)} className="absolute top-1/2 right-4 hidden -translate-y-1/2 rounded-full bg-black/50 p-3 text-white press press-icon hover:bg-black/75 md:block">
             <ChevronRight />
           </button>
         )}
@@ -370,6 +374,7 @@ export function Lightbox({
 
 function Details({ d, onMoved }: { d: Detail; onMoved: () => void }) {
   const [dating, setDating] = useState(false);
+  const [editing, setEditing] = useState(false);
   const camera = [d.camera_make && !d.camera_model?.startsWith(d.camera_make) && d.camera_make, d.camera_model]
     .filter(Boolean)
     .join(" ");
@@ -381,6 +386,8 @@ function Details({ d, onMoved }: { d: Detail; onMoved: () => void }) {
   ].filter(Boolean);
   const pixels = d.width * d.height;
   const rows: [string, ReactNode][] = [
+    ["Title", d.title],
+    ["Description", d.description && <span className="break-words whitespace-pre-line">{d.description}</span>],
     [
       "Taken",
       <>
@@ -455,6 +462,16 @@ function Details({ d, onMoved }: { d: Detail; onMoved: () => void }) {
   ];
   return (
     <dl className="space-y-4 text-sm">
+      <Button icon={Pencil} onClick={() => setEditing(true)}>
+        Edit details
+      </Button>
+      {editing && (
+        <DetailsEditor
+          of={{ what: "file", id: d.id }}
+          // With another date it now sits elsewhere in the timeline.
+          onClose={(saved) => (saved ? onMoved() : setEditing(false))}
+        />
+      )}
       {rows.map(
         ([k, v]) =>
           v && (

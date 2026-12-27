@@ -40,6 +40,7 @@ private struct FolderView: View {
         var moves: Bool { if case .move = self { true } else { false } }
     }
     let path: String
+    @Environment(Navigator.self) private var nav
     @Environment(AppModel.self) private var app
     @AppStorage("filesOrder") private var order = Order.name
     @AppStorage("filesShowHidden") private var showsHidden = false
@@ -136,6 +137,7 @@ private struct FolderView: View {
                 // Acts on the whole selection when the row is part of it.
                 let targets = selection.contains(entry.path) && selection.count > 1 ? all.filter { selection.contains($0.path) } : [entry]
                 if targets.count == 1 { Button("Rename…", systemImage: "pencil") { name = entry.name; renaming = entry } }
+                if targets.count == 1, ["video", "audio", "photo"].contains(entry.kind) { Button("Edit Details…", systemImage: "info.circle") { nav.sheet = .edit(.path(entry.path)) } }
                 Button("Move…", systemImage: "folder") { transfer = .move(targets.map(\.path)) }
                 Button("Copy…", systemImage: "doc.on.doc") { transfer = .copy(targets.map(\.path)) }
                 Divider()

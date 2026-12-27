@@ -6,7 +6,7 @@ use crate::{
     db::{self, Db, Library},
     error::{ApiResult, AppError},
     events::{Event, JobState},
-    media_processing::{audio, exif, ffmpeg, images, raw},
+    media_processing::{audio, edits, exif, ffmpeg, images, raw},
     metadata, now,
     state::AppState,
 };
@@ -670,6 +670,15 @@ async fn process(app: &AppState, lib: &Library, f: &Found, generation: i64) -> R
     result
 }
 
+/// What the user changed in the details of a file.
+async fn edits(db: &Db, id: i64) -> sqlx::Result<edits::Edits> {
+    let saved: Option<String> = sqlx::query_scalar("SELECT edits FROM files WHERE id = $1")
+        .bind(id)
+        .fetch_one(db)
+        .await?;
+    Ok(edits::parse(saved.as_deref()))
+}
+
 /// Turn chosen by the user, in degrees.
 async fn rotation(db: &Db, id: i64) -> sqlx::Result<i16> {
     sqlx::query_scalar("SELECT rotation FROM files WHERE id = $1")
@@ -761,7 +770,7 @@ async fn index_photo(app: &AppState, lib: &Library, id: i64, f: &Found) -> Resul
         app.cfg.data_dir.clone(),
         app.cfg.ffmpeg.clone(),
     );
-    let (meta, thumbs) = tokio::task::spawn_blocking(move || {
+    let (mut meta, thumbs) = tokio::task::spawn_blocking(move || {
         let _permit = permit;
         let meta = exif::read(&path);
         let _ = std::fs::remove_file(images::thumb_path(&data_dir, id, images::Size::Large));
@@ -777,6 +786,7 @@ async fn index_photo(app: &AppState, lib: &Library, id: i64, f: &Found) -> Resul
     })
     .await?;
     let thumbs = thumbs?;
+    edits::over_photo(&mut meta, &edits(&app.db, id).await?);
     let taken = meta
         .taken_at
         .unwrap_or_else(|| f.mtime.with_timezone(&Local).naive_local());
@@ -863,11 +873,12 @@ async fn index_clip(app: &AppState, lib: &Library, id: i64, f: &Found) -> Result
         .unwrap_or(f.mtime)
         .with_timezone(&Local)
         .naive_local();
-    let meta = exif::Exif {
+    let mut meta = exif::Exif {
         latitude: p.location.map(|l| l.0),
         longitude: p.location.map(|l| l.1),
         ..Default::default()
     };
+    edits::over_photo(&mut meta, &edits(&app.db, id).await?);
     let _guard = app.lock(format!("thumb-{id}")).await;
     let (width, height) = p.dimensions();
     let dimensions = if rotation(&app.db, id).await? % 180 == 0 {
@@ -1098,6 +1109,32 @@ pub async fn link_video(
         p.year.map(|y| y.to_string()).unwrap_or_default()
     );
     let mut tx = db.begin().await?;
+    if !is_show {
+        // A film whose only file got another name is still the same: it keeps its id, its place in
+        // the list and what was edited by hand. The rest is looked up again.
+        sqlx::query(
+            "UPDATE titles AS t SET match_key = $3, parsed_title = $4, parsed_year = $5,
+                title = CASE WHEN locked THEN title ELSE $4 END, sort_title = CASE WHEN locked THEN sort_title ELSE $6 END,
+                year = CASE WHEN locked THEN year ELSE COALESCE($5, 0) END,
+                tmdb_id = CASE WHEN locked THEN tmdb_id ELSE $7 END,
+                match_state = CASE WHEN locked THEN match_state ELSE 'pending' END,
+                poster = CASE WHEN locked THEN poster END, backdrop = CASE WHEN locked THEN backdrop END,
+                overview = CASE WHEN locked THEN overview END, tagline = CASE WHEN locked THEN tagline END
+             WHERE library_id = $1 AND kind = 'movie' AND match_key <> $3
+               AND id = (SELECT title_id FROM title_files WHERE file_id = $2 AND episode_id IS NULL)
+               AND NOT EXISTS (SELECT 1 FROM title_files x WHERE x.title_id = t.id AND x.file_id <> $2)
+               AND NOT EXISTS (SELECT 1 FROM titles o WHERE o.library_id = $1 AND o.kind = 'movie' AND o.match_key = $3)",
+        )
+        .bind(library_id)
+        .bind(file_id)
+        .bind(&key)
+        .bind(&p.title)
+        .bind(p.year)
+        .bind(parser::sort_key(&p.title))
+        .bind(p.tmdb_id)
+        .execute(&mut *tx)
+        .await?;
+    }
     let title_id: i64 = sqlx::query_scalar(concat!(
         "INSERT INTO titles (library_id, category, kind, match_key, parsed_title, parsed_year,
                              title, sort_title, year, tmdb_id, added_at)
@@ -1143,11 +1180,15 @@ pub async fn link_video(
             // No recognisable number: keep it as a special identified by its name.
             let name = named.unwrap_or(&p.title);
             let existing: Option<i64> = sqlx::query_scalar(
-                "SELECT id FROM episodes WHERE title_id = $1 AND season = $2 AND name = $3",
+                // Its name may have been changed by hand.
+                "SELECT id FROM episodes e WHERE title_id = $1 AND season = $2 AND (name = $3 OR locked
+                    AND EXISTS (SELECT 1 FROM title_files f WHERE f.episode_id = e.id AND f.file_id = $4))
+                 ORDER BY locked DESC LIMIT 1",
             )
             .bind(title_id)
             .bind(season)
             .bind(name)
+            .bind(file_id)
             .fetch_optional(&mut *tx)
             .await?;
             let id = match existing {
@@ -1199,6 +1240,7 @@ async fn index_track(app: &AppState, id: i64, f: &Found) -> Result<()> {
     })
     .await??;
     let cover = tags.cover.take();
+    edits::over_track(&mut tags, &edits(&app.db, id).await?);
     let album_id = link_track(&app.db, id, f.mtime, &tags).await?;
 
     let name = format!("album-{album_id}.webp");
@@ -1258,7 +1300,7 @@ fn folder_cover(dir: &Path) -> Option<Vec<u8>> {
     std::fs::read(named.or(only)?).ok()
 }
 
-async fn upsert_artist(tx: &mut sqlx::SqliteConnection, name: &str) -> sqlx::Result<i64> {
+pub async fn upsert_artist(tx: &mut sqlx::SqliteConnection, name: &str) -> sqlx::Result<i64> {
     sqlx::query_scalar(
         "INSERT INTO artists (name, name_key, sort_name) VALUES ($1,$2,$3)
          ON CONFLICT (name_key) DO UPDATE SET name_key = EXCLUDED.name_key RETURNING id",
@@ -1284,6 +1326,20 @@ pub async fn link_track(
     } else {
         upsert_artist(&mut tx, &t.artist).await?
     };
+    let mut key = parser::match_key(&t.album);
+    if t.chosen_album {
+        // The name of an album may have been changed, and then it is still found by the first one.
+        let shown: Option<String> = sqlx::query_scalar(
+            "SELECT match_key FROM albums WHERE artist_id = $1 AND (title = $2 OR match_key = $3)
+             ORDER BY title = $2 DESC LIMIT 1",
+        )
+        .bind(album_artist)
+        .bind(&t.album)
+        .bind(&key)
+        .fetch_optional(&mut *tx)
+        .await?;
+        key = shown.unwrap_or(key);
+    }
     let album_id: i64 = sqlx::query_scalar(concat!(
         "INSERT INTO albums (artist_id, match_key, title, sort_title, year, genre, added_at)
          VALUES ($1,$2,$3,$4,$5,$6,min($7, ",
@@ -1295,7 +1351,7 @@ pub async fn link_track(
          RETURNING id"
     ))
     .bind(album_artist)
-    .bind(parser::match_key(&t.album))
+    .bind(&key)
     .bind(&t.album)
     .bind(parser::sort_key(&t.album))
     .bind(t.year)

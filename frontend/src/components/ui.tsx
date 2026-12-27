@@ -25,10 +25,10 @@ type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
 
 export function Button({ variant = "default", icon: Icon, busy, compact, className, children, ...rest }: ButtonProps) {
   const styles = {
-    primary: "bg-ink text-bg font-semibold hover:bg-white",
-    default: "bg-ink/10 font-medium hover:bg-ink/18",
+    primary: "btn-main font-semibold",
+    default: "btn-soft font-medium",
     ghost: "text-soft hover:bg-ink/10 hover:text-ink",
-    danger: "bg-danger/15 font-medium text-danger hover:bg-danger/25",
+    danger: "btn-soft bg-danger/15 font-medium text-danger hover:bg-danger/28",
   }[variant];
   return (
     <button
@@ -36,7 +36,7 @@ export function Button({ variant = "default", icon: Icon, busy, compact, classNa
       {...rest}
       disabled={rest.disabled || busy}
       className={cx(
-        "inline-flex h-9 shrink-0 items-center justify-center gap-2 rounded-full text-[13px] whitespace-nowrap transition active:scale-[0.97] disabled:opacity-50",
+        "inline-flex h-9 shrink-0 items-center justify-center gap-2 rounded-full text-[13px] whitespace-nowrap press disabled:opacity-50",
         compact ? "px-4 max-sm:w-9 max-sm:px-0" : "px-4",
         styles,
         className,
@@ -59,7 +59,7 @@ export const LiveIcon = ({ size = 16, className }: { size?: number; className?: 
 
 /** A link that looks like a button. */
 export const linkButton =
-  "inline-flex h-9 shrink-0 items-center justify-center gap-2 rounded-full bg-ink/10 px-4 text-[13px] font-medium whitespace-nowrap transition-colors hover:bg-ink/18";
+  "inline-flex h-9 shrink-0 items-center justify-center gap-2 rounded-full btn-soft px-4 text-[13px] font-medium whitespace-nowrap press";
 
 export function IconButton({
   icon: Icon,
@@ -77,7 +77,7 @@ export function IconButton({
       title={label}
       {...rest}
       className={cx(
-        "inline-flex size-9 shrink-0 items-center justify-center rounded-full transition-colors hover:bg-white/10 disabled:opacity-35",
+        "inline-flex size-9 shrink-0 items-center justify-center rounded-full press press-icon hover:bg-white/12 active:bg-white/20 disabled:opacity-35",
         active ? "text-accent" : "text-soft hover:text-ink",
         className,
       )}
@@ -102,14 +102,14 @@ export const inputClass =
 export const tabsClass = "no-scrollbar flex w-fit max-w-full gap-0.5 overflow-x-auto rounded-full bg-panel p-1";
 export const tab = (active: boolean) =>
   cx(
-    "inline-flex h-7.5 shrink-0 items-center rounded-full px-3.5 text-[13px] whitespace-nowrap transition-colors",
+    "inline-flex h-7.5 shrink-0 items-center rounded-full px-3.5 text-[13px] whitespace-nowrap press",
     active ? "bg-ink/14 font-medium text-ink" : "text-soft hover:text-ink",
   );
 
 /** Look of the buttons that filter or sort a page. */
 const chip = (active: boolean) =>
   cx(
-    "inline-flex h-9 min-w-0 items-center gap-2 rounded-full border text-[13px] whitespace-nowrap transition-colors",
+    "inline-flex h-9 min-w-0 items-center gap-2 rounded-full border text-[13px] whitespace-nowrap press",
     active
       ? "border-transparent bg-tint font-medium text-accent hover:brightness-115"
       : "border-line text-soft hover:border-faint/60 hover:bg-ink/5 hover:text-ink aria-expanded:bg-ink/10 aria-expanded:text-ink",
@@ -307,7 +307,7 @@ export function Modal({
 }
 
 export const menuItem =
-  "flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-[13px] outline-none hover:bg-ink/10 focus-visible:bg-ink/10 max-sm:py-3 max-sm:text-sm";
+  "flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-[13px] outline-none transition-colors hover:bg-ink/10 focus-visible:bg-ink/10 active:bg-ink/20 max-sm:py-3 max-sm:text-sm";
 
 /** Panel next to the button that opened it, or a sheet at the bottom of the screen on phones. */
 function Popup({

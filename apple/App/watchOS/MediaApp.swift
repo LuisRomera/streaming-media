@@ -135,16 +135,8 @@ struct WatchPlayer: View {
                 Button("Shuffle", systemImage: "shuffle") { audio.toggleShuffle() }.foregroundStyle(audio.queue.isShuffled ? Theme.accent : .secondary)
                     .symbolEffect(.bounce, value: audio.queue.isShuffled).animation(Theme.quick, value: audio.queue.isShuffled)
                 Spacer()
-                if let track = audio.current, !track.isLive, let client = model.client {
-                    let on = model.favorites.ids.contains(track.id)
-                    Button(on ? "Remove from Favorites" : "Add to Favorites", systemImage: on ? "heart.fill" : "heart") {
-                        Task {
-                            failure = nil
-                            do { try await model.favorites.set([track.id], !on, client) } catch { failure = WatchFailure.text(error) }
-                        }
-                    }
-                    .foregroundStyle(on ? Theme.favorite : .secondary)
-                    .contentTransition(.symbolEffect(.replace)).symbolEffect(.bounce, value: on).animation(Theme.quick, value: on)
+                if let track = audio.current, !track.isLive, model.client != nil {
+                    WatchFavoriteButton(track: track, failure: $failure)
                     Spacer()
                 }
                 VolumeControl().frame(width: 34, height: 34)

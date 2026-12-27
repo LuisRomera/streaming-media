@@ -21,6 +21,8 @@ pub struct AudioTags {
     pub genre: Option<String>,
     pub duration_ms: i64,
     pub cover: Option<Vec<u8>>,
+    /// The album was written by the user, who means the one that they see with that name.
+    pub chosen_album: bool,
 }
 
 fn tidy(s: &str) -> Option<String> {

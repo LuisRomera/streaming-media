@@ -25,6 +25,7 @@ docker compose exec app streaming-media backup /data/backup.db
 | --- | --- | --- |
 | `0001_init.sql` | All the tables, triggers, search indexes and the thirty radio stations. Sums up the ten migrations that PostgreSQL had | Change to SQLite |
 | `0002_radio_images.sql` | New column `radios.image`, the name of a file in `DATA_DIR/artwork`. `NULL`: none yet, and the server looks for the logo if it knows the station (`LOGOS` in `src/api/radios.rs`). Empty: removed on purpose. To undo: `ALTER TABLE radios DROP COLUMN image; DELETE FROM _sqlx_migrations WHERE version = 2;` | Images for the radio stations |
+| `0003_edits.sql` | New column `files.edits`: JSON with what the user changed in the details of a photo or song, which wins over the file in each scan (`src/media_processing/edits.rs`). New column `episodes.locked`: TMDB leaves its texts alone. To undo: `DROP INDEX files_edited; ALTER TABLE files DROP COLUMN edits; ALTER TABLE episodes DROP COLUMN locked; DELETE FROM _sqlx_migrations WHERE version = 3;`, and what was edited is lost | Edit the details of any file |
 
 ### Update from PostgreSQL
 

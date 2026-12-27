@@ -21,7 +21,7 @@ pub const DAYS: i64 = 30;
 /// What the user has done with each file, by its path below `$1`.
 const KEPT: &str = "SELECT json_group_array(json_object(
         'path', substr(f.path, length($1) + 1), 'library', f.library_id, 'rotation', f.rotation, 'added_at', f.added_at,
-        'favorite', p.favorite, 'corrected_at', p.corrected_at,
+        'favorite', p.favorite, 'corrected_at', p.corrected_at, 'edits', f.edits,
         'albums', json((SELECT json_group_array(json_object('id', album_id, 'at', added_at)) FROM photo_album_items WHERE file_id = f.id)),
         'playlists', json((SELECT json_group_array(json_object('id', playlist_id, 'position', position)) FROM playlist_items WHERE file_id = f.id)),
         'plays', json((SELECT json_group_array(played_at) FROM plays WHERE file_id = f.id)),
@@ -34,13 +34,15 @@ const KEPT: &str = "SELECT json_group_array(json_object(
 const K: &str = "WITH k AS MATERIALIZED (SELECT f.id, x.value ->> 'rotation' AS rotation, x.value ->> 'added_at' AS added_at,
         x.value ->> 'favorite' AS favorite, x.value ->> 'corrected_at' AS corrected_at, x.value ->> 'albums' AS albums,
         x.value ->> 'playlists' AS playlists, x.value ->> 'plays' AS plays, x.value ->> 'progress' AS progress,
-        x.value ->> 'watchlist_at' AS watchlist_at
+        x.value ->> 'watchlist_at' AS watchlist_at, x.value ->> 'edits' AS edits
     FROM trash t JOIN json_each(t.kept) x
     JOIN files f ON f.path = $2 || (x.value ->> 'path') AND f.library_id = x.value ->> 'library' WHERE t.id = $1)";
 
 /// Puts it back on them.
-const RESTORE: [&str; 7] = [
+const RESTORE: [&str; 8] = [
     "UPDATE files AS f SET added_at = k.added_at FROM k WHERE f.id = k.id",
+    // Read again with them afterwards.
+    "UPDATE files AS f SET edits = k.edits, scan_status = 'pending' FROM k WHERE f.id = k.id AND k.edits IS NOT NULL",
     "UPDATE photos AS p SET favorite = k.favorite, corrected_at = COALESCE(k.corrected_at, p.corrected_at)
      FROM k WHERE p.file_id = k.id AND k.favorite IS NOT NULL",
     "INSERT INTO photo_album_items (album_id, file_id, added_at)
@@ -248,7 +250,8 @@ pub async fn restore(app: &AppState, id: Uuid) -> ApiResult<(Uuid, PathBuf)> {
 
 /// Indexes what was restored and gives it back its albums, favourites, progress...
 pub async fn reindex(app: &AppState, restored: Vec<(Uuid, PathBuf)>) -> ApiResult<()> {
-    scanner::refresh_paths(app, restored.iter().map(|r| r.1.clone()).collect()).await?;
+    let paths: Vec<PathBuf> = restored.iter().map(|r| r.1.clone()).collect();
+    scanner::refresh_paths(app, paths.clone()).await?;
     for (id, path) in restored {
         let base = path.to_string_lossy();
         let turned: Vec<(i64, i16)> = sqlx::query_as(&format!(
@@ -274,6 +277,14 @@ pub async fn reindex(app: &AppState, restored: Vec<(Uuid, PathBuf)>) -> ApiResul
             .execute(&mut *tx)
             .await?;
         tx.commit().await?;
+    }
+    let edited: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM files WHERE edits IS NOT NULL AND scan_status = 'pending')",
+    )
+    .fetch_one(&app.db)
+    .await?;
+    if edited {
+        scanner::refresh_paths(app, paths).await?;
     }
     app.invalidate();
     app.events

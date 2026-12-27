@@ -78,7 +78,7 @@ export function RadioPage() {
                     <StationTile name={r.name} image={r.image && artwork(r.image)} className="aspect-square" />
                     <span
                       className={cx(
-                        "absolute top-2.5 right-2.5 flex size-10 items-center justify-center rounded-full bg-ink text-bg shadow-lg transition-opacity",
+                        "absolute top-2.5 right-2.5 flex size-10 items-center justify-center rounded-full btn-main shadow-lg transition-opacity",
                         !isCurrent && "opacity-0 group-focus-within:opacity-100 group-hover:opacity-100",
                       )}
                     >

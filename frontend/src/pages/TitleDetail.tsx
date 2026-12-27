@@ -14,11 +14,13 @@ import {
   User,
 } from "lucide-react";
 import { SectionTitle } from "../components/cards";
+import { DetailsEditor } from "../components/DetailsEditor";
+import { FixMatch } from "../components/FixMatch";
 import { useAmbientImage } from "../lib/ambient";
 import { Backdrop } from "./Home";
 import { useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
-import { Button, cx, Empty, Failure, Field, IconButton, inputClass, Menu, Modal, Picture, Select, Spinner, Tabs } from "../components/ui";
+import { Button, cx, Empty, Failure, IconButton, Menu, Picture, Select, Spinner, Tabs } from "../components/ui";
 import { api, ApiError, artwork, queryClient, thumb } from "../lib/api";
 import { bytes, clock, count, episodeCode, language, runtime, shortDate } from "../lib/format";
 import type { Episode, Title, TitleFile } from "../lib/types";
@@ -113,7 +115,7 @@ export function TitleDetail() {
           {t.genres.length > 0 && (
             <p className="mt-3 flex flex-wrap gap-1.5 text-xs">
               {t.genres.map((g) => (
-                <Link key={g} to={`/${t.category}?genre=${encodeURIComponent(g)}`} className="rounded-full bg-ink/10 px-3 py-1 hover:bg-ink/20">
+                <Link key={g} to={`/${t.category}?genre=${encodeURIComponent(g)}`} className="rounded-full btn-soft press px-3 py-1">
                   {g}
                 </Link>
               ))}
@@ -196,8 +198,8 @@ export function TitleDetail() {
         </section>
       )}
       {!show && <Files files={t.files} />}
-      {dialog === "match" && <FixMatch title={t} onClose={() => setDialog(null)} />}
-      {dialog === "edit" && <Edit title={t} onClose={() => setDialog(null)} />}
+      {dialog === "match" && <FixMatch title={{ ...t, path: t.files[0]?.path }} onClose={() => setDialog(null)} onDone={() => void invalidate()} />}
+      {dialog === "edit" && <DetailsEditor of={{ what: "title", id: t.id }} onClose={() => setDialog(null)} />}
     </article>
   );
 }
@@ -288,6 +290,7 @@ function EpisodeRow({
   mark: (b: { watched: boolean; episode_id: number }) => Promise<unknown>;
 }) {
   const file = pick(files);
+  const [editing, setEditing] = useState(false);
   if (!file) return null;
   const watched = files.some((f) => f.watched);
   return (
@@ -327,7 +330,9 @@ function EpisodeRow({
           className="-mr-2"
           onClick={() => void mark({ watched: !watched, episode_id: e.id })}
         />
+        <IconButton icon={Pencil} label={`Edit episode ${e.number}`} size={16} className="-mr-2" onClick={() => setEditing(true)} />
       </div>
+      {editing && <DetailsEditor of={{ what: "episode", id: e.id }} onClose={() => setEditing(false)} />}
       {e.overview && (
         <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-soft" title={e.overview}>
           {e.overview}
@@ -335,152 +340,5 @@ function EpisodeRow({
       )}
       {file.error && <p className="mt-2 text-[13px] text-danger">This file could not be read</p>}
     </li>
-  );
-}
-
-interface Candidate {
-  tmdb_id: number;
-  title: string;
-  original_title: string;
-  year: number | null;
-  overview: string;
-  poster_url: string | null;
-}
-
-function FixMatch({ title, onClose }: { title: Title; onClose: () => void }) {
-  const [q, setQ] = useState(title.parsed_title);
-  const [year, setYear] = useState(title.parsed_year ? String(title.parsed_year) : "");
-  const [search, setSearch] = useState({ q: title.parsed_title, year: year });
-  const [applying, setApplying] = useState<number | null>(null);
-  const { data, error, isFetching } = useQuery({
-    queryKey: ["match", title.id, search],
-    queryFn: () => api.get<Candidate[]>(`/titles/${title.id}/match`, search),
-    enabled: search.q !== "",
-  });
-  const apply = async (c: Candidate) => {
-    setApplying(c.tmdb_id);
-    const ok = await attempt(() => api.post(`/titles/${title.id}/match`, { tmdb_id: c.tmdb_id }), `Matched to ${c.title}`);
-    setApplying(null);
-    if (ok) {
-      void invalidate();
-      onClose();
-    }
-  };
-  return (
-    <Modal title="Fix match" onClose={onClose} wide>
-      <p className="mb-3 text-xs break-all text-faint">{title.files[0]?.path}</p>
-      <form
-        className="mb-4 flex gap-2"
-        onSubmit={(e) => {
-          e.preventDefault();
-          setSearch({ q: q.trim(), year: /^\d{4}$/.test(year) ? year : "" });
-        }}
-      >
-        <input aria-label="Title" value={q} onChange={(e) => setQ(e.target.value)} className={inputClass} />
-        <input
-          aria-label="Year"
-          placeholder="Year"
-          inputMode="numeric"
-          value={year}
-          onChange={(e) => setYear(e.target.value)}
-          className={cx(inputClass, "max-w-20")}
-        />
-        <Button type="submit" icon={Search} busy={isFetching}>
-          Search
-        </Button>
-      </form>
-      {error ? (
-        <Failure error={error} />
-      ) : (
-        <ul className="min-h-48">
-          {data?.map((c) => (
-            <li key={c.tmdb_id}>
-              <button
-                type="button"
-                disabled={applying !== null}
-                onClick={() => void apply(c)}
-                className={cx("flex w-full gap-4 rounded-xl p-2 text-left hover:bg-raised disabled:opacity-50", applying === c.tmdb_id && "animate-pulse")}
-              >
-                <Picture src={c.poster_url} icon={Clapperboard} className="aspect-2/3 w-14 shrink-0 rounded-md" />
-                <span className="min-w-0 text-sm">
-                  <span className="block font-medium">
-                    {c.title} {c.year && <span className="font-normal text-faint">({c.year})</span>}
-                  </span>
-                  <span className="mt-1 line-clamp-3 text-xs text-soft">{c.overview}</span>
-                </span>
-              </button>
-            </li>
-          ))}
-          {data?.length === 0 && <li className="py-12 text-center text-sm text-faint">No results. Try the original title or remove the year.</li>}
-        </ul>
-      )}
-    </Modal>
-  );
-}
-
-function Edit({ title, onClose }: { title: Title; onClose: () => void }) {
-  const [form, setForm] = useState({
-    title: title.title,
-    year: title.year ? String(title.year) : "",
-    rating: title.rating ? String(Math.round(title.rating * 10) / 10) : "",
-    certification: title.certification ?? "",
-    genres: title.genres.join(", "),
-    tagline: title.tagline ?? "",
-    overview: title.overview ?? "",
-  });
-  const [busy, setBusy] = useState(false);
-  const bind = (k: keyof typeof form) => ({
-    value: form[k],
-    onChange: (e: { target: { value: string } }) => setForm({ ...form, [k]: e.target.value }),
-  });
-  const save = async () => {
-    setBusy(true);
-    const ok = await attempt(
-      () =>
-        api.patch(`/titles/${title.id}`, {
-          ...form,
-          year: parseInt(form.year, 10) || null,
-          rating: parseFloat(form.rating.replace(",", ".")) || null,
-          genres: form.genres.split(","),
-        }),
-      "Saved",
-    );
-    setBusy(false);
-    if (ok) {
-      void invalidate();
-      onClose();
-    }
-  };
-  return (
-    <Modal
-      title="Edit details"
-      onClose={onClose}
-      footer={
-        <>
-          <Button variant="ghost" onClick={onClose}>
-            Cancel
-          </Button>
-          <Button variant="primary" busy={busy} disabled={!form.title.trim()} onClick={() => void save()}>
-            Save
-          </Button>
-        </>
-      }
-    >
-      <div className="space-y-4">
-        <Field label="Title" {...bind("title")} />
-        <div className="grid grid-cols-3 gap-3">
-          <Field label="Year" inputMode="numeric" {...bind("year")} />
-          <Field label="Rating" inputMode="decimal" {...bind("rating")} />
-          <Field label="Certification" {...bind("certification")} />
-        </div>
-        <Field label="Genres, separated by commas" {...bind("genres")} />
-        <Field label="Tagline" {...bind("tagline")} />
-        <label className="block text-sm">
-          <span className="mb-1.5 block text-soft">Overview</span>
-          <textarea rows={5} className={inputClass} {...bind("overview")} />
-        </label>
-        <p className="text-xs text-faint">Edited titles are not changed by automatic metadata updates.</p>
-      </div>
-    </Modal>
   );
 }

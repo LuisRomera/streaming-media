@@ -5,6 +5,7 @@ import Foundation
 enum Route: Hashable {
     case title(MediaID)
     case titles(CoreModels.Category)
+    case videoDuplicates(CoreModels.Category), unrecognized(CoreModels.Category)
     case album(MediaID)
     case artist(MediaID)
     case playlist(MediaID)
