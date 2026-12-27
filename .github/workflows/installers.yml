@@ -62,28 +62,28 @@ jobs:
         run: node desktop/scripts/programs.mjs ${{ matrix.target }}
 
       # The Intel version of macOS is made on an Apple processor, which is already tested.
-      - name: Tests of the server
+      - name: Use the server from beginning to end
         if: matrix.name != 'macOS-Intel'
-        # Those that go through HTTP compare paths as Linux writes them. The next step does it on Windows.
-        # With the ffmpeg that goes in the installer: the one of the system may be years old.
         run: |
           mkdir -p tools
           for f in desktop/bin/*; do cp "$f" "tools/$(basename "$f" | sed 's/-${{ matrix.target }}//')"; done
           for n in ffmpeg ffprobe; do for e in "" .exe; do if [ -f "tools/streaming-$n$e" ]; then cp "tools/streaming-$n$e" "tools/$n$e"; fi; done; done
+          (cd backend && cargo build --locked)
+          node desktop/scripts/check.mjs backend/target/debug/streaming-media${{ runner.os == 'Windows' && '.exe' || '' }} tools 2>&1 | tee check.log || {
+            echo "::error::$(tail -25 check.log | awk '{printf "%s%%0A", $0}')"
+            exit 1
+          }
+      - name: Tests of the server
+        if: matrix.name != 'macOS-Intel'
+        # Those that go through HTTP compare paths as Linux writes them. The step above does it on Windows.
+        # With the ffmpeg that goes in the installer: the one of the system may be years old.
+        run: |
           export PATH="$PWD/tools:$PATH"
           cd backend
           cargo test --locked --no-fail-fast ${{ runner.os != 'Linux' && '--lib' || '' }} 2>&1 | tee ../tests.log || {
             # What failed, where it can be read without opening the whole log.
             # In a single line, as only ten are kept.
             echo "::error::$(grep -E "^error|panicked at|^test .*FAILED|^  (left|right):" -A2 ../tests.log | grep -v '^--' | head -60 | awk '{printf "%s%%0A", $0}')"
-            exit 1
-          }
-      - name: Use the server from beginning to end
-        if: matrix.name != 'macOS-Intel'
-        run: |
-          (cd backend && cargo build --locked)
-          node desktop/scripts/check.mjs backend/target/debug/streaming-media${{ runner.os == 'Windows' && '.exe' || '' }} tools 2>&1 | tee check.log || {
-            echo "::error::$(tail -25 check.log | awk '{printf "%s%%0A", $0}')"
             exit 1
           }
 
