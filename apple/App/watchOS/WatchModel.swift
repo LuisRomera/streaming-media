@@ -23,7 +23,11 @@ final class WatchModel: NSObject {
     private(set) var isReachable = false
     private(set) var used: Int64 = 0
     private(set) var free: Int64 = 0
-    /// The server, once the iPhone says which one it is. Without it, only what is on the watch is shown.
+    /// The server set on this watch, which goes before the one of the iPhone. Its session is in the Keychain.
+    private(set) var own = UserDefaults.standard.data(forKey: "ownServer").flatMap { try? JSONDecoder().decode(WatchManifest.Direct.self, from: $0) }
+    /// Whether the server answers, in words.
+    private(set) var check: String?
+    /// The server. Without it, only what is on the watch is shown.
     private(set) var client: APIClient?
     let favorites = Favorites()
     /// How much of each song that is on its way has arrived.
@@ -37,6 +41,7 @@ final class WatchModel: NSObject {
     @ObservationIgnored private var direct: Task<Void, Never>?
     @ObservationIgnored private let tokens = KeychainTokenStore(service: "media-server-watch")
     private nonisolated static let tokenID = UUID(uuidString: "3E0B5D1E-6D0B-4C53-9E61-7B0E1F1D2A40")!
+    private nonisolated static let ownID = UUID(uuidString: "9C1B7A52-4F0E-4C7B-8B0B-5B9C1E6F2D11")!
     /// Kept until the owner deletes it, and out of backups.
     private nonisolated static let folder: URL = {
         var url = URL.applicationSupportDirectory.appending(path: "Media", directoryHint: .isDirectory)
@@ -55,7 +60,7 @@ final class WatchModel: NSObject {
         audio.autoplay = false
         audio.source = { [weak self] track, isRetry in
             guard let self else { return nil }
-            if let entry = manifest.entries.first(where: { $0.kind == .audio && $0.file == track.id }), installed.contains(entry.id) {
+            if isSynced, let entry = manifest.entries.first(where: { $0.kind == .audio && $0.file == track.id }), installed.contains(entry.id) {
                 return MediaSource(url: Self.folder.appending(path: entry.fileName))
             }
             // What failed in pieces is fetched whole.
@@ -86,12 +91,74 @@ final class WatchModel: NSObject {
 
     private nonisolated static let pages = URL.cachesDirectory.appending(path: "Pages", directoryHint: .isDirectory)
 
+    /// Without the iPhone near, the watch takes a moment to join a network by itself.
+    nonisolated static let network: URLSessionConfiguration = {
+        let c = APIClient.configuration()
+        c.waitsForConnectivity = true
+        c.timeoutIntervalForResource = 30
+        return c
+    }()
+
+    var address: URL? { connection?.baseURL }
+    /// Whether what the iPhone sends belongs to the server in use. The numbers of the songs of another one mean other songs.
+    var isSynced: Bool { own.map { $0.isSame(as: manifest.direct) } ?? true }
+
+    func use(server url: URL, token: String?) {
+        if let own, own.url != url { signOut() }
+        tokens.setToken(token, for: Self.ownID)
+        // The same one keeps what was already shown.
+        setOwn(own?.url == url ? own : WatchManifest.Direct(url: url, token: nil, server: UUID()))
+        connect()
+        fetchDirectly()
+    }
+    func forgetServer() {
+        signOut()
+        tokens.setToken(nil, for: Self.ownID)
+        setOwn(nil)
+        connect()
+        fetchDirectly()
+    }
+    /// The session of this watch isn't needed any more in the server.
+    private func signOut() {
+        if own != nil, let client { Task { await client.signOut() } }
+    }
+    private func setOwn(_ new: WatchManifest.Direct?) {
+        own = new
+        UserDefaults.standard.set(new.flatMap { try? JSONEncoder().encode($0) }, forKey: "ownServer")
+    }
+    /// The server may know where it can be reached from outside, so nobody has to write it.
+    private func learnRemoteAddress(_ client: APIClient) async {
+        guard own != nil, let text = try? await client.load(.system).remoteUrl, let url = try? ServerAddress.normalize(text),
+              var new = own, self.client === client, url != new.url, new.others?.contains(url) != true else { return }
+        new.others = [new.url, url]
+        setOwn(new)
+        using?.others = all(new)
+        await client.add(alternative: url)
+    }
+    /// Its addresses, and those that the iPhone knows.
+    private func all(_ server: WatchManifest.Direct) -> [URL] {
+        var urls = server.others ?? [server.url]
+        if server.isSame(as: manifest.direct), let other = manifest.direct { for url in other.urls where !urls.contains(url) { urls.append(url) } }
+        return urls
+    }
+    func checkServer() async {
+        guard let client else { return check = nil }
+        check = "Connecting…"
+        guard await client.reconnect() != nil else { return check = "It doesn't answer" }
+        do {
+            _ = try await client.load(.system)
+            check = "Connected"
+        } catch { check = WatchFailure.text(error) }
+    }
+
     private func connect() {
-        var direct = manifest.direct
-        direct?.token = tokens.token(for: Self.tokenID)
+        var direct = own ?? manifest.direct
+        direct?.token = tokens.token(for: own == nil ? Self.tokenID : Self.ownID)
+        if let own { direct?.others = all(own) }
         guard direct != using else { return }
         if let old = using, old.server != direct?.server {
             // Nothing of the other server stays.
+            audio.stop()
             try? FileManager.default.removeItem(at: Self.pages)
             try? FileManager.default.removeItem(at: Self.songs)
             UserDefaults.standard.removeObject(forKey: "plays")
@@ -104,7 +171,7 @@ final class WatchModel: NSObject {
             return
         }
         let new = Connection(baseURL: direct.url, token: direct.token)
-        let client = APIClient(connection: new, alternatives: direct.others ?? [])
+        let client = APIClient(connection: new, alternatives: direct.others ?? [], configuration: Self.network)
         connection = new
         self.client = client
         Task {
@@ -112,6 +179,7 @@ final class WatchModel: NSObject {
             await client.onConnectionChange { new in Task { @MainActor in if self.client === client { self.connection = new } } }
             await sendPlays()
             await loadFavorites()
+            await learnRemoteAddress(client)
         }
     }
     func loadFavorites() async { await favorites.load { try await fetch(.favoriteSongs) } }
@@ -264,9 +332,11 @@ final class WatchModel: NSObject {
 
     // Kept on the watch ----------------------------------------------------------------
 
-    var songs: [WatchEntry] { manifest.entries.filter { $0.kind == .audio && installed.contains($0.id) }.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending } }
-    var photos: [WatchEntry] { manifest.entries.filter { $0.kind == .photo && installed.contains($0.id) }.sorted { $0.file > $1.file } }
-    var waiting: [WatchEntry] { manifest.entries.filter { !installed.contains($0.id) }.sorted { $0.title < $1.title } }
+    private var entries: [WatchEntry] { isSynced ? manifest.entries : [] }
+    var collections: [WatchCollection] { isSynced ? manifest.collections : [] }
+    var songs: [WatchEntry] { entries.filter { $0.kind == .audio && installed.contains($0.id) }.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending } }
+    var photos: [WatchEntry] { entries.filter { $0.kind == .photo && installed.contains($0.id) }.sorted { $0.file > $1.file } }
+    var waiting: [WatchEntry] { entries.filter { !installed.contains($0.id) }.sorted { $0.title < $1.title } }
     func tracks(of collection: WatchCollection) -> [Track] {
         let byID = Dictionary(songs.compactMap { e in e.track.map { ($0.id, $0) } }) { a, _ in a }
         return collection.tracks.compactMap { byID[$0] }

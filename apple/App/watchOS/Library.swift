@@ -45,13 +45,15 @@ struct WatchFailure: View {
             VStack(spacing: 10) {
                 Image(systemName: "wifi.exclamationmark").font(.title2).foregroundStyle(.secondary)
                 Text(message).font(.footnote).multilineTextAlignment(.center)
+                if message == Self.signedOut { NavigationLink("Sign In") { WatchServerForm() }.buttonStyle(.bordered).tint(Theme.accent) }
                 Button("Try Again") { Task { await retry() } }.buttonStyle(.bordered).tint(Theme.accent)
             }
             .frame(maxWidth: .infinity)
         }
     }
+    private static let signedOut = "Your session has ended. Sign in again."
     static func text(_ error: any Error) -> String {
-        error as? APIError == .unauthorized ? "Open the app on your iPhone to sign in again." : error.localizedDescription
+        error as? APIError == .unauthorized ? signedOut : error.localizedDescription
     }
 }
 

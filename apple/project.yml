@@ -13,8 +13,8 @@ settings:
     SWIFT_STRICT_CONCURRENCY: complete
     # Views and models live on the main actor; what must not says so.
     SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
-    MARKETING_VERSION: "1.10"
-    CURRENT_PROJECT_VERSION: "18"
+    MARKETING_VERSION: "1.11"
+    CURRENT_PROJECT_VERSION: "19"
     CODE_SIGN_STYLE: Automatic
     PRODUCT_NAME: Streaming Media
     PRODUCT_MODULE_NAME: MediaApp
@@ -162,6 +162,8 @@ targets:
         <<: *info
         WKApplication: true
         WKCompanionAppBundleIdentifier: $(BUNDLE_PREFIX)
+        # It works without the iPhone, and without its app.
+        WKRunsIndependentlyOfCompanionApp: true
         UIBackgroundModes: [audio]
 
 schemes:

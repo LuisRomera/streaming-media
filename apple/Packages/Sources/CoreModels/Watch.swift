@@ -57,6 +57,12 @@ public struct WatchManifest: Codable, Sendable, Hashable {
             self.others = others
             self.server = server
         }
+        public var urls: [URL] { [url] + (others ?? []).filter { $0 != url } }
+        /// The iPhone and the watch may know the same server, each with its own session.
+        public func isSame(as other: Direct?) -> Bool {
+            guard let other else { return false }
+            return server != nil && server == other.server || !Set(urls).isDisjoint(with: other.urls)
+        }
     }
     public var entries: [WatchEntry]
     public var collections: [WatchCollection]

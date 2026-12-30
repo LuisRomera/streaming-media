@@ -40,12 +40,16 @@ struct WatchHome: View {
                     HStack { PlayingIndicator(isPlaying: model.audio.isPlaying); VStack(alignment: .leading) { Text(track.title).font(.headline); Text(track.artist).font(.caption2).foregroundStyle(.secondary) }.lineLimit(1) }
                 }
             }
+            if model.client == nil {
+                NavigationLink { WatchServerForm() } label: { Label("Connect to Server", systemImage: "server.rack") }.listItemTint(Theme.accent)
+            }
             NavigationLink { WatchMusic() } label: { row("Music", "music.note", model.client == nil ? model.songs.count : 0) }
             if model.client != nil { NavigationLink { WatchVideos() } label: { row("Videos", "film", 0) } }
             NavigationLink { WatchPhotos() } label: { row("Photos", "photo.on.rectangle", model.client == nil ? model.photos.count : 0) }
             if model.client != nil { NavigationLink { WatchSearch() } label: { row("Search", "magnifyingglass", 0) } }
             NavigationLink { WatchDownloads() } label: { row("Downloads", "arrow.down.circle", model.waiting.count) }
             NavigationLink { RemoteView() } label: { Label("iPhone Remote", systemImage: "iphone.radiowaves.left.and.right") }
+            if model.client != nil { NavigationLink { WatchServer() } label: { Label("Server", systemImage: "server.rack") } }
         }
         .navigationTitle("Media")
     }
@@ -64,9 +68,9 @@ struct WatchMusic: View {
                 NavigationLink { WatchArtists() } label: { Label("Artists", systemImage: "music.mic") }
                 NavigationLink { WatchPlaylists() } label: { Label("Playlists", systemImage: "music.note.list") }
             }
-            if !model.manifest.collections.isEmpty {
+            if !model.collections.isEmpty {
                 Section("On This Watch") {
-                    ForEach(model.manifest.collections) { c in
+                    ForEach(model.collections) { c in
                         NavigationLink { WatchTracks(title: c.name, tracks: model.tracks(of: c)) } label: {
                             VStack(alignment: .leading) { Text(c.name).lineLimit(1); Text("\(model.tracks(of: c).count) of \(c.tracks.count) songs").font(.caption2).foregroundStyle(.secondary) }
                         }
@@ -75,7 +79,7 @@ struct WatchMusic: View {
             }
             if !model.songs.isEmpty { NavigationLink { WatchTracks(title: "All Songs", tracks: model.songs.compactMap(\.track)) } label: { Label(model.client == nil ? "All Songs" : "Songs on This Watch", systemImage: "applewatch") } }
         }
-        .overlay { if model.client == nil, model.songs.isEmpty, model.manifest.collections.isEmpty { ContentUnavailableView("No Music", systemImage: "music.note", description: Text("Open the app on your iPhone once to see everything here.")) } }
+        .overlay { if model.client == nil, model.songs.isEmpty, model.collections.isEmpty { ContentUnavailableView("No Music", systemImage: "music.note", description: Text("Connect to your server from the first screen, or open the app on your iPhone once.")) } }
         .navigationTitle("Music")
     }
 }
@@ -257,7 +261,7 @@ struct WatchPhotos: View {
                 }
             }
         }
-        .overlay { if model.photos.isEmpty { ContentUnavailableView("No Photos", systemImage: "photo", description: Text("Open the app on your iPhone once to see everything here.")) } }
+        .overlay { if model.photos.isEmpty { ContentUnavailableView("No Photos", systemImage: "photo", description: Text("Connect to your server from the first screen, or open the app on your iPhone once.")) } }
     }
 }
 /// Turn the crown to change photo.
@@ -288,6 +292,9 @@ struct WatchDownloads: View {
                         }
                     }
                 }
+            }
+            if !model.isSynced, !model.manifest.entries.isEmpty {
+                Text("What the iPhone sent is from another server, so it is hidden.").font(.caption2).foregroundStyle(.secondary).listRowBackground(Color.clear)
             }
             let done = model.songs + model.photos
             if !done.isEmpty {
