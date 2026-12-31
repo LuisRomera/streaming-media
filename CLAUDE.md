@@ -39,7 +39,7 @@ docker compose exec app streaming-media backup /data/backup.db
 
 `backend/src/import.rs` copies the data the first time: when `DATABASE_URL` is set and there is no `media.db`. It only reads PostgreSQL, whatever migration it is at (up to 0010), and keeps the ids. The file is called `media.db.importing` until it is complete and checked. If something fails the server doesn't start. Afterwards `DATABASE_URL` is ignored. The commands are in `README.md`.
 
-**Go back to the version with PostgreSQL:** its database wasn't touched, so it is enough to start the last commit that used it (`c728b72`) with its own `docker-compose.yml`. What was done after the change is lost there. To repeat the copy, stop the server and delete `media.db`, `media.db-wal` and `media.db-shm`.
+**Go back to the version with PostgreSQL:** its database wasn't touched, so it is enough to start the last commit that used it (`cf13c3a`) with its own `docker-compose.yml`. What was done after the change is lost there. To repeat the copy, stop the server and delete `media.db`, `media.db-wal` and `media.db-shm`.
 
 ### Look inside
 
