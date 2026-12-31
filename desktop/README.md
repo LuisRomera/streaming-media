@@ -9,6 +9,8 @@ One application that does either of these things, which it asks the first time:
 It is Rust with [Tauri](https://tauri.app): the window is the web view of the system, and the server
 of `../backend` runs inside the same process. ffmpeg comes with it.
 
+[Download it](../README.md#a-with-the-application).
+
 ## Use it
 
 - As the server, it keeps working after closing its window. Its icon, in the menu bar or next to the
@@ -41,8 +43,8 @@ The installers aren't signed with a paid certificate, so the systems don't know 
 ## Make the installers
 
 Each system makes its own. The simplest is GitHub: **Actions > Installers > Run workflow** makes and
-tests all of them (`.github/workflows/installers.yml`). A tag `desktop-v1.0.0` also prepares a draft
-of the release.
+tests all of them (`.github/workflows/installers.yml`). A tag like `v1.0.0` also publishes the release
+with all of them, with the text of `.github/release.md`.
 
 On your computer, with Node 22, Rust and [what Tauri needs](https://tauri.app/start/prerequisites/):
 

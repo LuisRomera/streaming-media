@@ -20,7 +20,8 @@ remote, like the ones to play and go back, belong to the browser.
 1. In [webostv.developer.lge.com](https://webostv.developer.lge.com) make a free account. In the
    television, install **Developer Mode** from its store, sign in and turn on *Dev Mode Status* and
    *Key Server*. It restarts.
-2. In the computer, with the address and the passphrase that Developer Mode shows:
+2. In the computer, with the address and the passphrase that Developer Mode shows. The package is also
+   [in the releases](https://github.com/LuisRomera/streaming-media/releases/latest), as `Streaming-Media-LG.ipk`:
 
    ```sh
    cd tv && npm ci && npm run package

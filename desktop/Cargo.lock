@@ -4552,7 +4552,7 @@ checksum = "ff7589a1859b09232522bb9edf076ca7fcf14ded96685d3fa629db73023ffbb7"
 
 [[package]]
 name = "streaming-media"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "argon2",
@@ -4600,7 +4600,7 @@ dependencies = [
 
 [[package]]
 name = "streaming-media-desktop"
-version = "1.1.0"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "mimalloc",

@@ -1,13 +1,12 @@
 # Tests the server and makes the installers on Windows, Linux and macOS, and the packages for
-# televisions and Android. By hand (Actions > Installers > Run workflow), when pushing to the branch
-# `installers`, or with a tag such as desktop-v1.0.0, which also prepares a draft of the release with all of them.
+# televisions and Android. By hand (Actions > Installers > Run workflow), or with a tag such as v1.0.0,
+# which also publishes the release with all of them.
 name: Installers
 
 on:
   workflow_dispatch:
   push:
-    branches: [installers]
-    tags: ["desktop-v*"]
+    tags: ["v*"]
 
 permissions:
   contents: read
@@ -152,11 +151,31 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/')
     needs: [desktop, tv, android]
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with: { path: files }
-      - run: find files -type f -print0 | xargs -0 gh release create "$GITHUB_REF_NAME" --draft --title "$GITHUB_REF_NAME" --generate-notes --repo "$GITHUB_REPOSITORY"
-        env:
-          GH_TOKEN: ${{ github.token }}
+      # Always with the same key, or phones couldn't update it. See "For a release" in android/README.md.
+      - name: The signed app for Android
+        run: |
+          git fetch --depth 1 origin refs/heads/signed-apk
+          git show FETCH_HEAD:app-release.apk > signed.apk
+          tools=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)
+          "$tools/apksigner" verify --print-certs signed.apk | tee certs.txt
+          grep -qi "SHA-256 digest: 22dbd6fcf000dc14d945724a3f08fe2bc0fb7fa7f58ef1af880cbc78eb29a898" certs.txt
+          "$tools/aapt2" dump badging signed.apk | head -1 | tee badging.txt
+          grep -q "name='media.streaming.app' .*versionName='${TAG#v}'" badging.txt
+      # Without the version in the name, the links of README.md to the latest release always work.
+      - name: Names of the files
+        run: bash .github/names.sh files signed.apk release
+      - name: Publish
+        run: |
+          gh release create "$TAG" --verify-tag --draft --title "Streaming Media $TAG" --notes-file .github/release.md release/*
+          gh release edit "$TAG" --draft=false --latest

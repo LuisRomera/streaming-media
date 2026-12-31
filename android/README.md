@@ -16,8 +16,9 @@ page: *More > Open the web page*.
 
 ## Install
 
-Copy the `.apk` to the phone and open it. Android asks to allow installing applications from there.
-With a cable or the network, and *USB debugging* on: `adb install app-release.apk`.
+Download [Streaming-Media-Android.apk](https://github.com/LuisRomera/streaming-media/releases/latest/download/Streaming-Media-Android.apk)
+in the phone and open it. Android asks to allow installing applications from there.
+With a cable or the network, and *USB debugging* on: `adb install Streaming-Media-Android.apk`.
 
 In a **television** with Android TV or Google TV it is the same `.apk`. There it opens the interface for
 the remote control, the one that `tv/` makes and the server gives in `/tv/`.
@@ -34,8 +35,8 @@ cd android
 ```
 
 Android only updates an application with another signed with **the same key**. Without a key of your own
-it uses the one that the SDK makes in each computer, so an `.apk` from another computer, or from GitHub,
-doesn't install over it: the application has to be removed before, and its downloads are lost. To have
+it uses the one that the SDK makes in each computer, so an `.apk` from another computer, or from
+**Actions** in GitHub, doesn't install over it: the application has to be removed before, and its downloads are lost. To have
 your own, make it once and keep a copy:
 
 ```sh
@@ -50,6 +51,12 @@ storePassword=…
 keyAlias=streaming
 keyPassword=…
 ```
+
+### For a release
+
+The key isn't in GitHub, so the `.apk` of a release is made in the computer that has it. It is left, alone, in
+the branch `signed-apk`, with the name `app-release.apk`, before pushing the tag. The workflow checks its version
+and its signature, and publishes it; then the branch can be deleted. `versionCode` must go up each time.
 
 ## Inside
 
