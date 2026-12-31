@@ -174,7 +174,7 @@ jobs:
           grep -q "name='media.streaming.app' .*versionName='${TAG#v}'" badging.txt
       # Without the version in the name, the links of README.md to the latest release always work.
       - name: Names of the files
-        run: bash .github/names.sh files signed.apk release
+        run: bash .github/names.sh files signed.apk release "${TAG#v}"
       - name: Publish
         run: |
           gh release create "$TAG" --verify-tag --draft --title "Streaming Media $TAG" --notes-file .github/release.md release/*

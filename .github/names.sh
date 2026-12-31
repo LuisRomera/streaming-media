@@ -1,15 +1,17 @@
 #!/usr/bin/env bash
 # Puts the installers together, each with a name that says what it is for.
-#   names.sh FOLDER_OF_THE_ARTIFACTS SIGNED_APK RESULT
+#   names.sh FOLDER_OF_THE_ARTIFACTS SIGNED_APK RESULT VERSION
 set -euo pipefail
-from=$1 apk=$2 to=$3
+from=$1 apk=$2 to=$3 version=$4
 mkdir -p "$to"
 
+# There may be others in the folder, such as the one that a tool left with its own name: only the
+# one with the version counts.
 put() { # artifact, extension, name
   local found
-  found=$(find "$from/$1" -type f -name "*.$2")
+  found=$(find "$from/$1" -type f -name "*[-_]$version[-_]*.$2")
   if [ -z "$found" ] || [ "$(wc -l <<<"$found")" -ne 1 ]; then
-    echo "::error::One .$2 was expected in $1, and there is: ${found:-none}"
+    echo "::error::One .$2 of $version was expected in $1, and there is: $(find "$from/$1" -type f -name "*.$2" | tr '\n' '|')"
     exit 1
   fi
   cp "$found" "$to/$3"
